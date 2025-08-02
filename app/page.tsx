@@ -123,7 +123,7 @@ export default function Home() {
                   fullResponse += parsed.content;
                   setResponse(fullResponse);
                 }
-              } catch (e) {
+              } catch {
                 // Skip invalid JSON
               }
             }

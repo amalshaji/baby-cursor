@@ -1,6 +1,8 @@
 import Cerebras from '@cerebras/cerebras_cloud_sdk';
 import { NextRequest } from 'next/server';
 
+export const runtime = 'edge';
+
 const cerebras = new Cerebras({
   apiKey: process.env['CEREBRAS_API_KEY']
 });
@@ -39,7 +41,7 @@ IMPORTANT: Always structure your response exactly as follows:
 
 Do not include any other text outside of these two sections. Format the explanation section using proper markdown syntax including:
 - Use **bold** for important terms
-- Use `code` for inline code references
+- Use 'code' for inline code references
 - Use ### for subheadings if needed
 - Use bullet points for lists
 - Use > for important notes or warnings`;
@@ -96,7 +98,7 @@ Please provide the modified code based on these instructions.`;
     const readable = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of stream as any) {
+          for await (const chunk of stream as AsyncIterable<{ choices?: Array<{ delta?: { content?: string } }> }>) {
             const content = chunk.choices?.[0]?.delta?.content || '';
             if (content) {
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({ content })}\n\n`));
