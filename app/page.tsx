@@ -156,6 +156,10 @@ export default function Home() {
   };
 
   const handleNewChat = () => {
+    // Auto-accept any pending changes before starting new chat
+    if (pendingCode) {
+      setSourceCode(pendingCode);
+    }
     setChatHistory([]);
     setPendingCode(null);
     setResponse('');
