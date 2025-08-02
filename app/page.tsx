@@ -70,10 +70,10 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
     if (savedCheckpoints) {
       try {
         const parsed = JSON.parse(savedCheckpoints);
-        const checkpointsWithDates = parsed.map((cp: any) => ({
+        const checkpointsWithDates = parsed.map((cp: Checkpoint) => ({
           ...cp,
           timestamp: new Date(cp.timestamp),
-          chatHistory: cp.chatHistory.map((msg: any) => ({
+          chatHistory: cp.chatHistory.map((msg: ChatMessage) => ({
             ...msg,
             timestamp: new Date(msg.timestamp),
           })),
