@@ -7,6 +7,20 @@
   --panel-bg: #f8f9fa;
   --border-color: #e5e7eb;
   --hover-bg: #f3f4f6;
+  --sidebar-bg: #ffffff;
+  --sidebar-header-bg: #f9fafb;
+  --sidebar-text: #111827;
+  --sidebar-text-secondary: #6b7280;
+  --sidebar-border: #e5e7eb;
+  --sidebar-message-bg: #f3f4f6;
+  --sidebar-button-bg: #f3f4f6;
+  --sidebar-button-hover: #e5e7eb;
+  --sidebar-input-bg: #f9fafb;
+  --sidebar-input-border: #e5e7eb;
+  --sidebar-pill-bg: #f3f4f6;
+  --sidebar-pill-hover: #e5e7eb;
+  --sidebar-pill-text: #374151;
+  --sidebar-pill-border: #d1d5db;
 }
 
 html.dark,
@@ -17,6 +31,20 @@ html.dark,
   --panel-bg: #1e1e1e;
   --border-color: #3e3e3e;
   --hover-bg: #252526;
+  --sidebar-bg: #1e1e1e;
+  --sidebar-header-bg: #252526;
+  --sidebar-text: #cccccc;
+  --sidebar-text-secondary: #6a6a6a;
+  --sidebar-border: #3e3e3e;
+  --sidebar-message-bg: #1a1a1a;
+  --sidebar-button-bg: #3e3e3e;
+  --sidebar-button-hover: #4e4e4e;
+  --sidebar-input-bg: #252526;
+  --sidebar-input-border: #3e3e3e;
+  --sidebar-pill-bg: #3e3e3e;
+  --sidebar-pill-hover: #4e4e4e;
+  --sidebar-pill-text: #cccccc;
+  --sidebar-pill-border: #6a6a6a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -40,134 +68,207 @@ body {
 .dark .debug-dark { background: green !important; }
 .debug-dark { background: red !important; }
 
-/* Force dark mode styles with higher specificity */
-.dark .w-2\/5 {
+/* Force dark mode styles with higher specificity - override browser defaults */
+html.dark * {
+  box-sizing: border-box;
+}
+
+html.dark .w-2\/5 {
   background-color: #1e1e1e !important;
 }
 
-.dark .bg-white {
+html.dark .bg-white,
+html.dark *[class*="bg-white"] {
   background-color: #1e1e1e !important;
 }
 
-.dark .bg-gray-50 {
+html.dark .bg-gray-50,
+html.dark *[class*="bg-gray-50"] {
   background-color: #252526 !important;
 }
 
-.dark .bg-gray-100 {
+html.dark .bg-gray-100,
+html.dark *[class*="bg-gray-100"] {
   background-color: #1a1a1a !important;
 }
 
-.dark .bg-gray-200 {
+html.dark .bg-gray-200,
+html.dark *[class*="bg-gray-200"] {
   background-color: #3e3e3e !important;
 }
 
-.dark .border-gray-300 {
+html.dark .border-gray-300,
+html.dark *[class*="border-gray-300"] {
   border-color: #3e3e3e !important;
 }
 
-.dark .text-gray-900 {
+html.dark .text-gray-900,
+html.dark *[class*="text-gray-900"] {
   color: #cccccc !important;
 }
 
-.dark .text-gray-700 {
+html.dark .text-gray-700,
+html.dark *[class*="text-gray-700"] {
   color: #cccccc !important;
 }
 
-.dark .text-gray-500 {
+html.dark .text-gray-500,
+html.dark *[class*="text-gray-500"] {
   color: #6a6a6a !important;
 }
 
-.dark .hover\:bg-gray-300:hover {
+html.dark .hover\:bg-gray-300:hover,
+html.dark *[class*="hover:bg-gray-300"]:hover {
   background-color: #4e4e4e !important;
 }
 
-.dark .hover\:bg-gray-200:hover {
+html.dark .hover\:bg-gray-200:hover,
+html.dark *[class*="hover:bg-gray-200"]:hover {
   background-color: #4e4e4e !important;
 }
 
-.dark .hover\:bg-gray-100:hover {
+html.dark .hover\:bg-gray-100:hover,
+html.dark *[class*="hover:bg-gray-100"]:hover {
   background-color: #374151 !important;
 }
 
-.dark .hover\:bg-gray-800:hover {
+html.dark .hover\:bg-gray-800:hover,
+html.dark *[class*="hover:bg-gray-800"]:hover {
   background-color: #374151 !important;
 }
 
 /* Markdown renderer dark mode overrides */
-.dark .prose h1,
-.dark .prose h2,
-.dark .prose h3,
-.dark .prose h4,
-.dark .prose h5,
-.dark .prose h6 {
+html.dark .prose h1,
+html.dark .prose h2,
+html.dark .prose h3,
+html.dark .prose h4,
+html.dark .prose h5,
+html.dark .prose h6 {
   color: #cccccc !important;
 }
 
-.dark .prose p,
-.dark .prose ul,
-.dark .prose ol,
-.dark .prose li {
+html.dark .prose p,
+html.dark .prose ul,
+html.dark .prose ol,
+html.dark .prose li {
   color: #cccccc !important;
 }
 
-.dark .prose strong {
+html.dark .prose strong {
   color: #ffffff !important;
 }
 
-.dark .prose em {
+html.dark .prose em {
   color: #cccccc !important;
 }
 
-.dark .prose code {
+html.dark .prose code {
   background-color: #3e3e3e !important;
   color: #d4d4d4 !important;
 }
 
-.dark .prose pre {
+html.dark .prose pre {
   background-color: #252526 !important;
   border-color: #3e3e3e !important;
 }
 
-.dark .prose pre code {
+html.dark .prose pre code {
   color: #d4d4d4 !important;
 }
 
-.dark .prose blockquote {
+html.dark .prose blockquote {
   background-color: #252526 !important;
   color: #cccccc !important;
 }
 
-.dark .prose a {
+html.dark .prose a {
   color: #4fc3f7 !important;
 }
 
-.dark .prose a:hover {
+html.dark .prose a:hover {
   color: #81d4fa !important;
 }
 
-.dark .prose table {
+html.dark .prose table {
   border-color: #3e3e3e !important;
 }
 
-.dark .prose thead {
+html.dark .prose thead {
   background-color: #2d2d30 !important;
   border-color: #3e3e3e !important;
 }
 
-.dark .prose tbody {
+html.dark .prose tbody {
   background-color: #252526 !important;
 }
 
-.dark .prose tr {
+html.dark .prose tr {
   border-color: #3e3e3e !important;
 }
 
-.dark .prose th {
+html.dark .prose th {
   color: #ffffff !important;
   border-color: #3e3e3e !important;
 }
 
-.dark .prose td {
+html.dark .prose td {
   color: #cccccc !important;
   border-color: #3e3e3e !important;
+}
+
+/* Sidebar theme classes using CSS variables */
+.sidebar {
+  background-color: var(--sidebar-bg) !important;
+  border-color: var(--sidebar-border) !important;
+}
+
+.sidebar-header {
+  background-color: var(--sidebar-header-bg) !important;
+  border-color: var(--sidebar-border) !important;
+}
+
+.sidebar-text {
+  color: var(--sidebar-text) !important;
+}
+
+.sidebar-text-secondary {
+  color: var(--sidebar-text-secondary) !important;
+}
+
+.sidebar-message-bg {
+  background-color: var(--sidebar-message-bg) !important;
+}
+
+.sidebar-button {
+  background-color: var(--sidebar-button-bg) !important;
+  color: var(--sidebar-text) !important;
+  border-color: var(--sidebar-border) !important;
+}
+
+.sidebar-button:hover {
+  background-color: var(--sidebar-button-hover) !important;
+}
+
+.sidebar-input {
+  background-color: var(--sidebar-input-bg) !important;
+  border-color: var(--sidebar-input-border) !important;
+  color: var(--sidebar-text) !important;
+}
+
+.sidebar-textarea {
+  color: var(--sidebar-text) !important;
+}
+
+.sidebar-textarea::placeholder {
+  color: var(--sidebar-text-secondary) !important;
+}
+
+.sidebar-pill {
+  background-color: var(--sidebar-pill-bg) !important;
+  color: var(--sidebar-pill-text) !important;
+  border-color: var(--sidebar-pill-border) !important;
+}
+
+.sidebar-pill:hover {
+  background-color: var(--sidebar-pill-hover) !important;
 }

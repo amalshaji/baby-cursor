@@ -452,10 +452,27 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         />
       </div>
 
-      <div className="w-2/5 h-full bg-white dark:bg-[#1e1e1e] border-l border-gray-300 dark:border-[#3e3e3e] flex flex-col relative">
+      <div 
+        className="w-2/5 h-full border-l flex flex-col relative sidebar"
+        style={{
+          backgroundColor: 'var(--sidebar-bg)',
+          borderLeftColor: 'var(--sidebar-border)'
+        }}
+      >
         {/* Header with controls */}
-        <div className="flex-shrink-0 p-3 bg-gray-50 dark:bg-[#252526] border-b border-gray-300 dark:border-[#3e3e3e] flex items-center justify-between">
-          <div className="text-sm text-gray-900 dark:text-[#cccccc] font-medium">Baby Cursor</div>
+        <div 
+          className="flex-shrink-0 p-3 border-b flex items-center justify-between sidebar-header"
+          style={{
+            backgroundColor: 'var(--sidebar-header-bg)',
+            borderBottomColor: 'var(--sidebar-border)'
+          }}
+        >
+          <div 
+            className="text-sm font-medium"
+            style={{ color: 'var(--sidebar-text)' }}
+          >
+            Baby Cursor
+          </div>
           <div className="flex items-center gap-2">
             <ThemeSwitcher />
             {chatHistory.length >= 10 && (
@@ -483,7 +500,10 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         {/* Chat History */}
         <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
           {chatHistory.length === 0 ? (
-            <div className="text-gray-500 dark:text-[#6a6a6a] text-sm">
+            <div 
+              className="text-sm"
+              style={{ color: 'var(--sidebar-text-secondary)' }}
+            >
               Enter instructions below to get AI-powered code modifications and
               explanations.
             </div>
@@ -573,7 +593,10 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         {/* Sample Prompts - Show when no messages */}
         {chatHistory.length === 0 && (
           <div className="flex-shrink-0 px-4 pb-2">
-            <div className="text-xs text-gray-500 dark:text-[#6a6a6a] mb-2">
+            <div 
+              className="text-xs mb-2"
+              style={{ color: 'var(--sidebar-text-secondary)' }}
+            >
               Try these suggestions:
             </div>
             <div className="flex flex-wrap gap-2">
@@ -581,7 +604,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 <button
                   key={index}
                   onClick={() => handleSamplePrompt(prompt)}
-                  className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded-full hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors border border-gray-400 dark:border-[#6a6a6a] hover:border-gray-600 dark:hover:border-[#cccccc]"
+                  className="sidebar-pill px-3 py-1 text-xs rounded-full transition-colors border"
                 >
                   {prompt}
                 </button>
@@ -591,12 +614,20 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         )}
 
         {/* Instructions Input - Moved to bottom */}
-        <div className="flex-shrink-0 p-4 border-t border-gray-300 dark:border-[#3e3e3e]">
-          <div className="bg-gray-50 dark:bg-[#252526] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
+        <div 
+          className="flex-shrink-0 p-4 border-t"
+          style={{ borderTopColor: 'var(--sidebar-border)' }}
+        >
+          <div 
+            className="sidebar-input rounded-lg border p-3"
+          >
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                <span className="text-sm text-gray-900 dark:text-[#cccccc] font-medium">
+                <span 
+                  className="text-sm font-medium"
+                  style={{ color: 'var(--sidebar-text)' }}
+                >
                   Instructions
                 </span>
               </div>
@@ -606,14 +637,14 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 <div className="flex items-center gap-2">
                   <button
                     onClick={handleAcceptCode}
-                    className="px-2 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
+                    className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
                   >
                     <span className="text-green-500">✓</span>
                     Accept
                   </button>
                   <button
                     onClick={handleUndoCode}
-                    className="px-2 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
+                    className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
                   >
                     <span className="text-red-500">✗</span>
                     Reject
@@ -626,16 +657,19 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="w-full h-24 bg-transparent text-gray-900 dark:text-[#cccccc] text-sm resize-none border-none outline-none placeholder-gray-500 dark:placeholder-[#6a6a6a]"
+              className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
               placeholder="Ask Baby Cursor to edit your code..."
               disabled={isLoading}
             />
-            <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-300 dark:border-[#3e3e3e]">
+            <div 
+              className="flex items-center justify-between mt-2 pt-2 border-t"
+              style={{ borderTopColor: 'var(--sidebar-border)' }}
+            >
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleSubmit()}
                   disabled={!instruction.trim() || isLoading}
-                  className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors disabled:bg-gray-100 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
+                  className="sidebar-button px-3 py-1 text-xs rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isLoading ? "Generating..." : "Apply"}
                 </button>
@@ -644,22 +678,32 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                     setInstruction("");
                     setResponse("");
                   }}
-                  className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors"
+                  className="sidebar-button px-3 py-1 text-xs rounded transition-colors"
                 >
                   Cancel
                 </button>
                 <div className="flex items-center gap-1">
-                  <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Model:</span>
+                  <span 
+                    className="text-xs"
+                    style={{ color: 'var(--sidebar-text-secondary)' }}
+                  >
+                    Model:
+                  </span>
                   <select
                     value={selectedModel}
                     onChange={(e) => setSelectedModel(e.target.value)}
-                    className="px-2 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded border border-gray-300 dark:border-[#4e4e4e] hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors outline-none"
+                    className="sidebar-button px-2 py-1 text-xs rounded border transition-colors outline-none"
                   >
                     <option value="gpt-oss-120b">gpt-oss-120b</option>
                   </select>
                 </div>
               </div>
-              <div className="text-xs text-gray-500 dark:text-[#6a6a6a]">⌘↵ to apply</div>
+              <div 
+                className="text-xs"
+                style={{ color: 'var(--sidebar-text-secondary)' }}
+              >
+                ⌘↵ to apply
+              </div>
             </div>
           </div>
         </div>
