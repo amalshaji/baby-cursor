@@ -40,7 +40,10 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   );
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [responseType, setResponseType] = useState<string>("explanation");
-  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(null);
+  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(
+    null
+  );
+  const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
@@ -158,9 +161,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
   };
 
   const parseResponse = (fullResponse: string) => {
-    const typeMatch = fullResponse.match(
-      /## TYPE\s*([\s\S]*?)(?=\n##|$)/
-    );
+    const typeMatch = fullResponse.match(/## TYPE\s*([\s\S]*?)(?=\n##|$)/);
     const codeMatch = fullResponse.match(
       /## CODE\s*```[\s\S]*?\n([\s\S]*?)```/
     );
@@ -321,8 +322,12 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     setPendingInlineCode(null);
   };
 
-
-  const handleInlineEdit = async (selectedText: string, instruction: string, _startPos: number, _endPos: number): Promise<string | null> => {
+  const handleInlineEdit = async (
+    selectedText: string,
+    instruction: string,
+    _startPos: number,
+    _endPos: number
+  ): Promise<string | null> => {
     try {
       const res = await fetch("/api/generate", {
         method: "POST",
@@ -612,6 +617,16 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 >
                   Cancel
                 </button>
+                <div className="flex items-center gap-1">
+                  <span className="text-xs text-[#6a6a6a]">Model:</span>
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    className="px-2 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded border border-[#4e4e4e] hover:bg-[#4e4e4e] transition-colors outline-none"
+                  >
+                    <option value="gpt-oss-120b">gpt-oss-120b</option>
+                  </select>
+                </div>
               </div>
               <div className="text-xs text-[#6a6a6a]">⌘↵ to apply</div>
             </div>
