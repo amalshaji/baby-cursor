@@ -24,13 +24,13 @@ export default function MarkdownRenderer({ content }: MarkdownRendererProps) {
             <p className="text-[#cccccc] text-sm mb-3 leading-relaxed">{children}</p>
           ),
           ul: ({ children }) => (
-            <ul className="list-disc list-inside text-[#cccccc] text-sm mb-3 space-y-1">{children}</ul>
+            <ul className="list-disc list-outside ml-4 text-[#cccccc] text-sm mb-3 space-y-1">{children}</ul>
           ),
           ol: ({ children }) => (
-            <ol className="list-decimal list-inside text-[#cccccc] text-sm mb-3 space-y-1">{children}</ol>
+            <ol className="list-decimal list-outside ml-4 text-[#cccccc] text-sm mb-3 space-y-1">{children}</ol>
           ),
           li: ({ children }) => (
-            <li className="text-[#cccccc] text-sm">{children}</li>
+            <li className="text-[#cccccc] text-sm leading-relaxed">{children}</li>
           ),
           code: ({ children, className }) => {
             const isInline = !className;
