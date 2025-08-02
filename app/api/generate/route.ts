@@ -1,0 +1,131 @@
+import Cerebras from '@cerebras/cerebras_cloud_sdk';
+import { NextRequest } from 'next/server';
+
+const cerebras = new Cerebras({
+  apiKey: process.env['CEREBRAS_API_KEY']
+});
+
+export async function POST(request: NextRequest) {
+  try {
+    const { sourceCode, instruction, chatHistory = [] } = await request.json();
+
+    if (!sourceCode || !instruction) {
+      return new Response(
+        JSON.stringify({ error: 'Source code and instruction are required' }),
+        { 
+          status: 400,
+          headers: { 'Content-Type': 'application/json' }
+        }
+      );
+    }
+
+    const systemPrompt = `You are an expert code editor assistant. You will receive source code and instructions for modifications. Your task is to:
+
+1. Analyze the provided source code
+2. Follow the user's instructions precisely
+3. Return the response in two distinct sections: CODE and EXPLANATION
+4. Ensure the code is syntactically correct and follows best practices
+5. If the instruction is unclear, ask for clarification
+
+IMPORTANT: Always structure your response exactly as follows:
+
+## CODE
+\`\`\`
+[Complete modified code here - not just the changes, but the entire updated code]
+\`\`\`
+
+## EXPLANATION
+[Clear explanation of what changes were made and why, formatted in markdown with proper headings, lists, code snippets, and emphasis where appropriate]
+
+Do not include any other text outside of these two sections. Format the explanation section using proper markdown syntax including:
+- Use **bold** for important terms
+- Use `code` for inline code references
+- Use ### for subheadings if needed
+- Use bullet points for lists
+- Use > for important notes or warnings`;
+
+    const userPrompt = `Source Code:
+\`\`\`
+${sourceCode}
+\`\`\`
+
+Instructions: ${instruction}
+
+Please provide the modified code based on these instructions.`;
+
+    // Build messages array with chat history for context
+    const messages: Array<{role: "system" | "user" | "assistant", content: string}> = [
+      {
+        role: "system" as const,
+        content: systemPrompt
+      }
+    ];
+
+    // Add chat history (last 10 messages for context)
+    chatHistory.forEach((msg: { type: string; content: string }) => {
+      if (msg.type === 'user') {
+        messages.push({
+          role: "user" as const,
+          content: msg.content
+        });
+      } else if (msg.type === 'assistant') {
+        messages.push({
+          role: "assistant" as const, 
+          content: msg.content
+        });
+      }
+    });
+
+    // Add current instruction
+    messages.push({
+      role: "user" as const,
+      content: userPrompt
+    });
+
+    const stream = await cerebras.chat.completions.create({
+      messages,
+      model: 'gpt-oss-120b',
+      stream: true,
+      max_completion_tokens: 65536,
+      temperature: 0.7,
+      top_p: 1,
+      reasoning_effort: "medium"
+    });
+
+    const encoder = new TextEncoder();
+    const readable = new ReadableStream({
+      async start(controller) {
+        try {
+          for await (const chunk of stream as any) {
+            const content = chunk.choices?.[0]?.delta?.content || '';
+            if (content) {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ content })}\n\n`));
+            }
+          }
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+    });
+
+    return new Response(readable, {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive',
+      },
+    });
+
+  } catch (error) {
+    console.error('Error generating code:', error);
+    return new Response(
+      JSON.stringify({ error: 'Failed to generate code' }),
+      { 
+        status: 500,
+        headers: { 'Content-Type': 'application/json' }
+      }
+    );
+  }
+}

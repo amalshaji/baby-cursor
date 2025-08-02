@@ -9,9 +9,12 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@cerebras/cerebras_cloud_sdk": "^1.46.0",
+    "@monaco-editor/react": "^4.7.0",
+    "next": "15.4.5",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "next": "15.4.5"
+    "react-markdown": "^10.1.0"
   },
   "devDependencies": {
     "typescript": "^5",
