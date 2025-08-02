@@ -1,13 +1,13 @@
-'use client';
+"use client";
 
-import { Editor, DiffEditor } from '@monaco-editor/react';
-import { useState } from 'react';
+import { Editor, DiffEditor } from "@monaco-editor/react";
+import { useState } from "react";
 
 interface CodeEditorProps {
   language?: string;
   defaultValue?: string;
   height?: string;
-  theme?: 'light' | 'dark';
+  theme?: "light" | "dark";
   onChange?: (value: string | undefined) => void;
   value?: string;
   pendingCode?: string | null;
@@ -15,22 +15,23 @@ interface CodeEditorProps {
 }
 
 export default function CodeEditor({
-  language = 'javascript',
+  language = "typescript",
   defaultValue = '// Welcome to Monaco Editor\nconsole.log("Hello, World!");',
-  height = '400px',
-  theme = 'dark',
+  height = "400px",
+  theme = "dark",
   onChange,
   value: externalValue,
   pendingCode,
-  showDiff = false
+  showDiff = false,
 }: CodeEditorProps) {
   const [internalValue, setInternalValue] = useState(defaultValue);
 
-  const currentValue = externalValue !== undefined ? externalValue : internalValue;
+  const currentValue =
+    externalValue !== undefined ? externalValue : internalValue;
 
   const handleEditorChange = (value: string | undefined) => {
     if (externalValue === undefined) {
-      setInternalValue(value || '');
+      setInternalValue(value || "");
     }
     onChange?.(value);
   };
@@ -43,11 +44,11 @@ export default function CodeEditor({
         language={language}
         original={currentValue}
         modified={pendingCode}
-        theme={theme === 'dark' ? 'vs-dark' : 'vs-light'}
+        theme={theme === "dark" ? "vs-dark" : "vs-light"}
         options={{
           minimap: { enabled: false },
           fontSize: 14,
-          lineNumbers: 'on',
+          lineNumbers: "on",
           roundedSelection: false,
           scrollBeyondLastLine: false,
           automaticLayout: true,
@@ -65,12 +66,12 @@ export default function CodeEditor({
       height={height}
       language={language}
       value={currentValue}
-      theme={theme === 'dark' ? 'vs-dark' : 'vs-light'}
+      theme={theme === "dark" ? "vs-dark" : "vs-light"}
       onChange={handleEditorChange}
       options={{
         minimap: { enabled: false },
         fontSize: 14,
-        lineNumbers: 'on',
+        lineNumbers: "on",
         roundedSelection: false,
         scrollBeyondLastLine: false,
         automaticLayout: true,

@@ -11,6 +11,14 @@ interface ChatMessage {
   timestamp: Date;
 }
 
+interface Checkpoint {
+  id: string;
+  sourceCode: string;
+  chatHistory: ChatMessage[];
+  timestamp: Date;
+  description: string;
+}
+
 export default function Home() {
   const [sourceCode, setSourceCode] = useState(
     `// Simple Calculator
@@ -34,6 +42,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -54,6 +63,98 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
     }
   }, [hasUsedInstructions, isLoading]);
 
+  // Load checkpoints from localStorage on mount and create initial checkpoint
+  useEffect(() => {
+    const savedCheckpoints = localStorage.getItem("baby-cursor-checkpoints");
+    if (savedCheckpoints) {
+      try {
+        const parsed = JSON.parse(savedCheckpoints);
+        const checkpointsWithDates = parsed.map((cp: any) => ({
+          ...cp,
+          timestamp: new Date(cp.timestamp),
+          chatHistory: cp.chatHistory.map((msg: any) => ({
+            ...msg,
+            timestamp: new Date(msg.timestamp),
+          })),
+        }));
+        setCheckpoints(checkpointsWithDates);
+      } catch (error) {
+        console.error("Failed to load checkpoints:", error);
+      }
+    } else {
+      // Create initial checkpoint if none exist
+      setTimeout(() => {
+        const initialCheckpoint: Checkpoint = {
+          id: Date.now().toString(),
+          sourceCode: `// Simple Calculator
+function calculate(a, b, operation) {
+  switch (operation) {
+    case 'add': return a + b;
+    case 'subtract': return a - b;
+    case 'multiply': return a * b;
+    case 'divide': return b !== 0 ? a / b : 'Error: Division by zero';
+    default: return 'Error: Invalid operation';
+  }
+}
+
+// Usage examples
+console.log(calculate(10, 5, 'add'));      // 15
+console.log(calculate(10, 5, 'subtract')); // 5
+console.log(calculate(10, 5, 'multiply')); // 50
+console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
+          chatHistory: [],
+          timestamp: new Date(),
+          description: "Initial state",
+        };
+        setCheckpoints([initialCheckpoint]);
+      }, 100);
+    }
+  }, []);
+
+  // Save checkpoints to localStorage whenever they change
+  useEffect(() => {
+    if (checkpoints.length > 0) {
+      localStorage.setItem(
+        "baby-cursor-checkpoints",
+        JSON.stringify(checkpoints)
+      );
+    }
+  }, [checkpoints]);
+
+  const createCheckpoint = (description: string) => {
+    const checkpoint: Checkpoint = {
+      id: Date.now().toString(),
+      sourceCode,
+      chatHistory: [...chatHistory],
+      timestamp: new Date(),
+      description,
+    };
+    setCheckpoints((prev) => [checkpoint, ...prev].slice(0, 20)); // Keep only last 20 checkpoints
+    return checkpoint.id;
+  };
+
+  const rollbackToCheckpoint = (checkpointId: string) => {
+    const checkpoint = checkpoints.find((cp) => cp.id === checkpointId);
+    if (
+      checkpoint &&
+      window.confirm(
+        `Are you sure you want to rollback to this checkpoint? This will restore the editor state and delete all messages sent after this point.`
+      )
+    ) {
+      setSourceCode(checkpoint.sourceCode);
+      setChatHistory([...checkpoint.chatHistory]);
+      setPendingCode(null);
+      setResponse("");
+
+      // Remove all checkpoints created after this one
+      setCheckpoints((prev) =>
+        prev.filter(
+          (cp) => new Date(cp.timestamp) <= new Date(checkpoint.timestamp)
+        )
+      );
+    }
+  };
+
   const parseResponse = (fullResponse: string) => {
     const codeMatch = fullResponse.match(
       /## CODE\s*```[\s\S]*?\n([\s\S]*?)```/
@@ -71,6 +172,13 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
+
+    // Create checkpoint before submitting instruction
+    createCheckpoint(
+      `Before: "${currentInstruction.slice(0, 50)}${
+        currentInstruction.length > 50 ? "..." : ""
+      }"`
+    );
 
     // Add user message to chat history
     const userMessage: ChatMessage = {
@@ -167,6 +275,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
 
   const handleAcceptCode = () => {
     if (pendingCode) {
+      createCheckpoint("Code accepted");
       setSourceCode(pendingCode);
       setPendingCode(null);
     }
@@ -201,14 +310,14 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   const samplePrompts = [
     "Add error handling to this function",
     "Convert this to TypeScript",
-    "Add input validation"
+    "Add input validation",
   ];
 
   return (
     <div className="h-screen w-screen flex">
       <div className="w-3/5 h-full">
         <CodeEditor
-          language="javascript"
+          language="typescript"
           height="100vh"
           theme="dark"
           onChange={(value) => setSourceCode(value || "")}
@@ -218,29 +327,35 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
         />
       </div>
 
-      <div className="w-2/5 h-full bg-[#1e1e1e] border-l border-[#3e3e3e] flex flex-col">
-        {/* New Chat Button - Sticky Header when 10 messages reached */}
+      <div className="w-2/5 h-full bg-[#1e1e1e] border-l border-[#3e3e3e] flex flex-col relative">
+        {/* Header with controls */}
+        <div className="flex-shrink-0 p-3 bg-[#252526] border-b border-[#3e3e3e] flex items-center justify-between">
+          <div className="text-sm text-[#cccccc] font-medium">Baby Cursor</div>
+          <div className="flex items-center gap-2">
+            {chatHistory.length >= 10 && (
+              <button
+                onClick={handleNewChat}
+                className="px-2 py-1 text-xs bg-orange-600 text-white rounded hover:bg-orange-700 transition-colors"
+                title="Start new chat (limit reached)"
+              >
+                New Chat
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Chat limit warning - only show when at limit and no header buttons */}
         {chatHistory.length >= 10 && (
-          <div className="flex-shrink-0 p-4 bg-[#252526] border-b border-orange-600">
-            <div className="text-orange-400 text-sm font-medium mb-2">
-              Chat limit reached
+          <div className="flex-shrink-0 p-3 bg-[#1a1a1a] border-b border-orange-600/50">
+            <div className="text-orange-400 text-xs">
+              Chat limit reached - consider starting a new chat for better
+              performance
             </div>
-            <div className="text-[#cccccc] text-sm mb-3">
-              For better code writing, start a new chat. Your current code
-              will remain unchanged.
-            </div>
-            <button
-              onClick={handleNewChat}
-              className="px-3 py-1 text-xs bg-orange-600 text-white rounded hover:bg-orange-700 transition-colors"
-            >
-              Start New Chat
-            </button>
           </div>
         )}
-        
+
         {/* Chat History */}
         <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
-
           {chatHistory.length === 0 ? (
             <div className="text-[#6a6a6a] text-sm">
               Enter instructions below to get AI-powered code modifications and
@@ -261,10 +376,28 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
                           {message.timestamp.toLocaleTimeString()}
                         </span>
                       </div>
-                      <div className="bg-[#252526] rounded-lg border border-[#3e3e3e] p-3">
-                        <div className="text-[#cccccc] text-sm">
-                          {message.content}
+                      <div className="relative">
+                        <div className="bg-[#252526] rounded-lg border border-[#3e3e3e] p-3">
+                          <div className="text-[#cccccc] text-sm">
+                            {message.content}
+                          </div>
                         </div>
+                        <button
+                          onClick={() => {
+                            const checkpoint = checkpoints.find((cp) =>
+                              cp.description.includes(
+                                message.content.slice(0, 50)
+                              )
+                            );
+                            if (checkpoint) {
+                              rollbackToCheckpoint(checkpoint.id);
+                            }
+                          }}
+                          className="absolute -bottom-3 -right-1 px-1 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] border border-[#6a6a6a] hover:border-[#cccccc] opacity-80 hover:opacity-100 transition-all"
+                          title="Restore to this point and load message in instructions"
+                        >
+                          Restore
+                        </button>
                       </div>
                     </div>
                   ) : (
@@ -314,7 +447,9 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
         {/* Sample Prompts - Show when no messages */}
         {chatHistory.length === 0 && (
           <div className="flex-shrink-0 px-4 pb-2">
-            <div className="text-xs text-[#6a6a6a] mb-2">Try these suggestions:</div>
+            <div className="text-xs text-[#6a6a6a] mb-2">
+              Try these suggestions:
+            </div>
             <div className="flex flex-wrap gap-2">
               {samplePrompts.map((prompt, index) => (
                 <button
