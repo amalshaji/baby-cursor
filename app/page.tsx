@@ -372,9 +372,9 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
             <div className="flex items-center justify-between mt-2 pt-2 border-t border-[#3e3e3e]">
               <div className="flex items-center gap-2">
                 <button
-                  onClick={handleSubmit}
+                  onClick={() => handleSubmit()}
                   disabled={!instruction.trim() || isLoading}
-                  className="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors disabled:bg-blue-400 disabled:cursor-not-allowed"
+                  className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors disabled:bg-[#2e2e2e] disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
                 >
                   {isLoading ? "Generating..." : "Apply"}
                 </button>
