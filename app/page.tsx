@@ -39,6 +39,7 @@ console.log(calculate(10, 5, 'multiply')); // 50
 console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   );
   const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const [responseType, setResponseType] = useState<string>("explanation");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
@@ -156,6 +157,9 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
   };
 
   const parseResponse = (fullResponse: string) => {
+    const typeMatch = fullResponse.match(
+      /## TYPE\s*([\s\S]*?)(?=\n##|$)/
+    );
     const codeMatch = fullResponse.match(
       /## CODE\s*```[\s\S]*?\n([\s\S]*?)```/
     );
@@ -163,10 +167,11 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
       /## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/
     );
 
+    const type = typeMatch ? typeMatch[1].trim() : "explanation";
     const code = codeMatch ? codeMatch[1].trim() : "";
     const explanation = explanationMatch ? explanationMatch[1].trim() : "";
 
-    return { code, explanation };
+    return { type, code, explanation };
   };
 
   const handleSubmit = async (customInstruction?: string) => {
@@ -192,6 +197,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     setInstruction("");
     setIsLoading(true);
     setResponse("");
+    setResponseType("explanation");
     setHasUsedInstructions(true);
 
     try {
@@ -230,8 +236,9 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 setIsLoading(false);
 
                 // Parse the complete response
-                const { code, explanation } = parseResponse(fullResponse);
-                if (code) {
+                const { type, code, explanation } = parseResponse(fullResponse);
+                setResponseType(type);
+                if (type === "generation" && code) {
                   setPendingCode(code);
                 }
                 if (explanation) {
@@ -283,6 +290,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
 
   const handleUndoCode = () => {
     setPendingCode(null);
+    setResponseType("explanation");
   };
 
   const handleNewChat = () => {
@@ -293,6 +301,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     setChatHistory([]);
     setPendingCode(null);
     setResponse("");
+    setResponseType("explanation");
   };
 
   const handleSamplePrompt = (prompt: string) => {
@@ -311,6 +320,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     "Add error handling to this function",
     "Convert this to TypeScript",
     "Add input validation",
+    "Explain this code",
   ];
 
   return (
@@ -323,7 +333,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
           onChange={(value) => setSourceCode(value || "")}
           value={sourceCode}
           pendingCode={pendingCode}
-          showDiff={!!pendingCode}
+          showDiff={!!pendingCode && responseType === "generation"}
         />
       </div>
 
@@ -475,8 +485,8 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 </span>
               </div>
 
-              {/* Accept/Reject buttons - Show when there's pending code */}
-              {pendingCode && (
+              {/* Accept/Reject buttons - Show when there's pending code and response type is generation */}
+              {pendingCode && responseType === "generation" && (
                 <div className="flex items-center gap-2">
                   <button
                     onClick={handleAcceptCode}

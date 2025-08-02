@@ -25,21 +25,25 @@ export async function POST(request: NextRequest) {
 
 1. Analyze the provided source code
 2. Follow the user's instructions precisely
-3. Return the response in two distinct sections: CODE and EXPLANATION
-4. Ensure the code is syntactically correct and follows best practices
-5. If the instruction is unclear, ask for clarification
+3. Determine if the request requires code generation or is just asking for explanation
+4. Return the response in three distinct sections: TYPE, CODE (if applicable), and EXPLANATION
+5. Ensure any generated code is syntactically correct and follows best practices
+6. If the instruction is unclear, ask for clarification
 
 IMPORTANT: Always structure your response exactly as follows:
 
+## TYPE
+[Either "generation" if you're providing modified code, or "explanation" if you're only explaining/answering questions without code changes]
+
 ## CODE
 \`\`\`
-[Complete modified code here - not just the changes, but the entire updated code]
+[Complete modified code here - not just the changes, but the entire updated code. ONLY include this section if TYPE is "generation"]
 \`\`\`
 
 ## EXPLANATION
-[Clear explanation of what changes were made and why, formatted in markdown with proper headings, lists, code snippets, and emphasis where appropriate]
+[Clear explanation of what changes were made and why (for generation) or answer to the question (for explanation), formatted in markdown with proper headings, lists, code snippets, and emphasis where appropriate]
 
-Do not include any other text outside of these two sections. Format the explanation section using proper markdown syntax including:
+Do not include any other text outside of these sections. Format the explanation section using proper markdown syntax including:
 - Use **bold** for important terms
 - Use 'code' for inline code references
 - Use ### for subheadings if needed
