@@ -1,6 +1,7 @@
-'use client';
+"use client";
 
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 interface MarkdownRendererProps {
   content: string;
@@ -10,27 +11,42 @@ export default function MarkdownRenderer({ content }: MarkdownRendererProps) {
   return (
     <div className="prose prose-invert prose-sm max-w-none">
       <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
         components={{
           h1: ({ children }) => (
-            <h1 className="text-lg font-bold text-[#cccccc] mb-3 mt-4 first:mt-0">{children}</h1>
+            <h1 className="text-lg font-bold text-[#cccccc] mb-3 mt-4 first:mt-0">
+              {children}
+            </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-base font-semibold text-[#cccccc] mb-2 mt-3 first:mt-0">{children}</h2>
+            <h2 className="text-base font-semibold text-[#cccccc] mb-2 mt-3 first:mt-0">
+              {children}
+            </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="text-sm font-semibold text-[#cccccc] mb-2 mt-3 first:mt-0">{children}</h3>
+            <h3 className="text-sm font-semibold text-[#cccccc] mb-2 mt-3 first:mt-0">
+              {children}
+            </h3>
           ),
           p: ({ children }) => (
-            <p className="text-[#cccccc] text-sm mb-3 leading-relaxed">{children}</p>
+            <p className="text-[#cccccc] text-sm mb-3 leading-relaxed">
+              {children}
+            </p>
           ),
           ul: ({ children }) => (
-            <ul className="list-disc list-outside ml-4 text-[#cccccc] text-sm mb-3 space-y-1">{children}</ul>
+            <ul className="list-disc list-outside ml-4 text-[#cccccc] text-sm mb-3 space-y-1">
+              {children}
+            </ul>
           ),
           ol: ({ children }) => (
-            <ol className="list-decimal list-outside ml-4 text-[#cccccc] text-sm mb-3 space-y-1">{children}</ol>
+            <ol className="list-decimal list-outside ml-4 text-[#cccccc] text-sm mb-3 space-y-1">
+              {children}
+            </ol>
           ),
           li: ({ children }) => (
-            <li className="text-[#cccccc] text-sm leading-relaxed">{children}</li>
+            <li className="text-[#cccccc] text-sm leading-relaxed">
+              {children}
+            </li>
           ),
           code: ({ children, className }) => {
             const isInline = !className;
@@ -43,7 +59,9 @@ export default function MarkdownRenderer({ content }: MarkdownRendererProps) {
             }
             return (
               <pre className="bg-[#252526] border border-[#3e3e3e] rounded p-3 mb-3 overflow-x-auto">
-                <code className="text-[#d4d4d4] text-xs font-mono">{children}</code>
+                <code className="text-[#d4d4d4] text-xs font-mono">
+                  {children}
+                </code>
               </pre>
             );
           },
@@ -64,14 +82,46 @@ export default function MarkdownRenderer({ content }: MarkdownRendererProps) {
             </blockquote>
           ),
           a: ({ href, children }) => (
-            <a 
-              href={href} 
-              className="text-blue-400 hover:text-blue-300 underline" 
-              target="_blank" 
+            <a
+              href={href}
+              className="text-blue-400 hover:text-blue-300 underline"
+              target="_blank"
               rel="noopener noreferrer"
             >
               {children}
             </a>
+          ),
+          table: ({ children }) => (
+            <div className="overflow-x-auto mb-3">
+              <table className="min-w-full border border-[#3e3e3e] rounded-lg">
+                {children}
+              </table>
+            </div>
+          ),
+          thead: ({ children }) => (
+            <thead className="bg-[#2d2d30] border-b border-[#3e3e3e]">
+              {children}
+            </thead>
+          ),
+          tbody: ({ children }) => (
+            <tbody className="bg-[#252526]">
+              {children}
+            </tbody>
+          ),
+          tr: ({ children }) => (
+            <tr className="border-b border-[#3e3e3e] last:border-b-0">
+              {children}
+            </tr>
+          ),
+          th: ({ children }) => (
+            <th className="px-3 py-2 text-left text-xs font-semibold text-[#ffffff] border-r border-[#3e3e3e] last:border-r-0">
+              {children}
+            </th>
+          ),
+          td: ({ children }) => (
+            <td className="px-3 py-2 text-xs text-[#cccccc] border-r border-[#3e3e3e] last:border-r-0">
+              {children}
+            </td>
           ),
         }}
       >

@@ -243,6 +243,7 @@ export default function CodeEditor({
           options={{
             minimap: { enabled: false },
             fontSize: 14,
+            fontFamily: "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
             lineNumbers: "on",
             roundedSelection: false,
             scrollBeyondLastLine: false,
@@ -392,6 +393,7 @@ export default function CodeEditor({
         options={{
           minimap: { enabled: false },
           fontSize: 14,
+          fontFamily: "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
           lineNumbers: "on",
           roundedSelection: false,
           scrollBeyondLastLine: false,
