@@ -40,6 +40,8 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   );
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [responseType, setResponseType] = useState<string>("explanation");
+  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(null);
+  const [isInlineEditDialogOpen, setIsInlineEditDialogOpen] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
@@ -309,6 +311,84 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     handleSubmit(prompt);
   };
 
+  const handleAcceptInlineEdit = () => {
+    if (pendingInlineCode) {
+      setSourceCode(pendingInlineCode);
+      setPendingInlineCode(null);
+    }
+  };
+
+  const handleRejectInlineEdit = () => {
+    setPendingInlineCode(null);
+  };
+
+  const handleCloseInlineDialog = () => {
+    setIsInlineEditDialogOpen(false);
+  };
+
+  const handleInlineEdit = async (selectedText: string, instruction: string, startPos: number, endPos: number): Promise<string | null> => {
+    try {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          sourceCode: sourceCode,
+          selectedText: selectedText,
+          instruction: instruction,
+          isInlineEdit: true,
+          chatHistory: [], // Don't include chat history for inline edits
+        }),
+      });
+
+      if (!res.ok) {
+        throw new Error("Failed to generate inline edit");
+      }
+
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder();
+      let fullResponse = "";
+
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value);
+          const lines = chunk.split("\n");
+
+          for (const line of lines) {
+            if (line.startsWith("data: ")) {
+              const data = line.slice(6);
+              if (data === "[DONE]") {
+                // Parse the complete response
+                const { type, code } = parseResponse(fullResponse);
+                if (type === "generation" && code) {
+                  setPendingInlineCode(code);
+                  return code;
+                }
+                return null;
+              }
+              try {
+                const parsed = JSON.parse(data);
+                if (parsed.content) {
+                  fullResponse += parsed.content;
+                }
+              } catch {
+                // Skip invalid JSON
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error("Error with inline edit:", error);
+      return null;
+    }
+    return null;
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.metaKey && e.key === "Enter") {
       e.preventDefault();
@@ -334,6 +414,11 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
           value={sourceCode}
           pendingCode={pendingCode}
           showDiff={!!pendingCode && responseType === "generation"}
+          onInlineEdit={handleInlineEdit}
+          pendingInlineCode={pendingInlineCode}
+          onAcceptInlineEdit={handleAcceptInlineEdit}
+          onRejectInlineEdit={handleRejectInlineEdit}
+          onCloseInlineDialog={handleCloseInlineDialog}
         />
       </div>
 

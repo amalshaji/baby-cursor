@@ -9,7 +9,7 @@ const cerebras = new Cerebras({
 
 export async function POST(request: NextRequest) {
   try {
-    const { sourceCode, instruction, chatHistory = [] } = await request.json();
+    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false } = await request.json();
 
     if (!sourceCode || !instruction) {
       return new Response(
@@ -50,7 +50,24 @@ Do not include any other text outside of these sections. Format the explanation 
 - Use bullet points for lists
 - Use > for important notes or warnings`;
 
-    const userPrompt = `Source Code:
+    let userPrompt: string;
+    
+    if (isInlineEdit && selectedText) {
+      userPrompt = `Source Code:
+\`\`\`
+${sourceCode}
+\`\`\`
+
+Selected Text to Modify:
+\`\`\`
+${selectedText}
+\`\`\`
+
+Instructions: ${instruction}
+
+IMPORTANT: Focus your changes primarily on the selected text section above. Make minimal changes to other parts of the code unless absolutely necessary for the functionality to work correctly. Return the complete updated source code with your modifications applied to the selected section.`;
+    } else {
+      userPrompt = `Source Code:
 \`\`\`
 ${sourceCode}
 \`\`\`
@@ -58,8 +75,9 @@ ${sourceCode}
 Instructions: ${instruction}
 
 Please provide the modified code based on these instructions.`;
+    }
 
-    // Build messages array with chat history for context
+    // Build messages array with chat history for context (skip for inline edits)
     const messages: Array<{role: "system" | "user" | "assistant", content: string}> = [
       {
         role: "system" as const,
@@ -67,20 +85,22 @@ Please provide the modified code based on these instructions.`;
       }
     ];
 
-    // Add chat history (last 10 messages for context)
-    chatHistory.forEach((msg: { type: string; content: string }) => {
-      if (msg.type === 'user') {
-        messages.push({
-          role: "user" as const,
-          content: msg.content
-        });
-      } else if (msg.type === 'assistant') {
-        messages.push({
-          role: "assistant" as const, 
-          content: msg.content
-        });
-      }
-    });
+    // Add chat history (last 10 messages for context) - skip for inline edits
+    if (!isInlineEdit) {
+      chatHistory.forEach((msg: { type: string; content: string }) => {
+        if (msg.type === 'user') {
+          messages.push({
+            role: "user" as const,
+            content: msg.content
+          });
+        } else if (msg.type === 'assistant') {
+          messages.push({
+            role: "assistant" as const, 
+            content: msg.content
+          });
+        }
+      });
+    }
 
     // Add current instruction
     messages.push({
