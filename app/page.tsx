@@ -179,6 +179,27 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     return { type, code, explanation };
   };
 
+  const extractExplanationFromStream = (streamResponse: string) => {
+    // Look for explanation section in the streaming response
+    const explanationMatch = streamResponse.match(/## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/);
+    if (explanationMatch) {
+      return explanationMatch[1].trim();
+    }
+    
+    // If no explanation section found yet, check if we're still in the explanation part
+    // by looking for content after the last ## EXPLANATION marker
+    const lastExplanationIndex = streamResponse.lastIndexOf('## EXPLANATION');
+    if (lastExplanationIndex !== -1) {
+      const afterExplanation = streamResponse.substring(lastExplanationIndex + 14).trim();
+      // Don't show if we've hit another section
+      if (afterExplanation && !afterExplanation.includes('## TYPE') && !afterExplanation.includes('## CODE')) {
+        return afterExplanation;
+      }
+    }
+    
+    return "";
+  };
+
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
@@ -538,8 +559,8 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                   </div>
                   {response && (
                     <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
-                      <div className="text-gray-900 dark:text-[#cccccc] text-sm whitespace-pre-wrap opacity-70">
-                        {response}
+                      <div className="text-gray-900 dark:text-[#cccccc] text-sm opacity-70">
+                        <MarkdownRenderer content={extractExplanationFromStream(response)} />
                       </div>
                     </div>
                   )}
