@@ -199,7 +199,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     setInstruction("");
     setIsLoading(true);
     setResponse("");
-    setResponseType("explanation");
+    // Don't reset responseType or pendingCode to preserve editor state
     setHasUsedInstructions(true);
 
     try {
@@ -239,9 +239,15 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
 
                 // Parse the complete response
                 const { type, code, explanation } = parseResponse(fullResponse);
-                setResponseType(type);
+
                 if (type === "generation" && code) {
+                  setResponseType(type);
                   setPendingCode(code);
+                } else if (type === "explanation") {
+                  // Only change to explanation if no pending code or if user wants explanation
+                  if (!pendingCode) {
+                    setResponseType("explanation");
+                  }
                 }
                 if (explanation) {
                   // Add assistant message to chat history
