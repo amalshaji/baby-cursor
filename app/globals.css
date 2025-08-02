@@ -3,12 +3,30 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --editor-bg: #ffffff;
+  --panel-bg: #f8f9fa;
+  --border-color: #e5e7eb;
+  --hover-bg: #f3f4f6;
+}
+
+html.dark,
+:root[data-theme="dark"] {
+  --background: #0a0a0a;
+  --foreground: #ededed;
+  --editor-bg: #1e1e1e;
+  --panel-bg: #1e1e1e;
+  --border-color: #3e3e3e;
+  --hover-bg: #252526;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --background: #0a0a0a;
     --foreground: #ededed;
+    --editor-bg: #1e1e1e;
+    --panel-bg: #1e1e1e;
+    --border-color: #3e3e3e;
+    --hover-bg: #252526;
   }
 }
 
@@ -16,4 +34,140 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Debug styles to ensure dark mode works */
+.dark .debug-dark { background: green !important; }
+.debug-dark { background: red !important; }
+
+/* Force dark mode styles with higher specificity */
+.dark .w-2\/5 {
+  background-color: #1e1e1e !important;
+}
+
+.dark .bg-white {
+  background-color: #1e1e1e !important;
+}
+
+.dark .bg-gray-50 {
+  background-color: #252526 !important;
+}
+
+.dark .bg-gray-100 {
+  background-color: #1a1a1a !important;
+}
+
+.dark .bg-gray-200 {
+  background-color: #3e3e3e !important;
+}
+
+.dark .border-gray-300 {
+  border-color: #3e3e3e !important;
+}
+
+.dark .text-gray-900 {
+  color: #cccccc !important;
+}
+
+.dark .text-gray-700 {
+  color: #cccccc !important;
+}
+
+.dark .text-gray-500 {
+  color: #6a6a6a !important;
+}
+
+.dark .hover\:bg-gray-300:hover {
+  background-color: #4e4e4e !important;
+}
+
+.dark .hover\:bg-gray-200:hover {
+  background-color: #4e4e4e !important;
+}
+
+.dark .hover\:bg-gray-100:hover {
+  background-color: #374151 !important;
+}
+
+.dark .hover\:bg-gray-800:hover {
+  background-color: #374151 !important;
+}
+
+/* Markdown renderer dark mode overrides */
+.dark .prose h1,
+.dark .prose h2,
+.dark .prose h3,
+.dark .prose h4,
+.dark .prose h5,
+.dark .prose h6 {
+  color: #cccccc !important;
+}
+
+.dark .prose p,
+.dark .prose ul,
+.dark .prose ol,
+.dark .prose li {
+  color: #cccccc !important;
+}
+
+.dark .prose strong {
+  color: #ffffff !important;
+}
+
+.dark .prose em {
+  color: #cccccc !important;
+}
+
+.dark .prose code {
+  background-color: #3e3e3e !important;
+  color: #d4d4d4 !important;
+}
+
+.dark .prose pre {
+  background-color: #252526 !important;
+  border-color: #3e3e3e !important;
+}
+
+.dark .prose pre code {
+  color: #d4d4d4 !important;
+}
+
+.dark .prose blockquote {
+  background-color: #252526 !important;
+  color: #cccccc !important;
+}
+
+.dark .prose a {
+  color: #4fc3f7 !important;
+}
+
+.dark .prose a:hover {
+  color: #81d4fa !important;
+}
+
+.dark .prose table {
+  border-color: #3e3e3e !important;
+}
+
+.dark .prose thead {
+  background-color: #2d2d30 !important;
+  border-color: #3e3e3e !important;
+}
+
+.dark .prose tbody {
+  background-color: #252526 !important;
+}
+
+.dark .prose tr {
+  border-color: #3e3e3e !important;
+}
+
+.dark .prose th {
+  color: #ffffff !important;
+  border-color: #3e3e3e !important;
+}
+
+.dark .prose td {
+  color: #cccccc !important;
+  border-color: #3e3e3e !important;
 }

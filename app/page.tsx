@@ -2,7 +2,9 @@
 
 import CodeEditor from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
+import ThemeSwitcher from "./components/ThemeSwitcher";
 import { useState, useEffect, useRef } from "react";
+import { useTheme } from "./contexts/ThemeContext";
 
 interface ChatMessage {
   id: string;
@@ -20,6 +22,7 @@ interface Checkpoint {
 }
 
 export default function Home() {
+  const { theme } = useTheme();
   const [sourceCode, setSourceCode] = useState(
     `// Simple Calculator
 function calculate(a, b, operation) {
@@ -416,7 +419,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         <CodeEditor
           language="typescript"
           height="100vh"
-          theme="dark"
+          theme={theme === "light" ? "light" : "dark"}
           onChange={(value) => setSourceCode(value || "")}
           value={sourceCode}
           pendingCode={pendingCode}
@@ -428,11 +431,12 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         />
       </div>
 
-      <div className="w-2/5 h-full bg-[#1e1e1e] border-l border-[#3e3e3e] flex flex-col relative">
+      <div className="w-2/5 h-full bg-white dark:bg-[#1e1e1e] border-l border-gray-300 dark:border-[#3e3e3e] flex flex-col relative">
         {/* Header with controls */}
-        <div className="flex-shrink-0 p-3 bg-[#252526] border-b border-[#3e3e3e] flex items-center justify-between">
-          <div className="text-sm text-[#cccccc] font-medium">Baby Cursor</div>
+        <div className="flex-shrink-0 p-3 bg-gray-50 dark:bg-[#252526] border-b border-gray-300 dark:border-[#3e3e3e] flex items-center justify-between">
+          <div className="text-sm text-gray-900 dark:text-[#cccccc] font-medium">Baby Cursor</div>
           <div className="flex items-center gap-2">
+            <ThemeSwitcher />
             {chatHistory.length >= 10 && (
               <button
                 onClick={handleNewChat}
@@ -447,8 +451,8 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
 
         {/* Chat limit warning - only show when at limit and no header buttons */}
         {chatHistory.length >= 10 && (
-          <div className="flex-shrink-0 p-3 bg-[#1a1a1a] border-b border-orange-600/50">
-            <div className="text-orange-400 text-xs">
+          <div className="flex-shrink-0 p-3 bg-orange-50 dark:bg-[#1a1a1a] border-b border-orange-600/50">
+            <div className="text-orange-600 dark:text-orange-400 text-xs">
               Chat limit reached - consider starting a new chat for better
               performance
             </div>
@@ -458,7 +462,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         {/* Chat History */}
         <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
           {chatHistory.length === 0 ? (
-            <div className="text-[#6a6a6a] text-sm">
+            <div className="text-gray-500 dark:text-[#6a6a6a] text-sm">
               Enter instructions below to get AI-powered code modifications and
               explanations.
             </div>
@@ -470,16 +474,16 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                     <div className="mb-2">
                       <div className="flex items-center gap-2 mb-2">
                         <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                        <span className="text-xs text-[#cccccc] font-medium">
+                        <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
                           You
                         </span>
-                        <span className="text-xs text-[#6a6a6a]">
+                        <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
                           {message.timestamp.toLocaleTimeString()}
                         </span>
                       </div>
                       <div className="relative">
-                        <div className="bg-[#252526] rounded-lg border border-[#3e3e3e] p-3">
-                          <div className="text-[#cccccc] text-sm">
+                        <div className="bg-gray-50 dark:bg-[#252526] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
+                          <div className="text-gray-900 dark:text-[#cccccc] text-sm">
                             {message.content}
                           </div>
                         </div>
@@ -494,7 +498,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                               rollbackToCheckpoint(checkpoint.id);
                             }
                           }}
-                          className="absolute -bottom-3 -right-1 px-1 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] border border-[#6a6a6a] hover:border-[#cccccc] opacity-80 hover:opacity-100 transition-all"
+                          className="absolute -bottom-3 -right-1 px-1 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] border border-gray-400 dark:border-[#6a6a6a] hover:border-gray-600 dark:hover:border-[#cccccc] opacity-80 hover:opacity-100 transition-all"
                           title="Restore to this point and load message in instructions"
                         >
                           Restore
@@ -505,14 +509,14 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                     <div className="mb-2">
                       <div className="flex items-center gap-2 mb-2">
                         <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                        <span className="text-xs text-[#cccccc] font-medium">
+                        <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
                           Baby Cursor
                         </span>
-                        <span className="text-xs text-[#6a6a6a]">
+                        <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
                           {message.timestamp.toLocaleTimeString()}
                         </span>
                       </div>
-                      <div className="bg-[#1a1a1a] rounded-lg border border-[#3e3e3e] p-3">
+                      <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
                         <MarkdownRenderer content={message.content} />
                       </div>
                     </div>
@@ -525,16 +529,16 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 <div className="flex flex-col mb-2">
                   <div className="flex items-center gap-2 mb-2">
                     <div className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse"></div>
-                    <span className="text-xs text-[#cccccc] font-medium">
+                    <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
                       Baby Cursor
                     </span>
-                    <span className="text-xs text-[#6a6a6a]">
+                    <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
                       Generating...
                     </span>
                   </div>
                   {response && (
-                    <div className="bg-[#1a1a1a] rounded-lg border border-[#3e3e3e] p-3">
-                      <div className="text-[#cccccc] text-sm whitespace-pre-wrap opacity-70">
+                    <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
+                      <div className="text-gray-900 dark:text-[#cccccc] text-sm whitespace-pre-wrap opacity-70">
                         {response}
                       </div>
                     </div>
@@ -548,7 +552,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         {/* Sample Prompts - Show when no messages */}
         {chatHistory.length === 0 && (
           <div className="flex-shrink-0 px-4 pb-2">
-            <div className="text-xs text-[#6a6a6a] mb-2">
+            <div className="text-xs text-gray-500 dark:text-[#6a6a6a] mb-2">
               Try these suggestions:
             </div>
             <div className="flex flex-wrap gap-2">
@@ -556,7 +560,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 <button
                   key={index}
                   onClick={() => handleSamplePrompt(prompt)}
-                  className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded-full hover:bg-[#4e4e4e] transition-colors border border-[#6a6a6a] hover:border-[#cccccc]"
+                  className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded-full hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors border border-gray-400 dark:border-[#6a6a6a] hover:border-gray-600 dark:hover:border-[#cccccc]"
                 >
                   {prompt}
                 </button>
@@ -566,12 +570,12 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         )}
 
         {/* Instructions Input - Moved to bottom */}
-        <div className="flex-shrink-0 p-4 border-t border-[#3e3e3e]">
-          <div className="bg-[#252526] rounded-lg border border-[#3e3e3e] p-3">
+        <div className="flex-shrink-0 p-4 border-t border-gray-300 dark:border-[#3e3e3e]">
+          <div className="bg-gray-50 dark:bg-[#252526] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2">
                 <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                <span className="text-sm text-[#cccccc] font-medium">
+                <span className="text-sm text-gray-900 dark:text-[#cccccc] font-medium">
                   Instructions
                 </span>
               </div>
@@ -581,14 +585,14 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 <div className="flex items-center gap-2">
                   <button
                     onClick={handleAcceptCode}
-                    className="px-2 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
+                    className="px-2 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
                   >
                     <span className="text-green-500">✓</span>
                     Accept
                   </button>
                   <button
                     onClick={handleUndoCode}
-                    className="px-2 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
+                    className="px-2 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
                   >
                     <span className="text-red-500">✗</span>
                     Reject
@@ -601,16 +605,16 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="w-full h-24 bg-transparent text-[#cccccc] text-sm resize-none border-none outline-none placeholder-[#6a6a6a]"
+              className="w-full h-24 bg-transparent text-gray-900 dark:text-[#cccccc] text-sm resize-none border-none outline-none placeholder-gray-500 dark:placeholder-[#6a6a6a]"
               placeholder="Ask Baby Cursor to edit your code..."
               disabled={isLoading}
             />
-            <div className="flex items-center justify-between mt-2 pt-2 border-t border-[#3e3e3e]">
+            <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-300 dark:border-[#3e3e3e]">
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleSubmit()}
                   disabled={!instruction.trim() || isLoading}
-                  className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors disabled:bg-[#2e2e2e] disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
+                  className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors disabled:bg-gray-100 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
                 >
                   {isLoading ? "Generating..." : "Apply"}
                 </button>
@@ -619,22 +623,22 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                     setInstruction("");
                     setResponse("");
                   }}
-                  className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors"
+                  className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors"
                 >
                   Cancel
                 </button>
                 <div className="flex items-center gap-1">
-                  <span className="text-xs text-[#6a6a6a]">Model:</span>
+                  <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Model:</span>
                   <select
                     value={selectedModel}
                     onChange={(e) => setSelectedModel(e.target.value)}
-                    className="px-2 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded border border-[#4e4e4e] hover:bg-[#4e4e4e] transition-colors outline-none"
+                    className="px-2 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded border border-gray-300 dark:border-[#4e4e4e] hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors outline-none"
                   >
                     <option value="gpt-oss-120b">gpt-oss-120b</option>
                   </select>
                 </div>
               </div>
-              <div className="text-xs text-[#6a6a6a]">⌘↵ to apply</div>
+              <div className="text-xs text-gray-500 dark:text-[#6a6a6a]">⌘↵ to apply</div>
             </div>
           </div>
         </div>

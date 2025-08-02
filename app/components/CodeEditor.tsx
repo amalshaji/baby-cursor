@@ -3,6 +3,7 @@
 import { Editor, DiffEditor } from "@monaco-editor/react";
 import { useState, useRef, useCallback } from "react";
 import type { editor } from "monaco-editor";
+import { useTheme } from "../contexts/ThemeContext";
 
 interface CodeEditorProps {
   language?: string;
@@ -37,7 +38,6 @@ export default function CodeEditor({
   language = "typescript",
   defaultValue = '// Welcome to Monaco Editor\nconsole.log("Hello, World!");',
   height = "400px",
-  theme = "dark",
   onChange,
   value: externalValue,
   pendingCode,
@@ -47,6 +47,7 @@ export default function CodeEditor({
   onAcceptInlineEdit,
   onRejectInlineEdit,
 }: CodeEditorProps) {
+  const { theme: currentTheme } = useTheme();
   const [internalValue, setInternalValue] = useState(defaultValue);
 
   const [inlineEdit, setInlineEdit] = useState<InlineEditState>({
@@ -72,7 +73,7 @@ export default function CodeEditor({
   };
 
   const handleDiffEditorDidMount = useCallback((editor: editor.IStandaloneDiffEditor, monaco: typeof import("monaco-editor")) => {
-    // Configure lighter diff colors
+    // Configure lighter diff colors for dark theme
     monaco.editor.defineTheme('subtle-dark', {
       base: 'vs-dark',
       inherit: true,
@@ -85,25 +86,26 @@ export default function CodeEditor({
         'diffEditor.border': '#3e3e3e',
       }
     });
-    monaco.editor.setTheme('subtle-dark');
-  }, []);
+    
+    // Configure lighter diff colors for light theme
+    monaco.editor.defineTheme('subtle-light', {
+      base: 'vs',
+      inherit: true,
+      rules: [],
+      colors: {
+        'diffEditor.insertedTextBackground': '#28a74520', // Light green
+        'diffEditor.removedTextBackground': '#f8514920', // Light red
+        'diffEditor.insertedLineBackground': '#28a74510', // Very light green for full lines
+        'diffEditor.removedLineBackground': '#f8514910', // Very light red for full lines
+        'diffEditor.border': '#e1e4e8',
+      }
+    });
+    
+    monaco.editor.setTheme(currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light');
+  }, [currentTheme]);
 
   const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => {
     editorRef.current = editor;
-
-    // Configure lighter diff colors
-    monaco.editor.defineTheme('subtle-dark', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [],
-      colors: {
-        'diffEditor.insertedTextBackground': '#28a74528', // Lighter green
-        'diffEditor.removedTextBackground': '#f8514928', // Lighter red
-        'diffEditor.insertedLineBackground': '#28a74518', // Lighter green for full lines
-        'diffEditor.removedLineBackground': '#f8514918', // Lighter red for full lines
-        'diffEditor.border': '#3e3e3e',
-      }
-    });
 
     // Add Cmd+K keyboard shortcut
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
@@ -238,7 +240,7 @@ export default function CodeEditor({
           language={language}
           original={currentValue}
           modified={diffCode}
-          theme={theme === "dark" ? "subtle-dark" : "vs-light"}
+          theme={currentTheme === "dark" ? "subtle-dark" : "subtle-light"}
           onMount={handleDiffEditorDidMount}
           options={{
             minimap: { enabled: false },
@@ -286,7 +288,7 @@ export default function CodeEditor({
         {/* Inline Edit Dialog */}
         {inlineEdit.isOpen && (
           <div
-            className="absolute z-50 bg-[#252526] border border-[#3e3e3e] rounded-lg shadow-lg p-4"
+            className="absolute z-50 bg-white dark:bg-[#252526] border border-gray-300 dark:border-[#3e3e3e] rounded-lg shadow-lg p-4"
             style={{
               left: inlineEdit.dialogPosition.x,
               top: inlineEdit.dialogPosition.y,
@@ -294,7 +296,7 @@ export default function CodeEditor({
             }}
           >
             <div className="mb-3">
-              <div className="text-xs text-[#cccccc] font-medium mb-2">
+              <div className="text-xs text-gray-900 dark:text-[#cccccc] font-medium mb-2">
                 Inline Edit
               </div>
             </div>
@@ -303,7 +305,7 @@ export default function CodeEditor({
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               placeholder="Describe the changes you want..."
-              className="w-full h-20 bg-[#1e1e1e] text-[#cccccc] text-sm resize-none border border-[#3e3e3e] rounded p-2 outline-none focus:border-[#007acc]"
+              className="w-full h-20 bg-gray-100 dark:bg-[#1e1e1e] text-gray-900 dark:text-[#cccccc] text-sm resize-none border border-gray-300 dark:border-[#3e3e3e] rounded p-2 outline-none focus:border-blue-500 dark:focus:border-[#007acc]"
               autoFocus
               onKeyDown={(e) => {
                 if (e.metaKey && e.key === "Enter" && !isProcessing) {
@@ -318,7 +320,7 @@ export default function CodeEditor({
             />
 
             <div className="flex items-center justify-between mt-3">
-              <div className="text-xs text-[#6a6a6a]">
+              <div className="text-xs text-gray-500 dark:text-[#6a6a6a]">
                 {isProcessing
                   ? "Processing..."
                   : pendingInlineCode
@@ -334,7 +336,7 @@ export default function CodeEditor({
                         setInlineEdit((prev) => ({ ...prev, isOpen: false }));
                         setInstruction("");
                       }}
-                      className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
+                      className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
                     >
                       <span className="text-red-500">✗</span>
                       Reject
@@ -345,7 +347,7 @@ export default function CodeEditor({
                         setInlineEdit((prev) => ({ ...prev, isOpen: false }));
                         setInstruction("");
                       }}
-                      className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
+                      className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
                     >
                       <span className="text-green-500">✓</span>
                       Accept
@@ -356,14 +358,14 @@ export default function CodeEditor({
                     <button
                       onClick={handleInlineEditCancel}
                       disabled={isProcessing}
-                      className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors disabled:bg-[#2e2e2e] disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
+                      className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors disabled:bg-gray-100 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
                     >
                       Close
                     </button>
                     <button
                       onClick={handleInlineEditSubmit}
                       disabled={!instruction.trim() || isProcessing}
-                      className="px-3 py-1 text-xs bg-[#0e639c] text-white rounded hover:bg-[#1177bb] transition-colors disabled:bg-[#2e2e2e] disabled:text-[#6a6a6a] disabled:cursor-not-allowed flex items-center gap-1"
+                      className="px-3 py-1 text-xs bg-blue-600 dark:bg-[#0e639c] text-white rounded hover:bg-blue-700 dark:hover:bg-[#1177bb] transition-colors disabled:bg-gray-200 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed flex items-center gap-1"
                     >
                       {isProcessing && (
                         <div className="w-3 h-3 border border-[#6a6a6a] border-t-white rounded-full animate-spin"></div>
@@ -387,7 +389,7 @@ export default function CodeEditor({
         height={height}
         language={language}
         value={currentValue}
-        theme={theme === "dark" ? "vs-dark" : "vs-light"}
+        theme={currentTheme === "dark" ? "vs-dark" : "vs-light"}
         onChange={handleEditorChange}
         onMount={handleEditorDidMount}
         options={{
@@ -404,7 +406,7 @@ export default function CodeEditor({
       {/* Inline Edit Dialog */}
       {inlineEdit.isOpen && (
         <div
-          className="absolute z-50 bg-[#252526] border border-[#3e3e3e] rounded-lg shadow-lg p-4"
+          className="absolute z-50 bg-white dark:bg-[#252526] border border-gray-300 dark:border-[#3e3e3e] rounded-lg shadow-lg p-4"
           style={{
             left: inlineEdit.dialogPosition.x,
             top: inlineEdit.dialogPosition.y,
@@ -412,7 +414,7 @@ export default function CodeEditor({
           }}
         >
           <div className="mb-3">
-            <div className="text-xs text-[#cccccc] font-medium mb-2">
+            <div className="text-xs text-gray-900 dark:text-[#cccccc] font-medium mb-2">
               Inline Edit
             </div>
           </div>
@@ -421,7 +423,7 @@ export default function CodeEditor({
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
             placeholder="Describe the changes you want..."
-            className="w-full h-20 bg-[#1e1e1e] text-[#cccccc] text-sm resize-none border border-[#3e3e3e] rounded p-2 outline-none focus:border-[#007acc]"
+            className="w-full h-20 bg-gray-100 dark:bg-[#1e1e1e] text-gray-900 dark:text-[#cccccc] text-sm resize-none border border-gray-300 dark:border-[#3e3e3e] rounded p-2 outline-none focus:border-blue-500 dark:focus:border-[#007acc]"
             autoFocus
             onKeyDown={(e) => {
               if (e.metaKey && e.key === "Enter" && !isProcessing) {
@@ -436,7 +438,7 @@ export default function CodeEditor({
           />
 
           <div className="flex items-center justify-between mt-3">
-            <div className="text-xs text-[#6a6a6a]">
+            <div className="text-xs text-gray-500 dark:text-[#6a6a6a]">
               {isProcessing
                 ? "Processing..."
                 : pendingInlineCode
@@ -448,14 +450,14 @@ export default function CodeEditor({
                 <>
                   <button
                     onClick={onRejectInlineEdit}
-                    className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
+                    className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
                   >
                     <span className="text-red-500">✗</span>
                     Reject
                   </button>
                   <button
                     onClick={onAcceptInlineEdit}
-                    className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
+                    className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
                   >
                     <span className="text-green-500">✓</span>
                     Accept
@@ -466,14 +468,14 @@ export default function CodeEditor({
                   <button
                     onClick={handleInlineEditCancel}
                     disabled={isProcessing}
-                    className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors disabled:bg-[#2e2e2e] disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
+                    className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors disabled:bg-gray-100 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
                   >
                     Close
                   </button>
                   <button
                     onClick={handleInlineEditSubmit}
                     disabled={!instruction.trim() || isProcessing}
-                    className="px-3 py-1 text-xs bg-[#0e639c] text-white rounded hover:bg-[#1177bb] transition-colors disabled:bg-[#2e2e2e] disabled:text-[#6a6a6a] disabled:cursor-not-allowed flex items-center gap-1"
+                    className="px-3 py-1 text-xs bg-blue-600 dark:bg-[#0e639c] text-white rounded hover:bg-blue-700 dark:hover:bg-[#1177bb] transition-colors disabled:bg-gray-200 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed flex items-center gap-1"
                   >
                     {isProcessing && (
                       <div className="w-3 h-3 border border-[#6a6a6a] border-t-white rounded-full animate-spin"></div>
