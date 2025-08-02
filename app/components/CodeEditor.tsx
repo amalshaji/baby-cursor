@@ -2,6 +2,7 @@
 
 import { Editor, DiffEditor } from "@monaco-editor/react";
 import { useState, useRef, useCallback } from "react";
+import type { editor } from "monaco-editor";
 
 interface CodeEditorProps {
   language?: string;
@@ -21,7 +22,6 @@ interface CodeEditorProps {
   pendingInlineCode?: string | null;
   onAcceptInlineEdit?: () => void;
   onRejectInlineEdit?: () => void;
-  onCloseInlineDialog?: () => void;
 }
 
 interface InlineEditState {
@@ -46,7 +46,6 @@ export default function CodeEditor({
   pendingInlineCode,
   onAcceptInlineEdit,
   onRejectInlineEdit,
-  onCloseInlineDialog,
 }: CodeEditorProps) {
   const [internalValue, setInternalValue] = useState(defaultValue);
 
@@ -60,7 +59,7 @@ export default function CodeEditor({
   });
   const [instruction, setInstruction] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
-  const editorRef = useRef<any>(null);
+  const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
 
   const currentValue =
     externalValue !== undefined ? externalValue : internalValue;
@@ -72,7 +71,7 @@ export default function CodeEditor({
     onChange?.(value);
   };
 
-  const handleEditorDidMount = useCallback((editor: any, monaco: any) => {
+  const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => {
     editorRef.current = editor;
 
     // Add Cmd+K keyboard shortcut
@@ -193,7 +192,6 @@ export default function CodeEditor({
       setIsProcessing(false);
       // Also clear any pending inline edits
       onRejectInlineEdit?.();
-      onCloseInlineDialog?.();
     }
   };
 

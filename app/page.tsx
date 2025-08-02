@@ -41,7 +41,6 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [responseType, setResponseType] = useState<string>("explanation");
   const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(null);
-  const [isInlineEditDialogOpen, setIsInlineEditDialogOpen] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
@@ -322,11 +321,8 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     setPendingInlineCode(null);
   };
 
-  const handleCloseInlineDialog = () => {
-    setIsInlineEditDialogOpen(false);
-  };
 
-  const handleInlineEdit = async (selectedText: string, instruction: string, startPos: number, endPos: number): Promise<string | null> => {
+  const handleInlineEdit = async (selectedText: string, instruction: string, _startPos: number, _endPos: number): Promise<string | null> => {
     try {
       const res = await fetch("/api/generate", {
         method: "POST",
@@ -418,7 +414,6 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
           pendingInlineCode={pendingInlineCode}
           onAcceptInlineEdit={handleAcceptInlineEdit}
           onRejectInlineEdit={handleRejectInlineEdit}
-          onCloseInlineDialog={handleCloseInlineDialog}
         />
       </div>
 
