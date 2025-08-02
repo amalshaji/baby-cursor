@@ -71,8 +71,39 @@ export default function CodeEditor({
     onChange?.(value);
   };
 
+  const handleDiffEditorDidMount = useCallback((editor: editor.IStandaloneDiffEditor, monaco: typeof import("monaco-editor")) => {
+    // Configure lighter diff colors
+    monaco.editor.defineTheme('subtle-dark', {
+      base: 'vs-dark',
+      inherit: true,
+      rules: [],
+      colors: {
+        'diffEditor.insertedTextBackground': '#28a74528', // Lighter green
+        'diffEditor.removedTextBackground': '#f8514928', // Lighter red
+        'diffEditor.insertedLineBackground': '#28a74518', // Lighter green for full lines
+        'diffEditor.removedLineBackground': '#f8514918', // Lighter red for full lines
+        'diffEditor.border': '#3e3e3e',
+      }
+    });
+    monaco.editor.setTheme('subtle-dark');
+  }, []);
+
   const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => {
     editorRef.current = editor;
+
+    // Configure lighter diff colors
+    monaco.editor.defineTheme('subtle-dark', {
+      base: 'vs-dark',
+      inherit: true,
+      rules: [],
+      colors: {
+        'diffEditor.insertedTextBackground': '#28a74528', // Lighter green
+        'diffEditor.removedTextBackground': '#f8514928', // Lighter red
+        'diffEditor.insertedLineBackground': '#28a74518', // Lighter green for full lines
+        'diffEditor.removedLineBackground': '#f8514918', // Lighter red for full lines
+        'diffEditor.border': '#3e3e3e',
+      }
+    });
 
     // Add Cmd+K keyboard shortcut
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
@@ -207,7 +238,8 @@ export default function CodeEditor({
           language={language}
           original={currentValue}
           modified={diffCode}
-          theme={theme === "dark" ? "vs-dark" : "vs-light"}
+          theme={theme === "dark" ? "subtle-dark" : "vs-light"}
+          onMount={handleDiffEditorDidMount}
           options={{
             minimap: { enabled: false },
             fontSize: 14,
