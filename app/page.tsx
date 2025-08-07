@@ -338,6 +338,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const syncingFromWebContainer = useRef(false);
   const syncToWebContainerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const userInteractionRef = useRef<number>(0);
+  const filesRef = useRef<File[]>([]);
+
+  // Keep a ref to the latest files to avoid stale closures in intervals/timeouts
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
 
   // Debounced sync FROM local TO WebContainer (on typing/changes)
   const syncToWebContainer = async () => {
@@ -402,7 +408,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   }, [files, webcontainer, isReady]);
 
   // Recursive function to scan directories and build file list with paths
-  const scanDirectoryRecursively = async (dirPath: string = '/', files: File[], existingFiles: File[], directories: Set<string>, currentActiveFilePath?: string): Promise<File[]> => {
+  const scanDirectoryRecursively = async (dirPath: string = '/', files: File[], existingFiles: File[], directories: Set<string>): Promise<File[]> => {
     try {
       const entries = await listDirectory(dirPath);
 
@@ -428,16 +434,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 files.push(existingFile);
               }
             } else {
-              // Add new file - preserve selection for recently created files
-              const isRecentUserInteraction = Date.now() - userInteractionRef.current < 5000; // 5 seconds
-              const shouldBeActive = isRecentUserInteraction && currentActiveFilePath === fullPath;
-
+              // Add new file - NEVER make it active during sync
               files.push({
                 id: `wc-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
                 name: entry.name,
                 content,
                 language,
-                isActive: shouldBeActive,
+                isActive: false,
                 timestamp: new Date(),
                 path: fullPath,
               });
@@ -464,7 +467,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           directories.add(fullPath);
 
           // Recursively scan subdirectories
-          await scanDirectoryRecursively(fullPath, files, existingFiles, directories, currentActiveFilePath);
+          await scanDirectoryRecursively(fullPath, files, existingFiles, directories);
         }
       }
     } catch (err) {
@@ -478,9 +481,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const syncFromWebContainer = async () => {
     if (!webcontainer || !isReady || syncingFromWebContainer.current) return;
 
-    // Don't sync if user is actively interacting (typing/selecting/creating files)
+    // Don't sync if user is actively interacting (typing/selecting)
     const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
-    if (timeSinceUserInteraction < 3000) { // Extended from 2s to 3s for file operations
+    if (timeSinceUserInteraction < 2000) {
       console.debug(`⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`);
       return;
     }
@@ -488,14 +491,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     console.log(`🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`);
     syncingFromWebContainer.current = true;
     try {
-      // Preserve current active file selection
-      const currentActiveFile = files.find(f => f.isActive);
+      // Use the latest files snapshot to avoid stale state
+      const currentFiles = filesRef.current;
+      const currentActiveFile = currentFiles.find(f => f.isActive);
       const currentActiveFilePath = currentActiveFile?.path;
 
       // Recursively scan all directories
       const newFiles: File[] = [];
       const newDirectories = new Set<string>();
-      await scanDirectoryRecursively('/', newFiles, files, newDirectories, currentActiveFilePath);
+      await scanDirectoryRecursively('/', newFiles, currentFiles, newDirectories);
 
       // Update discovered directories
       setDiscoveredDirectories(newDirectories);
@@ -508,11 +512,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const previousActive = newFiles.find(f => f.path === currentActiveFilePath);
         if (previousActive) {
           previousActive.isActive = true;
-        } else if (files.length === 0) {
+        } else if (currentFiles.length === 0) {
           // Only make first file active if we're starting from zero files (not during normal sync)
           newFiles[0].isActive = true;
         }
-      } else if (!hasActiveFile && newFiles.length > 0 && files.length === 0) {
+      } else if (!hasActiveFile && newFiles.length > 0 && currentFiles.length === 0) {
         // Only auto-select when transitioning from no files to having files
         newFiles[0].isActive = true;
       }
@@ -531,15 +535,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
 
       // More sophisticated change detection
-      const hasChanges = newFiles.length !== files.length ||
+      const hasChanges = newFiles.length !== currentFiles.length ||
         newFiles.some((newFile) => {
-          const existing = files.find(f => f.path === newFile.path);
+          const existing = currentFiles.find(f => f.path === newFile.path);
           if (!existing) return true; // New file
 
           // Check for content changes
           return newFile.content !== existing.content;
         }) ||
-        files.some((existingFile) => {
+        currentFiles.some((existingFile) => {
           // Check if any existing file was deleted
           return !newFiles.some(newFile => newFile.path === existingFile.path);
         });
@@ -558,7 +562,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           // Force restore the previous selection if it was very recent
           const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
-          if (timeSinceUserInteraction < 2000) { // Extended protection window for user selections
+          if (timeSinceUserInteraction < 1000) {
             const fileToRestore = newFiles.find(f => f.path === activeBeforeSync);
             if (fileToRestore) {
               newFiles.forEach(f => f.isActive = (f === fileToRestore));
@@ -568,7 +572,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
 
         console.log(`📥 WebContainer->local sync completed:`, {
-          before: files.map(f => ({ path: f.path, size: f.content.length, active: f.isActive })),
+          before: currentFiles.map(f => ({ path: f.path, size: f.content.length, active: f.isActive })),
           after: newFiles.map(f => ({ path: f.path, size: f.content.length, active: f.isActive })),
           activeSelection: { before: activeBeforeSync, after: activeAfterSync },
           userInteractionDelay: Date.now() - userInteractionRef.current
@@ -1032,10 +1036,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!fileName) return;
 
     try {
-      // Mark user interaction to prevent sync interference during file creation
-      userInteractionRef.current = Date.now();
-      console.log('🎯 User creating new file:', fileName, 'interaction timestamp:', userInteractionRef.current);
-
       const language = getLanguageFromFileName(fileName);
       const defaultContent = `// ${fileName}\n`;
 
