@@ -11,9 +11,10 @@ export async function POST(request: NextRequest) {
   try {
     const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false } = await request.json();
 
-    if (!sourceCode || !instruction) {
+    // Only instruction is required, source code can be empty for new file generation
+    if (!instruction) {
       return new Response(
-        JSON.stringify({ error: 'Source code and instruction are required' }),
+        JSON.stringify({ error: 'Instruction is required' }),
         { 
           status: 400,
           headers: { 'Content-Type': 'application/json' }
@@ -21,27 +22,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const systemPrompt = `You are an expert code editor assistant. You will receive source code and instructions for modifications. Your task is to:
+    const systemPrompt = `You are an expert code editor assistant specialized in JavaScript, TypeScript, and HTML development. You will receive source code (which may be empty) and instructions for modifications. Your task is to:
 
-1. Analyze the provided source code
+1. Analyze the provided source code (if any)
 2. Follow the user's instructions precisely
 3. Determine if the request requires code generation or is just asking for explanation
-4. Return the response in three distinct sections: TYPE, CODE (if applicable), and EXPLANATION
-5. Ensure any generated code is syntactically correct and follows best practices
-6. If the instruction is unclear, ask for clarification
+4. If source code is empty, create new code based on the instructions
+5. Return the response in three distinct sections: TYPE, CODE (if applicable), and EXPLANATION
+6. Ensure any generated code is syntactically correct and follows best practices
+7. If the instruction is unclear, ask for clarification
+
+IMPORTANT RESTRICTIONS:
+- ONLY generate code for JavaScript (.js), TypeScript (.ts/.tsx), and HTML (.html) files
+- If the user requests code for other file types (Python, Java, C++, etc.), politely decline and explain that this editor only supports JS/TS/HTML
+- For web development, you can also work with related technologies like JSX, React, Vue, Angular, Node.js, etc.
+- CSS should be handled within HTML files, JS template literals, or imported as modules in JS/TS files
 
 IMPORTANT: Always structure your response exactly as follows:
 
 ## TYPE
-[Either "generation" if you're providing modified code, or "explanation" if you're only explaining/answering questions without code changes]
+[Either "generation" if you're providing modified code, or "explanation" if you're only explaining/answering questions without code changes, or "unsupported" if the request is for non-JS/TS/HTML code]
 
 ## CODE
-\`\`\`
+\`\`\`javascript
 [Complete modified code here - not just the changes, but the entire updated code. ONLY include this section if TYPE is "generation"]
 \`\`\`
 
 ## EXPLANATION
-[Clear explanation of what changes were made and why (for generation) or answer to the question (for explanation), formatted in markdown with proper headings, lists, code snippets, and emphasis where appropriate]
+[Clear explanation of what changes were made and why (for generation), answer to the question (for explanation), or explanation of why the request is unsupported, formatted in markdown with proper headings, lists, code snippets, and emphasis where appropriate]
 
 Do not include any other text outside of these sections. Format the explanation section using proper markdown syntax including:
 - Use **bold** for important terms
@@ -67,14 +75,16 @@ Instructions: ${instruction}
 
 IMPORTANT: Focus your changes primarily on the selected text section above. Make minimal changes to other parts of the code unless absolutely necessary for the functionality to work correctly. Return the complete updated source code with your modifications applied to the selected section.`;
     } else {
-      userPrompt = `Source Code:
+      userPrompt = sourceCode ? `Source Code:
 \`\`\`
 ${sourceCode}
 \`\`\`
 
 Instructions: ${instruction}
 
-Please provide the modified code based on these instructions.`;
+Please provide the modified code based on these instructions.` : `Instructions: ${instruction}
+
+Please create new code based on these instructions. Since no source code was provided, create a complete implementation from scratch.`;
     }
 
     // Build messages array with chat history for context (skip for inline edits)

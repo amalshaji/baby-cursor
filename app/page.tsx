@@ -3,8 +3,10 @@
 import CodeEditor from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
 import ThemeSwitcher from "./components/ThemeSwitcher";
-import { useState, useEffect, useRef } from "react";
+import Terminal from "./components/Terminal";
+import React, { useState, useEffect, useRef } from "react";
 import { useTheme } from "./contexts/ThemeContext";
+import { useWebContainer } from "./hooks/useWebContainer";
 
 interface ChatMessage {
   id: string;
@@ -13,9 +15,28 @@ interface ChatMessage {
   timestamp: Date;
 }
 
+interface File {
+  id: string;
+  name: string;
+  content: string;
+  language: string;
+  isActive: boolean;
+  timestamp: Date;
+  path: string; // Full path including folders (e.g., "/src/components/Button.tsx")
+}
+
+interface FolderTreeItem {
+  name: string;
+  path: string;
+  type: 'file' | 'folder';
+  isExpanded?: boolean;
+  children?: FolderTreeItem[];
+  file?: File; // Reference to actual file data if type is 'file'
+}
+
 interface Checkpoint {
   id: string;
-  sourceCode: string;
+  files: File[];
   chatHistory: ChatMessage[];
   timestamp: Date;
   description: string;
@@ -23,8 +44,11 @@ interface Checkpoint {
 
 export default function Home() {
   const { theme } = useTheme();
-  const [sourceCode, setSourceCode] = useState(
-    `// Simple Calculator
+  const [files, setFiles] = useState<File[]>([
+    {
+      id: "1",
+      name: "calculator.js",
+      content: `// Simple Calculator
 function calculate(a, b, operation) {
   switch (operation) {
     case 'add': return a + b;
@@ -36,16 +60,36 @@ function calculate(a, b, operation) {
 }
 
 // Usage examples
-console.log(calculate(10, 5, 'add'));      // 15
-console.log(calculate(10, 5, 'subtract')); // 5
-console.log(calculate(10, 5, 'multiply')); // 50
-console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
-  );
+console.log('Calculator Results:');
+console.log('10 + 5 =', calculate(10, 5, 'add'));
+console.log('10 - 5 =', calculate(10, 5, 'subtract'));
+console.log('10 * 5 =', calculate(10, 5, 'multiply'));
+console.log('10 / 5 =', calculate(10, 5, 'divide'));
+console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
+      language: "javascript",
+      isActive: true,
+      timestamp: new Date(),
+      path: "/calculator.js",
+    },
+  ]);
+  const [folderTree, setFolderTree] = useState<FolderTreeItem[]>([]);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [discoveredDirectories, setDiscoveredDirectories] = useState<Set<string>>(new Set());
   const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const [showFileExplorer, setShowFileExplorer] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("baby-cursor-sidebar-width");
+      return saved ? parseInt(saved, 10) : 320;
+    }
+    return 320;
+  });
+  const [isResizing, setIsResizing] = useState(false);
+  const [showTerminal, setShowTerminal] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(200);
+  const [isResizingTerminal, setIsResizingTerminal] = useState(false);
   const [responseType, setResponseType] = useState<string>("explanation");
-  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(
-    null
-  );
+  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
@@ -53,8 +97,150 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
+  const [activeSidebarTab, setActiveSidebarTab] = useState<'assistant' | 'preview'>('assistant');
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const instructionRef = useRef<HTMLTextAreaElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const resizeRef = useRef<HTMLDivElement>(null);
+  const terminalResizeRef = useRef<HTMLDivElement>(null);
+
+  // WebContainer integration
+  const {
+    webcontainer,
+    isReady,
+    error,
+    serverUrl,
+    terminal,
+    sendInput,
+    sendControlKey,
+    writeFile,
+    readFile,
+    listDirectory,
+    deleteFile: deleteFileFromWebContainer,
+    createDirectory,
+  } = useWebContainer();
+
+  // Utility function to build folder tree from files and discovered directories
+  const buildFolderTree = (fileList: File[], directories: Set<string>): FolderTreeItem[] => {
+    const tree: FolderTreeItem[] = [];
+    const pathMap = new Map<string, FolderTreeItem>();
+
+    // First, create folder structure from discovered directories
+    directories.forEach(dirPath => {
+      const pathParts = dirPath.split('/').filter(part => part !== '');
+      let currentPath = '';
+      let currentLevel = tree;
+
+      pathParts.forEach((part) => {
+        currentPath = currentPath ? `${currentPath}/${part}` : `/${part}`;
+
+        let existingItem = pathMap.get(currentPath);
+
+        if (!existingItem) {
+          const newItem: FolderTreeItem = {
+            name: part,
+            path: currentPath,
+            type: 'folder',
+            isExpanded: expandedFolders.has(currentPath),
+            children: [],
+            file: undefined,
+          };
+
+          pathMap.set(currentPath, newItem);
+          currentLevel.push(newItem);
+          existingItem = newItem;
+        }
+
+        currentLevel = existingItem.children!;
+      });
+    });
+
+    // Then, add files to the tree structure
+    fileList.forEach(file => {
+      const pathParts = file.path.split('/').filter(part => part !== '');
+      let currentPath = '';
+      let currentLevel = tree;
+
+      pathParts.forEach((part, index) => {
+        currentPath = currentPath ? `${currentPath}/${part}` : `/${part}`;
+        const isFile = index === pathParts.length - 1;
+
+        let existingItem = pathMap.get(currentPath);
+
+        if (!existingItem) {
+          const newItem: FolderTreeItem = {
+            name: part,
+            path: currentPath,
+            type: isFile ? 'file' : 'folder',
+            isExpanded: expandedFolders.has(currentPath),
+            children: isFile ? undefined : [],
+            file: isFile ? file : undefined,
+          };
+
+          pathMap.set(currentPath, newItem);
+          currentLevel.push(newItem);
+          existingItem = newItem;
+        } else if (isFile) {
+          existingItem.file = file;
+        }
+
+        if (!isFile) {
+          currentLevel = existingItem.children!;
+        }
+      });
+    });
+
+    return tree.sort((a, b) => {
+      if (a.type !== b.type) {
+        return a.type === 'folder' ? -1 : 1; // Folders first
+      }
+      return a.name.localeCompare(b.name);
+    });
+  };
+
+  // Update folder tree whenever files or directories change
+  React.useEffect(() => {
+    const tree = buildFolderTree(files, discoveredDirectories);
+    setFolderTree(tree);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, discoveredDirectories, expandedFolders]);
+
+  // Folder management functions
+  const toggleFolderExpansion = (folderPath: string) => {
+    setExpandedFolders(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(folderPath)) {
+        newSet.delete(folderPath);
+      } else {
+        newSet.add(folderPath);
+      }
+      return newSet;
+    });
+  };
+
+  const createNewFolder = async () => {
+    const folderPath = prompt("Enter folder path (e.g., 'src' or 'src/components'):");
+    if (!folderPath) return;
+
+    try {
+      const normalizedPath = folderPath.startsWith('/') ? folderPath : `/${folderPath}`;
+
+      if (webcontainer && isReady) {
+        await createDirectory(normalizedPath);
+      }
+
+      // Add to expanded folders so it's visible
+      setExpandedFolders(prev => new Set([...prev, normalizedPath]));
+    } catch (err) {
+      console.error("Failed to create folder:", err);
+      alert("Failed to create folder");
+    }
+  };
+
+  // Helper function to check if a folder is a system/dependency folder
+  const isSystemFolder = (folderName: string): boolean => {
+    return ['node_modules', 'dist', 'build', '.next', '.git', '__pycache__'].includes(folderName);
+  };
 
   // Auto-scroll to bottom when chat history changes or when loading
   useEffect(() => {
@@ -71,6 +257,367 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
     }
   }, [hasUsedInstructions, isLoading]);
 
+  // Handle sidebar resizing
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizing || !sidebarRef.current) return;
+
+      const containerRect =
+        sidebarRef.current.parentElement?.getBoundingClientRect();
+      if (!containerRect) return;
+
+      const newWidth = containerRect.right - e.clientX;
+      const minWidth = 280;
+      const maxWidth = Math.min(600, containerRect.width * 0.6);
+
+      setSidebarWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+      document.body.style.cursor = "default";
+      document.body.style.userSelect = "auto";
+    };
+
+    if (isResizing) {
+      document.addEventListener("mousemove", handleMouseMove);
+      document.addEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "ew-resize";
+      document.body.style.userSelect = "none";
+    }
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isResizing]);
+
+  const handleResizeStart = () => {
+    setIsResizing(true);
+  };
+
+  // Handle terminal resizing
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingTerminal) return;
+
+      const newHeight = window.innerHeight - e.clientY;
+      const minHeight = 150;
+      const maxHeight = window.innerHeight * 0.6;
+
+      setTerminalHeight(Math.max(minHeight, Math.min(maxHeight, newHeight)));
+    };
+
+    const handleMouseUp = () => {
+      setIsResizingTerminal(false);
+      document.body.style.cursor = "default";
+      document.body.style.userSelect = "auto";
+    };
+
+    if (isResizingTerminal) {
+      document.addEventListener("mousemove", handleMouseMove);
+      document.addEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "ns-resize";
+      document.body.style.userSelect = "none";
+    }
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isResizingTerminal]);
+
+  const handleTerminalResizeStart = () => {
+    setIsResizingTerminal(true);
+  };
+
+  // Get current active file
+  const activeFile = files.find((f) => f.isActive) || files[0];
+
+  // Sync state management
+  const syncingFromWebContainer = useRef(false);
+  const syncToWebContainerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const userInteractionRef = useRef<number>(0);
+  const filesRef = useRef<File[]>([]);
+
+  // Keep a ref to the latest files to avoid stale closures in intervals/timeouts
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+
+  // Debounced sync FROM local TO WebContainer (on typing/changes)
+  const syncToWebContainer = async () => {
+    if (!webcontainer || !isReady) return;
+
+    try {
+      const filesToSync = [];
+
+      for (const file of files) {
+        try {
+          const existingContent = await readFile(file.path);
+          if (existingContent !== file.content) {
+            filesToSync.push(file);
+          }
+        } catch {
+          // File doesn't exist, needs to be created
+          filesToSync.push(file);
+        }
+      }
+
+      if (filesToSync.length > 0) {
+        for (const file of filesToSync) {
+          // Ensure directory exists before writing file
+          const pathParts = file.path.split('/');
+          if (pathParts.length > 2) { // More than just /filename
+            const dirPath = pathParts.slice(0, -1).join('/');
+            try {
+              await createDirectory(dirPath);
+            } catch (createErr) {
+              // Directory might already exist, ignore error
+              console.debug(`Directory ${dirPath} might already exist:`, createErr);
+            }
+          }
+
+          await writeFile(file.path, file.content);
+        }
+        console.log('📝 Synced to WebContainer:', filesToSync.map(f => f.path));
+      }
+    } catch (syncErr) {
+      console.error("Failed to sync to WebContainer:", syncErr);
+    }
+  };
+
+  // Debounced sync to WebContainer on file changes
+  useEffect(() => {
+    // Clear existing timeout
+    if (syncToWebContainerTimeoutRef.current) {
+      clearTimeout(syncToWebContainerTimeoutRef.current);
+    }
+
+    // Set up new debounced sync
+    syncToWebContainerTimeoutRef.current = setTimeout(() => {
+      syncToWebContainer();
+    }, 500); // 500ms debounce
+
+    return () => {
+      if (syncToWebContainerTimeoutRef.current) {
+        clearTimeout(syncToWebContainerTimeoutRef.current);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [files, webcontainer, isReady]);
+
+  // Recursive function to scan directories and build file list with paths
+  const scanDirectoryRecursively = async (dirPath: string = '/', files: File[], existingFiles: File[], directories: Set<string>): Promise<File[]> => {
+    try {
+      const entries = await listDirectory(dirPath);
+
+      for (const entry of entries) {
+        const fullPath = dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
+
+        if (entry.type === 'file') {
+          try {
+            const content = await readFile(fullPath);
+            const language = getLanguageFromFileName(entry.name);
+            const existingFile = existingFiles.find(f => f.path === fullPath);
+
+            if (existingFile) {
+              // Update existing file only if content has changed, but preserve isActive state
+              if (existingFile.content !== content) {
+                files.push({
+                  ...existingFile,
+                  content,
+                  timestamp: new Date(),
+                  isActive: existingFile.isActive
+                });
+              } else {
+                files.push(existingFile);
+              }
+            } else {
+              // Add new file - NEVER make it active during sync
+              files.push({
+                id: `wc-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+                name: entry.name,
+                content,
+                language,
+                isActive: false,
+                timestamp: new Date(),
+                path: fullPath,
+              });
+            }
+          } catch (err) {
+            // Handle file read errors gracefully
+            if (err instanceof Error) {
+              if (err.message.includes('ENOENT') || err.message.includes('no such file')) {
+                console.debug(`File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`);
+                continue;
+              }
+              console.warn(`Could not read file ${fullPath} from WebContainer:`, err.message);
+            } else {
+              console.warn(`Could not read file ${fullPath} from WebContainer:`, err);
+            }
+            // Try to preserve existing file if it exists
+            const existingFile = existingFiles.find(f => f.path === fullPath);
+            if (existingFile) {
+              files.push(existingFile);
+            }
+          }
+        } else if (entry.type === 'directory') {
+          // Track discovered directories
+          directories.add(fullPath);
+
+          // Recursively scan subdirectories
+          await scanDirectoryRecursively(fullPath, files, existingFiles, directories);
+        }
+      }
+    } catch (err) {
+      console.error(`Failed to scan directory ${dirPath}:`, err);
+    }
+
+    return files;
+  };
+
+  // Periodic sync FROM WebContainer TO local (every 5 seconds)
+  const syncFromWebContainer = async () => {
+    if (!webcontainer || !isReady || syncingFromWebContainer.current) return;
+
+    // Don't sync if user is actively interacting (typing/selecting)
+    const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
+    if (timeSinceUserInteraction < 2000) {
+      console.debug(`⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`);
+      return;
+    }
+
+    console.log(`🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`);
+    syncingFromWebContainer.current = true;
+    try {
+      // Use the latest files snapshot to avoid stale state
+      const currentFiles = filesRef.current;
+      const currentActiveFile = currentFiles.find(f => f.isActive);
+      const currentActiveFilePath = currentActiveFile?.path;
+
+      // Recursively scan all directories
+      const newFiles: File[] = [];
+      const newDirectories = new Set<string>();
+      await scanDirectoryRecursively('/', newFiles, currentFiles, newDirectories);
+
+      // Update discovered directories
+      setDiscoveredDirectories(newDirectories);
+
+      // Ensure active file selection is properly maintained
+      const hasActiveFile = newFiles.some(f => f.isActive);
+
+      if (!hasActiveFile && newFiles.length > 0 && currentActiveFilePath) {
+        // Try to restore previously active file if it still exists
+        const previousActive = newFiles.find(f => f.path === currentActiveFilePath);
+        if (previousActive) {
+          previousActive.isActive = true;
+        } else if (currentFiles.length === 0) {
+          // Only make first file active if we're starting from zero files (not during normal sync)
+          newFiles[0].isActive = true;
+        }
+      } else if (!hasActiveFile && newFiles.length > 0 && currentFiles.length === 0) {
+        // Only auto-select when transitioning from no files to having files
+        newFiles[0].isActive = true;
+      }
+
+      // Ensure exactly one file is active (fix any edge cases)
+      const activeFiles = newFiles.filter(f => f.isActive);
+      if (activeFiles.length > 1) {
+        // Multiple files marked as active - keep only the first one that matches current selection
+        const preferredActive = currentActiveFilePath ?
+          activeFiles.find(f => f.path === currentActiveFilePath) :
+          activeFiles[0];
+
+        newFiles.forEach(f => {
+          f.isActive = (f === preferredActive);
+        });
+      }
+
+      // More sophisticated change detection
+      const hasChanges = newFiles.length !== currentFiles.length ||
+        newFiles.some((newFile) => {
+          const existing = currentFiles.find(f => f.path === newFile.path);
+          if (!existing) return true; // New file
+
+          // Check for content changes
+          return newFile.content !== existing.content;
+        }) ||
+        currentFiles.some((existingFile) => {
+          // Check if any existing file was deleted
+          return !newFiles.some(newFile => newFile.path === existingFile.path);
+        });
+
+      if (hasChanges) {
+        const activeBeforeSync = currentActiveFilePath;
+        const activeAfterSync = newFiles.find(f => f.isActive)?.path;
+
+        // Double-check that we're not changing selection unexpectedly
+        if (activeBeforeSync && activeAfterSync && activeBeforeSync !== activeAfterSync) {
+          console.warn('⚠️ Selection changed during sync!', {
+            before: activeBeforeSync,
+            after: activeAfterSync,
+            timeSinceUserInteraction: Date.now() - userInteractionRef.current
+          });
+
+          // Force restore the previous selection if it was very recent
+          const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
+          if (timeSinceUserInteraction < 1000) {
+            const fileToRestore = newFiles.find(f => f.path === activeBeforeSync);
+            if (fileToRestore) {
+              newFiles.forEach(f => f.isActive = (f === fileToRestore));
+              console.log('🔧 Restored previous selection during sync');
+            }
+          }
+        }
+
+        console.log(`📥 WebContainer->local sync completed:`, {
+          before: currentFiles.map(f => ({ path: f.path, size: f.content.length, active: f.isActive })),
+          after: newFiles.map(f => ({ path: f.path, size: f.content.length, active: f.isActive })),
+          activeSelection: { before: activeBeforeSync, after: activeAfterSync },
+          userInteractionDelay: Date.now() - userInteractionRef.current
+        });
+
+        setFiles(newFiles);
+      }
+    } catch (err) {
+      console.error("Failed to sync from WebContainer:", err);
+    } finally {
+      syncingFromWebContainer.current = false;
+    }
+  };
+
+  // Simple periodic sync: WebContainer -> local (every 5 seconds)
+  useEffect(() => {
+    if (!webcontainer || !isReady) return;
+
+    // Initial sync after WebContainer is ready
+    const initialTimeout = setTimeout(() => {
+      syncFromWebContainer();
+    }, 1000);
+
+    // Periodic sync every 5 seconds
+    const interval = setInterval(() => {
+      syncFromWebContainer();
+    }, 5000);
+
+    return () => {
+      clearTimeout(initialTimeout);
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webcontainer, isReady]);
+
+  // Auto-switch to preview tab when server becomes available (but allow manual override)
+  useEffect(() => {
+    if (serverUrl && activeSidebarTab === 'assistant') {
+      setActiveSidebarTab('preview');
+    } else if (!serverUrl && activeSidebarTab === 'preview') {
+      setActiveSidebarTab('assistant');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverUrl]); // Remove activeSidebarTab dependency to prevent interference with manual switching
+
   // Load checkpoints from localStorage on mount and create initial checkpoint
   useEffect(() => {
     const savedCheckpoints = localStorage.getItem("baby-cursor-checkpoints");
@@ -84,17 +631,15 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`
             ...msg,
             timestamp: new Date(msg.timestamp),
           })),
-        }));
-        setCheckpoints(checkpointsWithDates);
-      } catch (error) {
-        console.error("Failed to load checkpoints:", error);
-      }
-    } else {
-      // Create initial checkpoint if none exist
-      setTimeout(() => {
-        const initialCheckpoint: Checkpoint = {
-          id: Date.now().toString(),
-          sourceCode: `// Simple Calculator
+          files: (cp.files as unknown as (Omit<File, 'timestamp'> & { timestamp: string })[])?.map((file) => ({
+            ...file,
+            timestamp: new Date(file.timestamp),
+            path: file.path || `/${file.name}`, // Backward compatibility
+          })) || [
+              {
+                id: "1",
+                name: "calculator.js",
+                content: (cp as Checkpoint & { sourceCode?: string }).sourceCode || `// Simple Calculator
 function calculate(a, b, operation) {
   switch (operation) {
     case 'add': return a + b;
@@ -106,10 +651,33 @@ function calculate(a, b, operation) {
 }
 
 // Usage examples
-console.log(calculate(10, 5, 'add'));      // 15
-console.log(calculate(10, 5, 'subtract')); // 5
-console.log(calculate(10, 5, 'multiply')); // 50
-console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
+console.log('Calculator Results:');
+console.log('10 + 5 =', calculate(10, 5, 'add'));
+console.log('10 - 5 =', calculate(10, 5, 'subtract'));
+console.log('10 * 5 =', calculate(10, 5, 'multiply'));
+console.log('10 / 5 =', calculate(10, 5, 'divide'));
+console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
+                language: "javascript",
+                isActive: true,
+                timestamp: new Date(),
+                path: "/calculator.js",
+              },
+            ],
+        }));
+        setCheckpoints(checkpointsWithDates);
+        // Load files from latest checkpoint if available
+        if (checkpointsWithDates[0]?.files) {
+          setFiles(checkpointsWithDates[0].files);
+        }
+      } catch (error) {
+        console.error("Failed to load checkpoints:", error);
+      }
+    } else {
+      // Create initial checkpoint if none exist
+      setTimeout(() => {
+        const initialCheckpoint: Checkpoint = {
+          id: Date.now().toString(),
+          files: files,
           chatHistory: [],
           timestamp: new Date(),
           description: "Initial state",
@@ -129,10 +697,15 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     }
   }, [checkpoints]);
 
+  // Save sidebar width to localStorage
+  useEffect(() => {
+    localStorage.setItem("baby-cursor-sidebar-width", sidebarWidth.toString());
+  }, [sidebarWidth]);
+
   const createCheckpoint = (description: string) => {
     const checkpoint: Checkpoint = {
       id: Date.now().toString(),
-      sourceCode,
+      files: [...files],
       chatHistory: [...chatHistory],
       timestamp: new Date(),
       description,
@@ -149,7 +722,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
         `Are you sure you want to rollback to this checkpoint? This will restore the editor state and delete all messages sent after this point.`
       )
     ) {
-      setSourceCode(checkpoint.sourceCode);
+      setFiles(checkpoint.files || []);
       setChatHistory([...checkpoint.chatHistory]);
       setPendingCode(null);
       setResponse("");
@@ -181,22 +754,30 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
 
   const extractExplanationFromStream = (streamResponse: string) => {
     // Look for explanation section in the streaming response
-    const explanationMatch = streamResponse.match(/## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/);
+    const explanationMatch = streamResponse.match(
+      /## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/
+    );
     if (explanationMatch) {
       return explanationMatch[1].trim();
     }
-    
+
     // If no explanation section found yet, check if we're still in the explanation part
     // by looking for content after the last ## EXPLANATION marker
-    const lastExplanationIndex = streamResponse.lastIndexOf('## EXPLANATION');
+    const lastExplanationIndex = streamResponse.lastIndexOf("## EXPLANATION");
     if (lastExplanationIndex !== -1) {
-      const afterExplanation = streamResponse.substring(lastExplanationIndex + 14).trim();
+      const afterExplanation = streamResponse
+        .substring(lastExplanationIndex + 14)
+        .trim();
       // Don't show if we've hit another section
-      if (afterExplanation && !afterExplanation.includes('## TYPE') && !afterExplanation.includes('## CODE')) {
+      if (
+        afterExplanation &&
+        !afterExplanation.includes("## TYPE") &&
+        !afterExplanation.includes("## CODE")
+      ) {
         return afterExplanation;
       }
     }
-    
+
     return "";
   };
 
@@ -204,10 +785,12 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
 
+    // Get source code (can be empty for new code generation)
+    const sourceCodeToSend = pendingCode || activeFile?.content || "";
+
     // Create checkpoint before submitting instruction
     createCheckpoint(
-      `Before: "${currentInstruction.slice(0, 50)}${
-        currentInstruction.length > 50 ? "..." : ""
+      `Before: "${currentInstruction.slice(0, 50)}${currentInstruction.length > 50 ? "..." : ""
       }"`
     );
 
@@ -233,13 +816,14 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          sourceCode: pendingCode || sourceCode, // Use pending code if available
+          sourceCode: sourceCodeToSend,
           instruction: currentInstruction,
           chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
         }),
       });
 
       if (!res.ok) {
+        console.error(await res.json());
         throw new Error("Failed to generate response");
       }
 
@@ -267,10 +851,10 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
                 if (type === "generation" && code) {
                   setResponseType(type);
                   setPendingCode(code);
-                } else if (type === "explanation") {
-                  // Only change to explanation if no pending code or if user wants explanation
+                } else if (type === "explanation" || type === "unsupported") {
+                  // Only change to explanation if no pending code or if user wants explanation/unsupported
                   if (!pendingCode) {
-                    setResponseType("explanation");
+                    setResponseType(type === "unsupported" ? "explanation" : "explanation");
                   }
                 }
                 if (explanation) {
@@ -313,9 +897,13 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
   };
 
   const handleAcceptCode = () => {
-    if (pendingCode) {
+    if (pendingCode && activeFile) {
       createCheckpoint("Code accepted");
-      setSourceCode(pendingCode);
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === activeFile.id ? { ...f, content: pendingCode } : f
+        )
+      );
       setPendingCode(null);
     }
   };
@@ -327,8 +915,12 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
 
   const handleNewChat = () => {
     // Auto-accept any pending changes before starting new chat
-    if (pendingCode) {
-      setSourceCode(pendingCode);
+    if (pendingCode && activeFile) {
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === activeFile.id ? { ...f, content: pendingCode } : f
+        )
+      );
     }
     setChatHistory([]);
     setPendingCode(null);
@@ -342,8 +934,12 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
   };
 
   const handleAcceptInlineEdit = () => {
-    if (pendingInlineCode) {
-      setSourceCode(pendingInlineCode);
+    if (pendingInlineCode && activeFile) {
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === activeFile.id ? { ...f, content: pendingInlineCode } : f
+        )
+      );
       setPendingInlineCode(null);
     }
   };
@@ -354,10 +950,17 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
 
   const handleInlineEdit = async (
     selectedText: string,
-    instruction: string,
-    _startPos: number,
-    _endPos: number
+    instruction: string
   ): Promise<string | null> => {
+    // Validate inputs
+    if (!instruction.trim()) {
+      console.error("Instruction is required for inline edit");
+      return null;
+    }
+
+    // Get source code (can be empty)
+    const sourceCodeToSend = activeFile?.content || "";
+
     try {
       const res = await fetch("/api/generate", {
         method: "POST",
@@ -365,7 +968,7 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          sourceCode: sourceCode,
+          sourceCode: sourceCodeToSend,
           selectedText: selectedText,
           instruction: instruction,
           isInlineEdit: true,
@@ -427,51 +1030,639 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
     }
   };
 
+  // File management functions
+  const createNewFile = async (folderPath?: string) => {
+    const fileName = prompt("Enter file name:", "untitled.js");
+    if (!fileName) return;
+
+    try {
+      const language = getLanguageFromFileName(fileName);
+      const defaultContent = `// ${fileName}\n`;
+
+      // Build full path - either in specified folder or root
+      let fullPath: string;
+      if (folderPath && folderPath !== '/') {
+        fullPath = `${folderPath}/${fileName}`;
+      } else {
+        fullPath = `/${fileName}`;
+      }
+
+      // Create in WebContainer filesystem first
+      if (webcontainer && isReady) {
+        await writeFile(fullPath, defaultContent);
+      }
+
+      const newFile: File = {
+        id: Date.now().toString(),
+        name: fileName,
+        content: defaultContent,
+        language,
+        isActive: false,
+        timestamp: new Date(),
+        path: fullPath,
+      };
+
+      setFiles((prev) => {
+        const updated = prev.map((f) => ({ ...f, isActive: false }));
+        return [...updated, { ...newFile, isActive: true }];
+      });
+
+      // Expand parent folder if file was created in a folder
+      if (folderPath && folderPath !== '/') {
+        setExpandedFolders(prev => new Set([...prev, folderPath]));
+      }
+    } catch (err) {
+      console.error("Failed to create file:", err);
+      alert("Failed to create file in filesystem");
+    }
+  };
+
+  const deleteFile = async (fileId: string) => {
+    if (files.length === 1) {
+      alert("Cannot delete the last file");
+      return;
+    }
+
+    const fileToDelete = files.find((f) => f.id === fileId);
+    if (!fileToDelete) return;
+
+    if (confirm(`Delete ${fileToDelete.path}?`)) {
+      try {
+        // Delete from WebContainer filesystem using full path
+        if (webcontainer && isReady) {
+          await deleteFileFromWebContainer(fileToDelete.path);
+        }
+
+        setFiles((prev) => {
+          const filtered = prev.filter((f) => f.id !== fileId);
+          // If we deleted the active file, make the first remaining file active
+          if (fileToDelete.isActive && filtered.length > 0) {
+            filtered[0].isActive = true;
+          }
+          return filtered;
+        });
+      } catch (err) {
+        console.error("Failed to delete file:", err);
+        alert("Failed to delete file from filesystem");
+      }
+    }
+  };
+
+  const deleteFolder = async (folderPath: string) => {
+    const filesInFolder = files.filter(f => f.path.startsWith(folderPath + '/') || f.path === folderPath);
+
+    if (filesInFolder.length === 0) {
+      // Empty folder
+      if (confirm(`Delete empty folder ${folderPath}?`)) {
+        try {
+          if (webcontainer && isReady) {
+            await deleteFileFromWebContainer(folderPath);
+          }
+          setExpandedFolders(prev => {
+            const newSet = new Set(prev);
+            newSet.delete(folderPath);
+            return newSet;
+          });
+        } catch (err) {
+          console.error("Failed to delete folder:", err);
+          alert("Failed to delete folder");
+        }
+      }
+    } else {
+      // Folder with files
+      if (confirm(`Delete folder ${folderPath} and all ${filesInFolder.length} files inside it?`)) {
+        try {
+          if (webcontainer && isReady) {
+            await deleteFileFromWebContainer(folderPath);
+          }
+
+          // Remove all files from this folder
+          setFiles((prev) => {
+            const filtered = prev.filter(f => !f.path.startsWith(folderPath + '/') && f.path !== folderPath);
+            // If we deleted the active file, make the first remaining file active
+            const deletedActiveFile = filesInFolder.some(f => f.isActive);
+            if (deletedActiveFile && filtered.length > 0) {
+              filtered[0].isActive = true;
+            }
+            return filtered;
+          });
+
+          setExpandedFolders(prev => {
+            const newSet = new Set(prev);
+            newSet.delete(folderPath);
+            return newSet;
+          });
+        } catch (err) {
+          console.error("Failed to delete folder:", err);
+          alert("Failed to delete folder");
+        }
+      }
+    }
+  };
+
+  const selectFile = (fileId: string) => {
+    console.log('🎯 User selecting file:', fileId);
+
+    // Mark user interaction to prevent sync interference
+    userInteractionRef.current = Date.now();
+
+    // Log for debugging
+    console.log('🛡️ User interaction timestamp set:', userInteractionRef.current);
+
+    setFiles((prev) => prev.map((f) => ({ ...f, isActive: f.id === fileId })));
+    setPendingCode(null);
+    setPendingInlineCode(null);
+  };
+
+  const renameFile = (fileId: string) => {
+    const file = files.find((f) => f.id === fileId);
+    if (!file) return;
+
+    const newName = prompt("Enter new name:", file.name);
+    if (!newName || newName === file.name) return;
+
+    const language = getLanguageFromFileName(newName);
+    setFiles((prev) =>
+      prev.map((f) => (f.id === fileId ? { ...f, name: newName, language } : f))
+    );
+  };
+
+  const getLanguageFromFileName = (fileName: string): string => {
+    const ext = fileName.split(".").pop()?.toLowerCase();
+    switch (ext) {
+      case "js":
+        return "javascript";
+      case "ts":
+        return "typescript";
+      case "tsx":
+        return "typescript";
+      case "jsx":
+        return "javascript";
+      case "py":
+        return "python";
+      case "css":
+        return "css";
+      case "html":
+        return "html";
+      case "json":
+        return "json";
+      case "md":
+        return "markdown";
+      default:
+        return "plaintext";
+    }
+  };
+
+  const getFileIcon = (language: string): string => {
+    switch (language) {
+      case "javascript":
+        return "bg-yellow-500";
+      case "typescript":
+        return "bg-blue-500";
+      case "python":
+        return "bg-green-500";
+      case "css":
+        return "bg-purple-500";
+      case "html":
+        return "bg-orange-500";
+      case "json":
+        return "bg-gray-500";
+      case "markdown":
+        return "bg-gray-700";
+      default:
+        return "bg-gray-400";
+    }
+  };
+
+  const updateFileContent = async (content: string | undefined) => {
+    if (!activeFile || content === undefined) return;
+
+    // Mark user interaction to prevent sync interference during typing
+    userInteractionRef.current = Date.now();
+
+    // Update local state immediately for responsive UI
+    const updatedFiles = files.map((f) =>
+      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f
+    );
+    setFiles(updatedFiles);
+
+    // The debounced sync to WebContainer will happen automatically via useEffect
+  };
+
+  const handleSendInput = async (input: string) => {
+    try {
+      await sendInput(input);
+    } catch (err) {
+      console.error("Failed to send input:", err);
+    }
+  };
+
+  const handleSendControlKey = async (key: 'C' | 'Z' | 'D') => {
+    try {
+      await sendControlKey(key);
+    } catch (err) {
+      console.error("Failed to send control key:", err);
+    }
+  };
+
   const samplePrompts = [
     "Add error handling to this function",
     "Convert this to TypeScript",
     "Add input validation",
     "Explain this code",
+    "Create a new React component",
+    "Add TypeScript types",
+    "Create a web server with Express",
+    "Write a function to fetch data from API",
   ];
 
-  return (
-    <div className="h-screen w-screen flex">
-      <div className="w-3/5 h-full">
-        <CodeEditor
-          language="typescript"
-          height="100vh"
-          theme={theme === "light" ? "light" : "dark"}
-          onChange={(value) => setSourceCode(value || "")}
-          value={sourceCode}
-          pendingCode={pendingCode}
-          showDiff={!!pendingCode && responseType === "generation"}
-          onInlineEdit={handleInlineEdit}
-          pendingInlineCode={pendingInlineCode}
-          onAcceptInlineEdit={handleAcceptInlineEdit}
-          onRejectInlineEdit={handleRejectInlineEdit}
-        />
-      </div>
-
-      <div 
-        className="w-2/5 h-full border-l flex flex-col relative sidebar"
-        style={{
-          backgroundColor: 'var(--sidebar-bg)',
-          borderLeftColor: 'var(--sidebar-border)'
-        }}
-      >
-        {/* Header with controls */}
-        <div 
-          className="flex-shrink-0 p-3 border-b flex items-center justify-between sidebar-header"
+  // Recursive function to render folder tree
+  const renderFolderTree = (items: FolderTreeItem[], depth: number): React.ReactNode => {
+    return items.map((item) => (
+      <div key={item.path}>
+        <div
+          className={`group flex items-center justify-between p-1 mb-1 rounded cursor-pointer transition-colors ${item.type === 'file' && item.file?.isActive
+            ? "bg-blue-100 dark:bg-blue-600/20 text-blue-900 dark:text-blue-200"
+            : "hover:bg-gray-100 dark:hover:bg-[#2a2a2a]"
+            }`}
           style={{
-            backgroundColor: 'var(--sidebar-header-bg)',
-            borderBottomColor: 'var(--sidebar-border)'
+            paddingLeft: `${8 + depth * 12}px`,
+            color: item.type === 'file' && item.file?.isActive
+              ? undefined
+              : theme === "dark"
+                ? "#e0e0e0"
+                : "var(--sidebar-text)",
+          }}
+          onClick={() => {
+            if (item.type === 'folder') {
+              toggleFolderExpansion(item.path);
+            } else if (item.file) {
+              selectFile(item.file.id);
+            }
           }}
         >
-          <div 
-            className="text-sm font-medium"
-            style={{ color: 'var(--sidebar-text)' }}
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            {item.type === 'folder' ? (
+              <>
+                <span className="text-sm">
+                  {isSystemFolder(item.name) ?
+                    (item.isExpanded ? '📦' : '📦') :
+                    (item.isExpanded ? '📂' : '📁')
+                  }
+                </span>
+                <span className={`text-sm truncate font-medium ${isSystemFolder(item.name) ? 'opacity-60 italic' : ''
+                  }`}>
+                  {item.name}
+                </span>
+              </>
+            ) : (
+              <>
+                <div
+                  className={`w-2 h-2 rounded-full ${item.file ? getFileIcon(item.file.language) : 'bg-gray-400'
+                    }`}
+                />
+                <span className="text-sm truncate">{item.name}</span>
+              </>
+            )}
+          </div>
+
+          {/* Action buttons */}
+          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            {item.type === 'folder' ? (
+              <>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    createNewFile(item.path);
+                  }}
+                  className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded"
+                  title="New File in Folder"
+                >
+                  +
+                </button>
+                {!isSystemFolder(item.name) && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteFolder(item.path);
+                    }}
+                    className="p-1 text-xs hover:bg-red-200 dark:hover:bg-red-900/30 rounded text-red-600"
+                    title="Delete Folder"
+                  >
+                    ×
+                  </button>
+                )}
+              </>
+            ) : item.file ? (
+              <>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    renameFile(item.file!.id);
+                  }}
+                  className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded"
+                  title="Rename"
+                >
+                  ✎
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteFile(item.file!.id);
+                  }}
+                  className="p-1 text-xs hover:bg-red-200 dark:hover:bg-red-900/30 rounded text-red-600"
+                  title="Delete"
+                >
+                  ×
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Render children if folder is expanded */}
+        {item.type === 'folder' && item.isExpanded && item.children && (
+          <div>
+            {renderFolderTree(item.children, depth + 1)}
+          </div>
+        )}
+      </div>
+    ));
+  };
+
+  return (
+    <div className="h-screen w-screen flex overflow-hidden">
+      {/* File Explorer */}
+      {showFileExplorer && (
+        <div
+          className="w-64 h-full border-r flex flex-col"
+          style={{
+            backgroundColor: "var(--sidebar-bg)",
+            borderRightColor: "var(--sidebar-border)",
+          }}
+        >
+          {/* File Explorer Header */}
+          <div
+            className="flex-shrink-0 p-3 border-b flex items-center justify-between"
+            style={{
+              backgroundColor: "var(--sidebar-header-bg)",
+              borderBottomColor: "var(--sidebar-border)",
+            }}
           >
-            Baby Cursor
+            <div
+              className="text-sm font-medium"
+              style={{ color: "var(--sidebar-text)" }}
+            >
+              Files
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => createNewFile()}
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                title="New File"
+                style={{ color: "var(--sidebar-text)" }}
+              >
+                📄
+              </button>
+              <button
+                onClick={createNewFolder}
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                title="New Folder"
+                style={{ color: "var(--sidebar-text)" }}
+              >
+                📁
+              </button>
+              <button
+                onClick={() => setShowFileExplorer(false)}
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                title="Hide Explorer"
+                style={{ color: "var(--sidebar-text)" }}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+
+          {/* Folder Tree */}
+          <div className="flex-1 overflow-y-auto p-2">
+            {renderFolderTree(folderTree, 0)}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div
+        className="flex-1 h-full flex flex-col overflow-hidden"
+        style={{
+          width: `calc(100vw - ${showFileExplorer ? "256px" : "0px"
+            } - ${sidebarWidth}px)`,
+        }}
+      >
+        {/* Editor Section */}
+        <div
+          className={`flex flex-col overflow-hidden ${showTerminal ? "flex-1" : "h-full"}`}
+          style={{
+            height: showTerminal ? `calc(100% - ${terminalHeight}px)` : "100%",
+          }}
+        >
+          {/* Editor Header */}
+          <div
+            className="flex-shrink-0 p-2 border-b flex items-center justify-between"
+            style={{
+              backgroundColor: "var(--sidebar-header-bg)",
+              borderBottomColor: "var(--sidebar-border)",
+            }}
+          >
+            <div className="flex items-center gap-2">
+              {!showFileExplorer && (
+                <button
+                  onClick={() => setShowFileExplorer(true)}
+                  className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                  title="Show Explorer"
+                  style={{ color: "var(--sidebar-text)" }}
+                >
+                  📁
+                </button>
+              )}
+              <div
+                className="text-sm font-medium"
+                style={{ color: "var(--sidebar-text)" }}
+              >
+                {activeFile?.name || "No file selected"}
+              </div>
+              {files.length > 1 && (
+                <div
+                  className="text-xs"
+                  style={{ color: "var(--sidebar-text-secondary)" }}
+                >
+                  ({files.findIndex((f) => f.isActive) + 1} of {files.length})
+                </div>
+              )}
+              {syncingFromWebContainer.current && (
+                <div className="flex items-center gap-1 text-xs" style={{ color: "var(--sidebar-text-secondary)" }}>
+                  <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                  <span>Syncing...</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {/* WebContainer status */}
+              <div className="flex items-center gap-1">
+                <div
+                  className={`w-2 h-2 rounded-full ${isReady
+                    ? "bg-green-500"
+                    : error
+                      ? "bg-red-500"
+                      : "bg-yellow-500 animate-pulse"
+                    }`}
+                ></div>
+                <span
+                  className="text-xs cursor-help"
+                  style={{ color: "var(--sidebar-text-secondary)" }}
+                  title={
+                    error
+                      ? `Error: ${error}`
+                      : isReady
+                        ? "WebContainer runtime is ready"
+                        : "Initializing WebContainer runtime..."
+                  }
+                >
+                  {isReady
+                    ? "Runtime Ready"
+                    : error
+                      ? "Runtime Error"
+                      : "Starting Runtime..."}
+                </span>
+              </div>
+
+              {/* Terminal toggle - always visible */}
+              <button
+                onClick={() => {
+                  console.log(
+                    "Terminal button clicked, current state:",
+                    showTerminal
+                  );
+                  setShowTerminal(!showTerminal);
+                }}
+                className={`px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 ${showTerminal
+                  ? "bg-blue-600 text-white hover:bg-blue-700"
+                  : "bg-gray-200 dark:bg-[#3e3e3e] hover:bg-gray-300 dark:hover:bg-[#4e4e4e]"
+                  }`}
+                style={{
+                  color: showTerminal ? "white" : "var(--sidebar-text)",
+                }}
+                title="Toggle terminal"
+              >
+                💻 Terminal
+              </button>
+
+
+            </div>
+          </div>
+
+          {/* Code Editor */}
+          <div className="flex-1">
+            {activeFile ? (
+              <CodeEditor
+                language={activeFile.language}
+                height="100%"
+                theme={theme === "light" ? "light" : "dark"}
+                onChange={updateFileContent}
+                value={activeFile.content}
+                pendingCode={pendingCode}
+                showDiff={!!pendingCode && responseType === "generation"}
+                onInlineEdit={handleInlineEdit}
+                pendingInlineCode={pendingInlineCode}
+                onAcceptInlineEdit={handleAcceptInlineEdit}
+                onRejectInlineEdit={handleRejectInlineEdit}
+              />
+            ) : (
+              <div className="flex items-center justify-center h-full text-gray-500">
+                No file selected
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Terminal Section */}
+        {showTerminal && (
+          <div
+            className="border-t relative bg-white dark:bg-[#1a1a1a] z-20 flex-shrink-0 overflow-hidden"
+            style={{
+              height: `${terminalHeight}px`,
+              borderTopColor: "var(--sidebar-border)",
+            }}
+          >
+            {/* Terminal resize handle */}
+            <div
+              ref={terminalResizeRef}
+              className={`absolute top-0 left-0 right-0 w-full h-1 cursor-ns-resize hover:bg-blue-500 hover:opacity-50 transition-all z-30 ${isResizingTerminal ? "bg-blue-500 opacity-100" : ""
+                }`}
+              onMouseDown={handleTerminalResizeStart}
+              title="Drag to resize terminal"
+            />
+            <div
+              className="relative z-20"
+              style={{
+                height: `calc(${terminalHeight}px - 4px)`,
+                paddingTop: "4px",
+              }}
+            >
+              <Terminal
+                output={terminal.output}
+                onSendInput={handleSendInput}
+                onSendControlKey={handleSendControlKey}
+                isReady={isReady}
+                className="h-full"
+                onToggle={() => setShowTerminal(false)}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Chat Sidebar */}
+      <div
+        ref={sidebarRef}
+        className="h-full border-l flex flex-col relative sidebar"
+        style={{
+          width: `${sidebarWidth}px`,
+          backgroundColor: "var(--sidebar-bg)",
+          borderLeftColor: "var(--sidebar-border)",
+        }}
+      >
+        {/* Resize Handle */}
+        <div
+          ref={resizeRef}
+          className={`absolute left-0 top-0 w-1 h-full cursor-ew-resize transition-all z-10 ${isResizing
+            ? "bg-blue-500 opacity-100"
+            : "hover:bg-blue-500 hover:opacity-50"
+            }`}
+          onMouseDown={handleResizeStart}
+          title="Drag to resize sidebar"
+        />
+        {/* Header with controls */}
+        <div
+          className="flex-shrink-0 p-3 border-b flex items-center justify-between sidebar-header"
+          style={{
+            backgroundColor: "var(--sidebar-header-bg)",
+            borderBottomColor: "var(--sidebar-border)",
+          }}
+        >
+          <div>
+            <div
+              className="text-sm font-medium"
+              style={{ color: "var(--sidebar-text)" }}
+            >
+              Baby Cursor
+            </div>
+            <div
+              className="text-xs opacity-70"
+              style={{ color: "var(--sidebar-text)" }}
+            >
+              JS • TS • HTML Editor
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <ThemeSwitcher />
@@ -487,8 +1678,50 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
           </div>
         </div>
 
+        {/* Tab Navigation */}
+        <div className="flex-shrink-0 border-b" style={{ borderBottomColor: "var(--sidebar-border)" }}>
+          <div className="flex">
+            <button
+              onClick={() => setActiveSidebarTab('assistant')}
+              className={`flex-1 px-3 py-2 text-sm font-medium border-b-2 transition-colors ${activeSidebarTab === 'assistant'
+                ? 'border-blue-500'
+                : 'border-transparent hover:border-gray-300'
+                }`}
+              style={{
+                color: activeSidebarTab === 'assistant'
+                  ? 'var(--sidebar-text)'
+                  : 'var(--sidebar-text-secondary)',
+                backgroundColor: activeSidebarTab === 'assistant'
+                  ? 'var(--sidebar-header-bg)'
+                  : 'transparent'
+              }}
+            >
+              💬 Assistant
+            </button>
+            <button
+              onClick={() => setActiveSidebarTab('preview')}
+              disabled={!serverUrl}
+              className={`flex-1 px-3 py-2 text-sm font-medium border-b-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${activeSidebarTab === 'preview'
+                ? 'border-blue-500'
+                : 'border-transparent hover:border-gray-300'
+                }`}
+              style={{
+                color: activeSidebarTab === 'preview' && serverUrl
+                  ? 'var(--sidebar-text)'
+                  : 'var(--sidebar-text-secondary)',
+                backgroundColor: activeSidebarTab === 'preview'
+                  ? 'var(--sidebar-header-bg)'
+                  : 'transparent'
+              }}
+              title={!serverUrl ? 'No server running' : 'View live preview'}
+            >
+              🌐 Preview {!serverUrl && '(disabled)'}
+            </button>
+          </div>
+        </div>
+
         {/* Chat limit warning - only show when at limit and no header buttons */}
-        {chatHistory.length >= 10 && (
+        {chatHistory.length >= 10 && activeSidebarTab === 'assistant' && (
           <div className="flex-shrink-0 p-3 bg-orange-50 dark:bg-[#1a1a1a] border-b border-orange-600/50">
             <div className="text-orange-600 dark:text-orange-400 text-xs">
               Chat limit reached - consider starting a new chat for better
@@ -497,216 +1730,268 @@ console.log(calculate(10, 0, 'divide'));   // Error: Division by zero`,
           </div>
         )}
 
-        {/* Chat History */}
-        <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
-          {chatHistory.length === 0 ? (
-            <div 
-              className="text-sm"
-              style={{ color: 'var(--sidebar-text-secondary)' }}
-            >
-              Enter instructions below to get AI-powered code modifications and
-              explanations.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {chatHistory.map((message) => (
-                <div key={message.id} className="flex flex-col">
-                  {message.type === "user" ? (
-                    <div className="mb-2">
-                      <div className="flex items-center gap-2 mb-2">
-                        <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                        <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
-                          You
-                        </span>
-                        <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                          {message.timestamp.toLocaleTimeString()}
-                        </span>
-                      </div>
-                      <div className="relative">
-                        <div className="bg-gray-50 dark:bg-[#252526] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
-                          <div className="text-gray-900 dark:text-[#cccccc] text-sm">
-                            {message.content}
+        {/* Assistant Tab Content */}
+        {activeSidebarTab === 'assistant' && (
+          <React.Fragment>
+            {/* Chat History */}
+            <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
+              {chatHistory.length === 0 ? (
+                <div
+                  className="text-sm"
+                  style={{ color: "var(--sidebar-text-secondary)" }}
+                >
+                  Enter instructions below to get AI-powered code modifications and
+                  explanations.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {chatHistory.map((message) => (
+                    <div key={message.id} className="flex flex-col">
+                      {message.type === "user" ? (
+                        <div className="mb-2">
+                          <div className="flex items-center gap-2 mb-2">
+                            <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
+                            <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
+                              You
+                            </span>
+                            <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                              {message.timestamp.toLocaleTimeString()}
+                            </span>
+                          </div>
+                          <div className="relative">
+                            <div className="bg-gray-50 dark:bg-[#252526] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
+                              <div className="text-gray-900 dark:text-[#cccccc] text-sm">
+                                {message.content}
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                const checkpoint = checkpoints.find((cp) =>
+                                  cp.description.includes(
+                                    message.content.slice(0, 50)
+                                  )
+                                );
+                                if (checkpoint) {
+                                  rollbackToCheckpoint(checkpoint.id);
+                                }
+                              }}
+                              className="absolute -bottom-3 -right-1 px-1 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] border border-gray-400 dark:border-[#6a6a6a] hover:border-gray-600 dark:hover:border-[#cccccc] opacity-80 hover:opacity-100 transition-all"
+                              title="Restore to this point and load message in instructions"
+                            >
+                              Restore
+                            </button>
                           </div>
                         </div>
-                        <button
-                          onClick={() => {
-                            const checkpoint = checkpoints.find((cp) =>
-                              cp.description.includes(
-                                message.content.slice(0, 50)
-                              )
-                            );
-                            if (checkpoint) {
-                              rollbackToCheckpoint(checkpoint.id);
-                            }
-                          }}
-                          className="absolute -bottom-3 -right-1 px-1 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] border border-gray-400 dark:border-[#6a6a6a] hover:border-gray-600 dark:hover:border-[#cccccc] opacity-80 hover:opacity-100 transition-all"
-                          title="Restore to this point and load message in instructions"
-                        >
-                          Restore
-                        </button>
-                      </div>
+                      ) : (
+                        <div className="mb-2">
+                          <div className="flex items-center gap-2 mb-2">
+                            <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                            <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
+                              Baby Cursor
+                            </span>
+                            <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                              {message.timestamp.toLocaleTimeString()}
+                            </span>
+                          </div>
+                          <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
+                            <MarkdownRenderer content={message.content} />
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  ) : (
-                    <div className="mb-2">
+                  ))}
+
+                  {/* Loading indicator */}
+                  {isLoading && (
+                    <div className="flex flex-col mb-2">
                       <div className="flex items-center gap-2 mb-2">
-                        <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                        <div className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse"></div>
                         <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
                           Baby Cursor
                         </span>
                         <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                          {message.timestamp.toLocaleTimeString()}
+                          Generating...
                         </span>
                       </div>
-                      <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
-                        <MarkdownRenderer content={message.content} />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              {/* Loading indicator */}
-              {isLoading && (
-                <div className="flex flex-col mb-2">
-                  <div className="flex items-center gap-2 mb-2">
-                    <div className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse"></div>
-                    <span className="text-xs text-gray-900 dark:text-[#cccccc] font-medium">
-                      Baby Cursor
-                    </span>
-                    <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                      Generating...
-                    </span>
-                  </div>
-                  {response && (
-                    <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
-                      <div className="text-gray-900 dark:text-[#cccccc] text-sm opacity-70">
-                        <MarkdownRenderer content={extractExplanationFromStream(response)} />
-                      </div>
+                      {response && (
+                        <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
+                          <div className="text-gray-900 dark:text-[#cccccc] text-sm opacity-70">
+                            <MarkdownRenderer
+                              content={extractExplanationFromStream(response)}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               )}
             </div>
-          )}
-        </div>
 
-        {/* Sample Prompts - Show when no messages */}
-        {chatHistory.length === 0 && (
-          <div className="flex-shrink-0 px-4 pb-2">
-            <div 
-              className="text-xs mb-2"
-              style={{ color: 'var(--sidebar-text-secondary)' }}
-            >
-              Try these suggestions:
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {samplePrompts.map((prompt, index) => (
-                <button
-                  key={index}
-                  onClick={() => handleSamplePrompt(prompt)}
-                  className="sidebar-pill px-3 py-1 text-xs rounded-full transition-colors border"
+            {/* Sample Prompts - Show when no messages */}
+            {chatHistory.length === 0 && (
+              <div className="flex-shrink-0 px-4 pb-2">
+                <div
+                  className="text-xs mb-2"
+                  style={{ color: "var(--sidebar-text-secondary)" }}
                 >
-                  {prompt}
-                </button>
-              ))}
+                  Try these suggestions:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {samplePrompts.map((prompt, index) => (
+                    <button
+                      key={index}
+                      onClick={() => handleSamplePrompt(prompt)}
+                      className="sidebar-pill px-3 py-1 text-xs rounded-full transition-colors border"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Instructions Input - Moved to bottom */}
+            <div
+              className="flex-shrink-0 p-4 border-t"
+              style={{ borderTopColor: "var(--sidebar-border)" }}
+            >
+              <div className="sidebar-input rounded-lg border p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
+                    <span
+                      className="text-sm font-medium"
+                      style={{ color: "var(--sidebar-text)" }}
+                    >
+                      Instructions
+                    </span>
+                  </div>
+
+                  {/* Accept/Reject buttons - Show when there's pending code and response type is generation */}
+                  {pendingCode && responseType === "generation" && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleAcceptCode}
+                        className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
+                      >
+                        <span className="text-green-500">✓</span>
+                        Accept
+                      </button>
+                      <button
+                        onClick={handleUndoCode}
+                        className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
+                      >
+                        <span className="text-red-500">✗</span>
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <textarea
+                  ref={instructionRef}
+                  value={instruction}
+                  onChange={(e) => setInstruction(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
+                  placeholder="Ask Baby Cursor to edit your JS/TS/HTML code..."
+                  disabled={isLoading}
+                />
+                <div
+                  className="flex items-center justify-between mt-2 pt-2 border-t"
+                  style={{ borderTopColor: "var(--sidebar-border)" }}
+                >
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleSubmit()}
+                      disabled={!instruction.trim() || isLoading}
+                      className="sidebar-button px-3 py-1 text-xs rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isLoading ? "Generating..." : "Apply"}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setInstruction("");
+                        setResponse("");
+                      }}
+                      className="sidebar-button px-3 py-1 text-xs rounded transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <span
+                        className="text-xs"
+                        style={{ color: "var(--sidebar-text-secondary)" }}
+                      >
+                        Model:
+                      </span>
+                      <select
+                        value={selectedModel}
+                        onChange={(e) => setSelectedModel(e.target.value)}
+                        className="sidebar-button px-2 py-1 text-xs rounded border transition-colors outline-none"
+                      >
+                        <option value="gpt-oss-120b">gpt-oss-120b</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--sidebar-text-secondary)" }}
+                  >
+                    ⌘↵ to apply
+                  </div>
+                </div>
+              </div>
+            </div>
+          </React.Fragment>
+        )}
+
+        {/* Preview Tab Content */}
+        {activeSidebarTab === 'preview' && serverUrl && (
+          <div className="flex-1 flex flex-col">
+            <div className="p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                  <span
+                    className="text-sm font-medium"
+                    style={{ color: "var(--sidebar-text)" }}
+                  >
+                    Live Preview
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      const iframe = document.querySelector('iframe[title="Server Preview"]') as HTMLIFrameElement;
+                      if (iframe) {
+                        iframe.src = iframe.src;
+                      }
+                    }}
+                    className="text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                    title="Refresh preview"
+                  >
+                    🔄 Refresh
+                  </button>
+
+                </div>
+              </div>
+              <div className="relative">
+                <iframe
+                  src={serverUrl}
+                  className="w-full border rounded"
+                  style={{
+                    borderColor: "var(--sidebar-border)",
+                    height: "calc(100vh - 200px)" // Take most of the available height
+                  }}
+                  title="Server Preview"
+                  sandbox="allow-scripts allow-same-origin"
+                />
+              </div>
             </div>
           </div>
         )}
 
-        {/* Instructions Input - Moved to bottom */}
-        <div 
-          className="flex-shrink-0 p-4 border-t"
-          style={{ borderTopColor: 'var(--sidebar-border)' }}
-        >
-          <div 
-            className="sidebar-input rounded-lg border p-3"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                <span 
-                  className="text-sm font-medium"
-                  style={{ color: 'var(--sidebar-text)' }}
-                >
-                  Instructions
-                </span>
-              </div>
-
-              {/* Accept/Reject buttons - Show when there's pending code and response type is generation */}
-              {pendingCode && responseType === "generation" && (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleAcceptCode}
-                    className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
-                  >
-                    <span className="text-green-500">✓</span>
-                    Accept
-                  </button>
-                  <button
-                    onClick={handleUndoCode}
-                    className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
-                  >
-                    <span className="text-red-500">✗</span>
-                    Reject
-                  </button>
-                </div>
-              )}
-            </div>
-            <textarea
-              ref={instructionRef}
-              value={instruction}
-              onChange={(e) => setInstruction(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
-              placeholder="Ask Baby Cursor to edit your code..."
-              disabled={isLoading}
-            />
-            <div 
-              className="flex items-center justify-between mt-2 pt-2 border-t"
-              style={{ borderTopColor: 'var(--sidebar-border)' }}
-            >
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleSubmit()}
-                  disabled={!instruction.trim() || isLoading}
-                  className="sidebar-button px-3 py-1 text-xs rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isLoading ? "Generating..." : "Apply"}
-                </button>
-                <button
-                  onClick={() => {
-                    setInstruction("");
-                    setResponse("");
-                  }}
-                  className="sidebar-button px-3 py-1 text-xs rounded transition-colors"
-                >
-                  Cancel
-                </button>
-                <div className="flex items-center gap-1">
-                  <span 
-                    className="text-xs"
-                    style={{ color: 'var(--sidebar-text-secondary)' }}
-                  >
-                    Model:
-                  </span>
-                  <select
-                    value={selectedModel}
-                    onChange={(e) => setSelectedModel(e.target.value)}
-                    className="sidebar-button px-2 py-1 text-xs rounded border transition-colors outline-none"
-                  >
-                    <option value="gpt-oss-120b">gpt-oss-120b</option>
-                  </select>
-                </div>
-              </div>
-              <div 
-                className="text-xs"
-                style={{ color: 'var(--sidebar-text-secondary)' }}
-              >
-                ⌘↵ to apply
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );
