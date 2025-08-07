@@ -32,6 +32,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   const lastOutputRef = useRef('');
 
   // Always import and use the hook since this component only renders when available
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { useXTerm } = require('react-xtermjs');
 
   // Terminal options
