@@ -402,7 +402,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   }, [files, webcontainer, isReady]);
 
   // Recursive function to scan directories and build file list with paths
-  const scanDirectoryRecursively = async (dirPath: string = '/', files: File[], existingFiles: File[], directories: Set<string>): Promise<File[]> => {
+  const scanDirectoryRecursively = async (dirPath: string = '/', files: File[], existingFiles: File[], directories: Set<string>, currentActiveFilePath?: string): Promise<File[]> => {
     try {
       const entries = await listDirectory(dirPath);
 
@@ -428,13 +428,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 files.push(existingFile);
               }
             } else {
-              // Add new file - NEVER make it active during sync
+              // Add new file - preserve selection for recently created files
+              const isRecentUserInteraction = Date.now() - userInteractionRef.current < 5000; // 5 seconds
+              const shouldBeActive = isRecentUserInteraction && currentActiveFilePath === fullPath;
+
               files.push({
                 id: `wc-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
                 name: entry.name,
                 content,
                 language,
-                isActive: false,
+                isActive: shouldBeActive,
                 timestamp: new Date(),
                 path: fullPath,
               });
@@ -461,7 +464,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           directories.add(fullPath);
 
           // Recursively scan subdirectories
-          await scanDirectoryRecursively(fullPath, files, existingFiles, directories);
+          await scanDirectoryRecursively(fullPath, files, existingFiles, directories, currentActiveFilePath);
         }
       }
     } catch (err) {
@@ -475,9 +478,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const syncFromWebContainer = async () => {
     if (!webcontainer || !isReady || syncingFromWebContainer.current) return;
 
-    // Don't sync if user is actively interacting (typing/selecting)
+    // Don't sync if user is actively interacting (typing/selecting/creating files)
     const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
-    if (timeSinceUserInteraction < 2000) {
+    if (timeSinceUserInteraction < 3000) { // Extended from 2s to 3s for file operations
       console.debug(`⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`);
       return;
     }
@@ -492,7 +495,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       // Recursively scan all directories
       const newFiles: File[] = [];
       const newDirectories = new Set<string>();
-      await scanDirectoryRecursively('/', newFiles, files, newDirectories);
+      await scanDirectoryRecursively('/', newFiles, files, newDirectories, currentActiveFilePath);
 
       // Update discovered directories
       setDiscoveredDirectories(newDirectories);
@@ -555,7 +558,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           // Force restore the previous selection if it was very recent
           const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
-          if (timeSinceUserInteraction < 1000) {
+          if (timeSinceUserInteraction < 2000) { // Extended protection window for user selections
             const fileToRestore = newFiles.find(f => f.path === activeBeforeSync);
             if (fileToRestore) {
               newFiles.forEach(f => f.isActive = (f === fileToRestore));
@@ -1029,6 +1032,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!fileName) return;
 
     try {
+      // Mark user interaction to prevent sync interference during file creation
+      userInteractionRef.current = Date.now();
+      console.log('🎯 User creating new file:', fileName, 'interaction timestamp:', userInteractionRef.current);
+
       const language = getLanguageFromFileName(fileName);
       const defaultContent = `// ${fileName}\n`;
 
