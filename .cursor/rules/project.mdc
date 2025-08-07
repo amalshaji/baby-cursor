@@ -1,0 +1,7 @@
+---
+alwaysApply: true
+---
+
+- This is a nextjs project
+- The project uses bun for package management
+- Do not add unnecessary comments
