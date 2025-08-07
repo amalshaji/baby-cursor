@@ -89,9 +89,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [terminalHeight, setTerminalHeight] = useState(200);
   const [isResizingTerminal, setIsResizingTerminal] = useState(false);
   const [responseType, setResponseType] = useState<string>("explanation");
-  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(
-    null
-  );
+  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");

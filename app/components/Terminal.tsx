@@ -1,9 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, useImperativeHandle, forwardRef, useMemo, useCallback } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTheme } from '../contexts/ThemeContext';
-
-type Theme = "light" | "dark";
 
 interface TerminalProps {
   output?: string;
@@ -12,26 +10,29 @@ interface TerminalProps {
   isReady?: boolean;
   className?: string;
   onToggle?: () => void;
-  theme?: Theme;
+  theme?: string;
 }
 
-export interface TerminalRef {
+interface TerminalRef {
   writeToTerminal: (text: string) => void;
   clearTerminal: () => void;
   focus: () => void;
 }
 
-// Client-side terminal component that uses XTerm
-const XTermTerminal = forwardRef<TerminalRef, TerminalProps>(({
+// Component that safely uses XTerm hooks (only renders when library is loaded)
+const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   output = '',
   onSendInput,
   onSendControlKey,
   isReady = false,
   className = "",
   onToggle,
-  theme
+  theme = 'dark'
 }, ref) => {
   const lastOutputRef = useRef('');
+
+  // Always import and use the hook since this component only renders when available
+  const { useXTerm } = require('react-xtermjs');
 
   // Terminal options
   const terminalOptions = useMemo(() => ({
@@ -69,8 +70,8 @@ const XTermTerminal = forwardRef<TerminalRef, TerminalProps>(({
     disableStdin: false,
     scrollback: 1000,
     rightClickSelectsWord: true,
-    macOptionIsMeta: true,  // Better macOS compatibility
-    windowsMode: false,     // Unix-style terminal behavior
+    macOptionIsMeta: true,
+    windowsMode: false,
   }), [theme]);
 
   // Handle terminal data input
@@ -111,7 +112,7 @@ const XTermTerminal = forwardRef<TerminalRef, TerminalProps>(({
         return false; // Allow browser paste
       }
     }
-    // Allow all other keys to be processed by xterm (including Ctrl+C, Ctrl+Z for terminal control)
+    // Allow all other keys to be processed by xterm
     return true;
   }, []);
 
@@ -120,33 +121,14 @@ const XTermTerminal = forwardRef<TerminalRef, TerminalProps>(({
     customKeyEventHandler: handleCustomKeyEvent,
   }), [handleData, handleCustomKeyEvent]);
 
-  // Use the XTerm hook at the top level
-  const [xtermHook, setXtermHook] = useState<typeof import('react-xtermjs') | null>(null);
-
-  useEffect(() => {
-    import('react-xtermjs').then((mod) => {
-      setXtermHook(mod);
-    });
-  }, []);
-
-  const fallbackRef = useRef<HTMLDivElement>(null);
-  const xtermResult = xtermHook?.useXTerm ? xtermHook.useXTerm({
+  // Now safely use the XTerm hook since we know the library is loaded
+  const xtermResult = useXTerm({
     options: terminalOptions,
     listeners: listeners,
-  }) : { ref: fallbackRef, instance: null };
+  });
 
   const xtermRef = xtermResult.ref;
   const terminal = xtermResult.instance;
-
-  // Update terminal options when theme changes
-  useEffect(() => {
-    if (terminal) {
-      // Apply new theme options to existing terminal
-      Object.assign(terminal.options, terminalOptions);
-      // Force a refresh to apply the new theme
-      terminal.refresh(0, terminal.rows - 1);
-    }
-  }, [terminal, terminalOptions]);
 
   // Expose methods to parent component
   useImperativeHandle(ref, () => ({
@@ -167,6 +149,16 @@ const XTermTerminal = forwardRef<TerminalRef, TerminalProps>(({
       }
     }
   }), [terminal]);
+
+  // Update terminal options when theme changes
+  useEffect(() => {
+    if (terminal) {
+      // Apply new theme options to existing terminal
+      Object.assign(terminal.options, terminalOptions);
+      // Force a refresh to apply the new theme
+      terminal.refresh(0, terminal.rows - 1);
+    }
+  }, [terminal, terminalOptions]);
 
   // Write output to terminal when it changes
   useEffect(() => {
@@ -190,7 +182,7 @@ const XTermTerminal = forwardRef<TerminalRef, TerminalProps>(({
         }
       }
     }
-  }, [isReady, terminal, output]);
+  }, [terminal, isReady, output]);
 
   return (
     <div className={`flex flex-col h-full ${className}`}>
@@ -253,8 +245,9 @@ const XTermTerminal = forwardRef<TerminalRef, TerminalProps>(({
   );
 });
 
-XTermTerminal.displayName = 'XTermTerminal';
+XTerminalWithHooks.displayName = 'XTerminalWithHooks';
 
+// Main Terminal component that handles library loading
 const Terminal = forwardRef<TerminalRef, TerminalProps>(({
   output = '',
   onSendInput,
@@ -265,14 +258,27 @@ const Terminal = forwardRef<TerminalRef, TerminalProps>(({
 }, ref) => {
   const { theme } = useTheme();
   const [isClient, setIsClient] = useState(false);
+  const [isXTermLoaded, setIsXTermLoaded] = useState(false);
 
   // Check if we're on the client side
   useEffect(() => {
     setIsClient(true);
   }, []);
 
-  // Show loading state during SSR
-  if (!isClient) {
+  // Load XTerm library
+  useEffect(() => {
+    if (isClient) {
+      import('react-xtermjs').then(() => {
+        setIsXTermLoaded(true);
+      }).catch((error) => {
+        console.warn('Failed to load react-xtermjs:', error);
+        setIsXTermLoaded(false);
+      });
+    }
+  }, [isClient]);
+
+  // Show loading state during SSR or while loading XTerm
+  if (!isClient || !isXTermLoaded) {
     return (
       <div className={`flex flex-col h-full ${className}`}>
         {/* Header */}
@@ -297,11 +303,11 @@ const Terminal = forwardRef<TerminalRef, TerminalProps>(({
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <div className={`w-2 h-2 rounded-full ${isReady ? 'bg-green-500' : 'bg-yellow-500'}`}></div>
+            <div className="w-2 h-2 rounded-full bg-yellow-500"></div>
             <span className="text-xs" style={{
               color: theme === 'dark' ? '#888888' : '#666666'
             }}>
-              {isReady ? 'Ready' : 'Loading...'}
+              Loading...
             </span>
             {onToggle && (
               <span className="text-xs ml-2 opacity-60" style={{
@@ -332,7 +338,7 @@ const Terminal = forwardRef<TerminalRef, TerminalProps>(({
 
   // Render the XTerm terminal component on client side
   return (
-    <XTermTerminal
+    <XTerminalWithHooks
       ref={ref}
       output={output}
       onSendInput={onSendInput}
