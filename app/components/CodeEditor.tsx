@@ -1,9 +1,28 @@
 "use client";
 
 import { Editor, DiffEditor } from "@monaco-editor/react";
-import { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, forwardRef, useImperativeHandle } from "react";
 import type { editor } from "monaco-editor";
 import { useTheme } from "../contexts/ThemeContext";
+
+// Minimal TypeScript worker interfaces to avoid using 'any'
+type TypeScriptWorkerAccessor = (uri: import("monaco-editor").Uri) => Promise<TypeScriptWorkerService>;
+interface TypeScriptWorkerService {
+  getSyntacticDiagnostics(fileName: string): Promise<readonly TSDiagnostic[]>;
+  getSemanticDiagnostics(fileName: string): Promise<readonly TSDiagnostic[]>;
+  getSuggestionDiagnostics?(fileName: string): Promise<readonly TSDiagnostic[]>;
+}
+interface TSNamespace {
+  getTypeScriptWorker?: () => Promise<TypeScriptWorkerAccessor>;
+  getJavaScriptWorker?: () => Promise<TypeScriptWorkerAccessor>;
+}
+interface TSDiagnostic {
+  start?: number;
+  length?: number;
+  category?: number; // 0=Warning,1=Error,2=Suggestion,3=Message
+  messageText?: unknown;
+  next?: Array<{ messageText?: unknown }>;
+}
 
 interface CodeEditorProps {
   language?: string;
@@ -35,7 +54,21 @@ interface InlineEditState {
   width: number;
 }
 
-export default function CodeEditor({
+type MonacoMarker = {
+  message: string;
+  severity: number;
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+};
+
+export interface CodeEditorRef {
+  getDiagnostics: () => MonacoMarker[];
+  getDiagnosticsForCode: (code: string, language: string) => Promise<MonacoMarker[]>;
+}
+
+function CodeEditorInternal({
   language = "typescript",
   defaultValue = '// Welcome to Monaco Editor\nconsole.log("Hello, World!");',
   height = "400px",
@@ -48,7 +81,7 @@ export default function CodeEditor({
   pendingInlineCode,
   onAcceptInlineEdit,
   onRejectInlineEdit,
-}: CodeEditorProps) {
+}: CodeEditorProps, ref: React.Ref<CodeEditorRef>) {
   const { theme: currentTheme } = useTheme();
   const [internalValue, setInternalValue] = useState(defaultValue);
 
@@ -63,6 +96,8 @@ export default function CodeEditor({
   const [instruction, setInstruction] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+  const diffEditorRef = useRef<editor.IStandaloneDiffEditor | null>(null);
+  const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
 
   const currentValue =
     externalValue !== undefined ? externalValue : internalValue;
@@ -75,6 +110,8 @@ export default function CodeEditor({
   };
 
   const handleDiffEditorDidMount = useCallback((editor: editor.IStandaloneDiffEditor, monaco: typeof import("monaco-editor")) => {
+    diffEditorRef.current = editor;
+    monacoRef.current = monaco;
     // Configure lighter diff colors for dark theme
     monaco.editor.defineTheme('subtle-dark', {
       base: 'vs-dark',
@@ -108,6 +145,7 @@ export default function CodeEditor({
 
   const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => {
     editorRef.current = editor;
+    monacoRef.current = monaco;
 
     // Add Cmd+K keyboard shortcut
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
@@ -163,6 +201,109 @@ export default function CodeEditor({
       }
     });
   }, []);
+
+  useImperativeHandle(ref, () => ({
+    getDiagnostics: () => {
+      const monaco = monacoRef.current;
+      if (!monaco) return [];
+      // Prefer diagnostics for modified editor when diff is open
+      let model: import("monaco-editor").editor.ITextModel | null = null;
+      if (diffEditorRef.current) {
+        const modified = diffEditorRef.current.getModifiedEditor();
+        model = modified.getModel();
+      } else if (editorRef.current) {
+        model = editorRef.current.getModel();
+      }
+      if (!model) return [];
+      const markers = monaco.editor.getModelMarkers({ resource: model.uri });
+      return markers.map(m => ({
+        message: m.message,
+        severity: m.severity,
+        startLineNumber: m.startLineNumber,
+        startColumn: m.startColumn,
+        endLineNumber: m.endLineNumber,
+        endColumn: m.endColumn,
+      }));
+    },
+    getDiagnosticsForCode: async (code: string, language: string) => {
+      const monaco = monacoRef.current;
+      if (!monaco) return [];
+      const mode = language === 'typescript' ? 'typescript' : 'javascript';
+      const ext = mode === 'typescript' ? 'ts' : 'js';
+      const uri = monaco.Uri.parse(`inmemory://model/${Date.now()}.${ext}`);
+      const model = monaco.editor.createModel(code, mode, uri);
+      try {
+        // Prefer using TS/JS worker for reliable diagnostics
+        const languagesUnknown = (monaco as typeof import("monaco-editor")).languages as unknown;
+        const tsNs: TSNamespace | undefined = (languagesUnknown && (languagesUnknown as { typescript?: TSNamespace }).typescript) || undefined;
+        const getWorkerPromise: Promise<TypeScriptWorkerAccessor> | undefined = mode === 'typescript'
+          ? tsNs?.getTypeScriptWorker?.()
+          : tsNs?.getJavaScriptWorker?.();
+        if (getWorkerPromise) {
+          const workerFactory = await getWorkerPromise;
+          const svc = await workerFactory(model.uri);
+          const fileName = model.uri.toString();
+          const syntactic: readonly TSDiagnostic[] = await svc.getSyntacticDiagnostics(fileName);
+          const semantic: readonly TSDiagnostic[] = await svc.getSemanticDiagnostics(fileName);
+          const suggestions: readonly TSDiagnostic[] = svc.getSuggestionDiagnostics
+            ? await svc.getSuggestionDiagnostics(fileName)
+            : [];
+          const all: readonly TSDiagnostic[] = [
+            ...(syntactic || []),
+            ...(semantic || []),
+            ...(suggestions || [])
+          ];
+          const flatten = (msg: unknown): string => {
+            if (!msg) return '';
+            if (typeof msg === 'string') return msg;
+            if (typeof msg === 'object') {
+              const m = msg as { messageText?: unknown; next?: Array<{ messageText?: unknown }> };
+              if (typeof m.messageText === 'string') return m.messageText;
+              if (m.messageText) return flatten(m.messageText);
+              if (Array.isArray(m.next)) {
+                const parts = m.next.map((n) => flatten(n.messageText));
+                return parts.filter(Boolean).join(' ');
+              }
+            }
+            return '';
+          };
+          return all.map((d: TSDiagnostic) => {
+            const start: number = typeof d.start === 'number' ? d.start : 0;
+            const length: number = typeof d.length === 'number' ? d.length : 0;
+            const startPos = model.getPositionAt(start);
+            const endPos = model.getPositionAt(start + length);
+            const message = flatten(d);
+            // Map TS DiagnosticCategory to Monaco severities (8=Error,4=Warning,2=Info,1=Hint)
+            let severity = 2;
+            if (d.category === 1) severity = 8;
+            else if (d.category === 0) severity = 4;
+            else if (d.category === 2) severity = 1; // Suggestion
+            return {
+              message,
+              severity,
+              startLineNumber: startPos.lineNumber,
+              startColumn: startPos.column,
+              endLineNumber: endPos.lineNumber,
+              endColumn: endPos.column,
+            } as MonacoMarker;
+          });
+        }
+        // Fallback to model markers (may require a brief tick for worker to run)
+        await new Promise((r) => setTimeout(r, 50));
+        const markers = monaco.editor.getModelMarkers({ resource: model.uri });
+        return markers.map(m => ({
+          message: m.message,
+          severity: m.severity,
+          startLineNumber: m.startLineNumber,
+          startColumn: m.startColumn,
+          endLineNumber: m.endLineNumber,
+          endColumn: m.endColumn,
+        }));
+      } finally {
+        model.dispose();
+      }
+    }
+  }), []);
 
   const handleInlineEditSubmit = async () => {
     if (onInlineEdit && instruction.trim() && !isProcessing) {
@@ -493,3 +634,9 @@ export default function CodeEditor({
     </div>
   );
 }
+
+const CodeEditor = forwardRef(CodeEditorInternal);
+
+export default CodeEditor as React.ForwardRefExoticComponent<CodeEditorProps & React.RefAttributes<CodeEditorRef>>;
+
+export type { MonacoMarker };
