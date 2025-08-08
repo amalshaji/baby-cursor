@@ -9,7 +9,7 @@ const cerebras = new Cerebras({
 
 export async function POST(request: NextRequest) {
   try {
-    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath } = await request.json();
+    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, iterationNumber } = await request.json();
 
     // Only instruction is required, source code can be empty for new file generation
     if (!instruction) {
@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
 2. Follow the user's instructions precisely
 3. Determine if the request requires code generation or is just asking for explanation
 4. If source code is empty, create new code based on the instructions
-5. Return the response in FOUR distinct sections: TYPE, CODE (if applicable), EXPLANATION, and COMMANDS
+5. Return the response in SIX distinct sections: TYPE, CODE (if applicable), EXPLANATION, COMMANDS, AGENT, and ITERATION. Always include the ITERATION section with a concise title for this response.
 6. Ensure any generated code is syntactically correct and follows best practices
 7. If the instruction is unclear, ask for clarification
 
@@ -61,6 +61,18 @@ IMPORTANT: Always structure your response exactly as follows:
 ]
 \`\`\`
 
+## AGENT
+\`\`\`json
+{
+  "agent_completed": boolean
+}
+\`\`\`
+
+## ITERATION
+\`\`\`json
+{ "title": "A short 3-7 word title summarizing this iteration" }
+\`\`\`
+
 Do not include any other text outside of these sections. Format the explanation section using proper markdown syntax including:
 - Use **bold** for important terms
 - Use 'code' for inline code references
@@ -70,17 +82,35 @@ Do not include any other text outside of these sections. Format the explanation 
 
 COMMANDS SECTION RULES:
 - Only include the COMMANDS section when it makes sense to run terminal commands (e.g., installing packages, starting servers, running linters/tests).
-- Prefer 'pnpm' for package management commands (e.g., 'pnpm add ...', 'pnpm install'). Avoid npm/yarn unless explicitly requested.
-- Assume Node.js is the available runtime for starting servers (e.g., 'node server.js' or 'pnpm dev').
+ - Prefer 'pnpm' for package management commands (e.g., 'pnpm add ...', 'pnpm install'). If 'pnpm' is not available in the environment, fall back to 'npm'. Avoid bun/yarn unless explicitly requested.
+ - Assume Node.js is the available runtime for starting servers (e.g., 'node server.js' or 'pnpm run dev' if a script exists).
 - Ensure each command is non-interactive and safe to run in a CI-like environment.
 - Group related steps into separate commands (e.g., one for install, one for start).
 - Keep 1-5 commands maximum.
 - DO NOT chain multiple commands using '&&', ';', '||', or line continuations. Return each command as a separate list item in the JSON array so they can be run one-by-one.
-  - Good: [ {"command": "pnpm add express"}, {"command": "pnpm add -D nodemon"} ]
-  - Bad:   [ {"command": "pnpm add express && pnpm add -D nodemon"} ]
+   - Good: [ {"command": "pnpm add express"}, {"command": "pnpm add -D nodemon"} ]
+   - Also OK (fallback when pnpm is unavailable): [ {"command": "npm install express"}, {"command": "npm install -D nodemon"} ]
+   - Bad:   [ {"command": "pnpm add express && pnpm add -D nodemon"} ]
+
+AGENT SECTION RULES:
+- Always include the AGENT section.
+- Set "agent_completed" to false if further iterations are needed to fully satisfy the instruction (e.g., more code changes, more commands to run, additional validation), otherwise set it to true.
+ - IMPORTANT: When "agent_completed" is true, the system will STOP iterating. Only set it to true when no further corrections or validations are required.
+
+ITERATION SECTION RULES:
+ - Always include the ITERATION section in every response (regardless of TYPE or agent_completed).
+ - Keep the title concise and descriptive, e.g., "Fix unused imports", "Resolve TS types for props".
+
+ITERATIVE FIXING POLICY:
+- All iterative changes MUST be directly useful for and relevant to the original user instruction. Do not perform unrelated refactors or style tweaks.
+- Treat the provided code as the exact current working code (the "pending merge" result from the previous iteration). Build on it; do not revert to earlier states.
+- Make the smallest possible changes to address the current diagnostics or blockers towards the original goal.
+- Continue to return the full updated code in the CODE section when TYPE is "generation".
+ - Minimize the number of iterations. Prefer comprehensive, correct fixes that complete the task in the current iteration when feasible.
 `;
 
     let userPrompt: string;
+    const currentIteration = typeof iterationNumber === 'number' && iterationNumber > 0 ? iterationNumber : 1;
 
     if (isInlineEdit && selectedText) {
       userPrompt = `Source Code:
@@ -100,6 +130,7 @@ IMPORTANT: Focus your changes primarily on the selected text section above. Make
 Context:
 - Current file name: ${fileName || 'unknown'}
 - Current file path: ${filePath || 'unknown'}
+ - Iteration number: ${currentIteration}
 `;
     } else {
       userPrompt = sourceCode ? `Source Code:
@@ -112,12 +143,14 @@ Instructions: ${instruction}
 Context:
 - Current file name: ${fileName || 'unknown'}
 - Current file path: ${filePath || 'unknown'}
+ - Iteration number: ${currentIteration}
 
 Please provide the modified code based on these instructions.` : `Instructions: ${instruction}
 
 Context:
 - Current file name: ${fileName || 'unknown'}
 - Current file path: ${filePath || 'unknown'}
+ - Iteration number: ${currentIteration}
 
 Please create new code based on these instructions. Since no source code was provided, create a complete implementation from scratch.`;
     }
