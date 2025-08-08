@@ -82,15 +82,15 @@ Do not include any other text outside of these sections. Format the explanation 
 
 COMMANDS SECTION RULES:
 - Only include the COMMANDS section when it makes sense to run terminal commands (e.g., installing packages, starting servers, running linters/tests).
- - Prefer 'pnpm' for package management commands (e.g., 'pnpm add ...', 'pnpm install'). If 'pnpm' is not available in the environment, fall back to 'npm'. Avoid bun/yarn unless explicitly requested.
- - Assume Node.js is the available runtime for starting servers (e.g., 'node server.js' or 'pnpm run dev' if a script exists).
+- Prefer 'pnpm' for package management and scripts (e.g., 'pnpm add ...', 'pnpm run dev', 'pnpm test'). If 'pnpm' is not available, fall back to 'npm'. Avoid bun/yarn because the runtime does not support them.
+- Assume Node.js is the available runtime for starting servers (e.g., 'node server.js' or 'pnpm run dev' if a script exists).
+- When possible, include a command that can run or test the generated code (e.g., a start/run script or a test command), but only if it is reasonably inferable from the project setup.
 - Ensure each command is non-interactive and safe to run in a CI-like environment.
-- Group related steps into separate commands (e.g., one for install, one for start).
+- Group related steps into separate commands (e.g., one for install, one for start/test).
 - Keep 1-5 commands maximum.
 - DO NOT chain multiple commands using '&&', ';', '||', or line continuations. Return each command as a separate list item in the JSON array so they can be run one-by-one.
-   - Good: [ {"command": "pnpm add express"}, {"command": "pnpm add -D nodemon"} ]
-   - Also OK (fallback when pnpm is unavailable): [ {"command": "npm install express"}, {"command": "npm install -D nodemon"} ]
-   - Bad:   [ {"command": "pnpm add express && pnpm add -D nodemon"} ]
+   - Good: [ {"command": "pnpm add express"}, {"command": "pnpm run dev"} ]
+   - Also OK (fallbacks): [ {"command": "npm install express"}, {"command": "npm run dev"} ]
 
 AGENT SECTION RULES:
 - Always include the AGENT section.

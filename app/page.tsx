@@ -2358,7 +2358,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
                   {/* Suggested Commands */}
                   {canShowCommands && suggestedCommands.length > 0 && (
-                    <div className="border rounded-md p-3 bg-gray-50 dark:bg-[#1a1a1a] border-gray-300 dark:border-[#3e3e3e]">
+                    <div
+                      className="border rounded-md p-3"
+                      style={{
+                        backgroundColor: theme === 'dark' ? '#1a1a1a' : '#ffffff',
+                        borderColor: theme === 'dark' ? '#3e3e3e' : '#e5e7eb',
+                      }}
+                    >
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-gray-900 dark:text-[#cccccc]">Commands</span>
@@ -2391,7 +2397,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       </div>
                       <div className="space-y-2">
                         {suggestedCommands.map((c, idx) => (
-                          <div key={`${idx}-${c.command}`} className="p-2 rounded border bg-white dark:bg-[#252526] border-gray-200 dark:border-[#3e3e3e]">
+                          <div
+                            key={`${idx}-${c.command}`}
+                            className="p-2 rounded border"
+                            style={{
+                              backgroundColor: theme === 'dark' ? '#252526' : '#ffffff',
+                              borderColor: theme === 'dark' ? '#3e3e3e' : '#e5e7eb',
+                            }}
+                          >
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <div className="flex items-center gap-2">
                                 {commandStatuses[idx] === 'running' && <span title="Running" className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></span>}
@@ -2403,7 +2416,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                               <button
                                 onClick={() => runSingleCommand(idx)}
                                 disabled={isExecutingCommands || commandStatuses[idx] === 'running'}
-                                className="ml-2 text-[10px] px-2 py-0.5 rounded border border-gray-300 dark:border-[#4e4e4e] text-gray-600 dark:text-[#bdbdbd] hover:bg-gray-100 dark:hover:bg-[#2a2a2a] disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="ml-2 text-[10px] px-2 py-0.5 rounded border hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                                style={{
+                                  backgroundColor: theme === 'dark' ? '#2a2a2a' : '#ffffff',
+                                  borderColor: theme === 'dark' ? '#4e4e4e' : '#d1d5db',
+                                  color: theme === 'dark' ? '#bdbdbd' : '#374151',
+                                }}
                                 title="Run this command"
                               >
                                 Run
