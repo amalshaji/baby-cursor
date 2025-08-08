@@ -15,10 +15,20 @@ interface UseWebContainerReturn {
   isReady: boolean;
   error: string | null;
   serverUrl: string | null;
+  serverReadyCount: number; // increments each time a server becomes ready
   terminal: {
     input: WritableStreamDefaultWriter<string> | null;
     output: string;
   };
+  runCommandAndWait: (command: string, options?: { onChunk?: (data: string) => void }) => Promise<number>;
+  runCommandsSequentially: (
+    commands: string[],
+    options?: {
+      onStepStart?: (index: number, cmd: string) => void;
+      onStepComplete?: (index: number, cmd: string, exitCode: number) => void;
+      onChunk?: (data: string) => void;
+    }
+  ) => Promise<{ exitCode: number; failedIndex: number | null }>;
   executeCommand: (command: string) => Promise<void>;
   sendInput: (input: string) => Promise<void>;
   sendControlKey: (key: 'C' | 'Z' | 'D') => Promise<void>;
@@ -39,6 +49,7 @@ let globalTerminalOutput: string = '';
 let globalIsReady: boolean = false;
 let globalError: string | null = null;
 let globalServerUrl: string | null = null;
+let globalServerReadyCount = 0;
 // Removed unused globalCurrentProcess variable
 let globalOutputCallback: ((data: string) => void) | null = null;
 let globalFileSystemCallback: ((entries: FileSystemEntry[]) => void) | null = null;
@@ -122,6 +133,7 @@ export function useWebContainer(): UseWebContainerReturn {
         wc.on('server-ready', (port, url) => {
           console.log(`🚀 Server ready on port ${port}: ${url}`);
           globalServerUrl = url;
+          globalServerReadyCount += 1;
           notifyListeners();
         });
 
@@ -196,6 +208,50 @@ export function useWebContainer(): UseWebContainerReturn {
       console.error('Failed to execute command:', err);
       throw err;
     }
+  };
+
+  const runCommandAndWait = async (command: string, options?: { onChunk?: (data: string) => void }): Promise<number> => {
+    if (!globalWebContainer || !globalIsReady) {
+      throw new Error('WebContainer not ready');
+    }
+
+    // Echo the command to the terminal output for visibility
+    globalTerminalOutput += `\n$ ${command}\n`;
+    notifyListeners();
+
+    // Use a shell to support operators like &&, |, redirects, envs, etc.
+    const proc = await globalWebContainer.spawn('jsh', ['-lc', command]);
+
+    proc.output.pipeTo(new WritableStream({
+      write(data) {
+        globalTerminalOutput += data;
+        if (options?.onChunk) options.onChunk(data);
+        notifyListeners();
+      }
+    }));
+
+    const code = await proc.exit;
+    // Light prompt separator
+    globalTerminalOutput += `$ `;
+    notifyListeners();
+    return code;
+  };
+
+  const runCommandsSequentially = async (
+    commands: string[],
+    options?: { onStepStart?: (index: number, cmd: string) => void; onStepComplete?: (index: number, cmd: string, exitCode: number) => void; onChunk?: (data: string) => void }
+  ): Promise<{ exitCode: number; failedIndex: number | null }> => {
+    let exitCode = 0;
+    for (let i = 0; i < commands.length; i++) {
+      const cmd = commands[i];
+      options?.onStepStart?.(i, cmd);
+      exitCode = await runCommandAndWait(cmd, { onChunk: options?.onChunk });
+      options?.onStepComplete?.(i, cmd, exitCode);
+      if (exitCode !== 0) {
+        return { exitCode, failedIndex: i };
+      }
+    }
+    return { exitCode: 0, failedIndex: null };
   };
 
   const sendInput = async (input: string): Promise<void> => {
@@ -402,10 +458,13 @@ export function useWebContainer(): UseWebContainerReturn {
     isReady: globalIsReady,
     error: globalError,
     serverUrl: globalServerUrl,
+    serverReadyCount: globalServerReadyCount,
     terminal: {
       input: globalTerminalInput,
       output: globalTerminalOutput
     },
+    runCommandAndWait,
+    runCommandsSequentially,
     executeCommand,
     sendInput,
     sendControlKey,
