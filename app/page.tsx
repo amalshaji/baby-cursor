@@ -77,6 +77,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [discoveredDirectories, setDiscoveredDirectories] = useState<Set<string>>(new Set());
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [showFileExplorer, setShowFileExplorer] = useState(true);
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("baby-cursor-left-sidebar-width");
+      return saved ? parseInt(saved, 10) : 280;
+    }
+    return 280;
+  });
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-sidebar-width");
@@ -85,6 +92,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return 320;
   });
   const [isResizing, setIsResizing] = useState(false);
+  const [isResizingLeft, setIsResizingLeft] = useState(false);
   const [showTerminal, setShowTerminal] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(200);
   const [isResizingTerminal, setIsResizingTerminal] = useState(false);
@@ -100,6 +108,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [activeSidebarTab, setActiveSidebarTab] = useState<'assistant' | 'preview'>('assistant');
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const instructionRef = useRef<HTMLTextAreaElement>(null);
+  const leftSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const resizeRef = useRef<HTMLDivElement>(null);
   const terminalResizeRef = useRef<HTMLDivElement>(null);
@@ -267,8 +276,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (!containerRect) return;
 
       const newWidth = containerRect.right - e.clientX;
-      const minWidth = 280;
-      const maxWidth = Math.min(600, containerRect.width * 0.6);
+      const minWidth = 240;
+      const leftWidth = showFileExplorer && leftSidebarRef.current
+        ? leftSidebarRef.current.getBoundingClientRect().width
+        : 0;
+      const maxWidth = Math.max(0, containerRect.width - leftWidth); // fill remaining space
 
       setSidebarWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
     };
@@ -294,6 +306,48 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleResizeStart = () => {
     setIsResizing(true);
+  };
+
+  // Handle left sidebar resizing
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isResizingLeft || !leftSidebarRef.current) return;
+
+      const containerRect =
+        leftSidebarRef.current.parentElement?.getBoundingClientRect();
+      if (!containerRect) return;
+
+      const newWidth = e.clientX - containerRect.left;
+      const minWidth = 200;
+      const rightWidth = sidebarRef.current
+        ? sidebarRef.current.getBoundingClientRect().width
+        : 0;
+      const maxWidth = Math.max(0, containerRect.width - rightWidth); // fill remaining space
+
+      setLeftSidebarWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
+    };
+
+    const handleMouseUp = () => {
+      setIsResizingLeft(false);
+      document.body.style.cursor = "default";
+      document.body.style.userSelect = "auto";
+    };
+
+    if (isResizingLeft) {
+      document.addEventListener("mousemove", handleMouseMove);
+      document.addEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "ew-resize";
+      document.body.style.userSelect = "none";
+    }
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isResizingLeft]);
+
+  const handleLeftResizeStart = () => {
+    setIsResizingLeft(true);
   };
 
   // Handle terminal resizing
@@ -701,6 +755,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     localStorage.setItem("baby-cursor-sidebar-width", sidebarWidth.toString());
   }, [sidebarWidth]);
+
+  // Save left sidebar width to localStorage
+  useEffect(() => {
+    localStorage.setItem("baby-cursor-left-sidebar-width", leftSidebarWidth.toString());
+  }, [leftSidebarWidth]);
 
   const createCheckpoint = (description: string) => {
     const checkpoint: Checkpoint = {
@@ -1281,10 +1340,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return items.map((item) => (
       <div key={item.path}>
         <div
-          className={`group flex items-center justify-between p-1 mb-1 rounded cursor-pointer transition-colors ${item.type === 'file' && item.file?.isActive
-            ? "bg-blue-100 dark:bg-blue-600/20 text-blue-900 dark:text-blue-200"
-            : "hover:bg-gray-100 dark:hover:bg-[#2a2a2a]"
-            }`}
+          className={`group sidebar-item flex items-center justify-between p-1 mb-1 rounded cursor-pointer transition-colors ${item.type === 'file' && item.file?.isActive ? "sidebar-item-active" : ""}`}
           style={{
             paddingLeft: `${8 + depth * 12}px`,
             color: item.type === 'file' && item.file?.isActive
@@ -1395,12 +1451,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       {/* File Explorer */}
       {showFileExplorer && (
         <div
-          className="w-64 h-full border-r flex flex-col"
+          ref={leftSidebarRef}
+          className="h-full border-r flex flex-col relative"
           style={{
             backgroundColor: "var(--sidebar-bg)",
             borderRightColor: "var(--sidebar-border)",
+            width: `${leftSidebarWidth}px`,
           }}
         >
+          <div
+            className={`absolute top-0 right-0 w-1 h-full cursor-ew-resize transition-all z-10 ${isResizingLeft
+              ? "bg-blue-500 opacity-100"
+              : "hover:bg-blue-500 hover:opacity-50"
+              }`}
+            onMouseDown={handleLeftResizeStart}
+            title="Drag to resize file explorer"
+          />
           {/* File Explorer Header */}
           <div
             className="flex-shrink-0 p-3 border-b flex items-center justify-between"
@@ -1454,8 +1520,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       <div
         className="flex-1 h-full flex flex-col overflow-hidden"
         style={{
-          width: `calc(100vw - ${showFileExplorer ? "256px" : "0px"
-            } - ${sidebarWidth}px)`,
+          width: `calc(100vw - ${showFileExplorer ? `${leftSidebarWidth}px` : "0px"} - ${sidebarWidth}px)`,
         }}
       >
         {/* Editor Section */}
@@ -1545,12 +1610,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   );
                   setShowTerminal(!showTerminal);
                 }}
-                className={`px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 ${showTerminal
-                  ? "bg-blue-600 text-white hover:bg-blue-700"
-                  : "bg-gray-200 dark:bg-[#3e3e3e] hover:bg-gray-300 dark:hover:bg-[#4e4e4e]"
-                  }`}
+                className={`px-2 py-1 text-xs rounded transition-colors flex items-center gap-1`}
                 style={{
-                  color: showTerminal ? "white" : "var(--sidebar-text)",
+                  backgroundColor: showTerminal ? "#2563eb" : "var(--sidebar-button-bg)",
+                  color: showTerminal ? "#ffffff" : "var(--sidebar-text)",
+                  border: "1px solid var(--sidebar-border)",
                 }}
                 title="Toggle terminal"
               >
