@@ -2020,7 +2020,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-gray-900 dark:text-[#cccccc]">Commands</span>
-                          <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Suggested by assistant</span>
+                          <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Suggested by baby cursor</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <button
