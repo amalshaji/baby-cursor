@@ -19,6 +19,16 @@ interface TerminalRef {
   focus: () => void;
 }
 
+type XTermTerminal = {
+  write: (text: string) => void;
+  clear: () => void;
+  focus: () => void;
+  refresh: (start: number, end: number) => void;
+  rows: number;
+  options: Record<string, unknown>;
+  scrollToBottom?: () => void;
+};
+
 // Component that safely uses XTerm hooks (only renders when library is loaded)
 const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   output = '',
@@ -43,6 +53,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
     fontSize: 14,
     fontWeight: 'normal' as const,
     lineHeight: 1.4,
+    scrollOnUserInput: true,
     theme: {
       background: theme === 'dark' ? '#1a1a1a' : '#ffffff',
       foreground: theme === 'dark' ? '#cccccc' : '#24292e',
@@ -129,7 +140,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   });
 
   const xtermRef = xtermResult.ref;
-  const terminal = xtermResult.instance;
+  const terminal = xtermResult.instance as XTermTerminal | null;
 
   // Expose methods to parent component
   useImperativeHandle(ref, () => ({
@@ -167,6 +178,13 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
       const newOutput = output.slice(lastOutputRef.current.length);
       if (newOutput) {
         terminal.write(newOutput);
+        // Autoscroll to bottom on new output
+        if (terminal.scrollToBottom) {
+          terminal.scrollToBottom();
+        } else {
+          // Fallback: attempt after render tick
+          requestAnimationFrame(() => terminal.scrollToBottom?.());
+        }
         lastOutputRef.current = output;
       }
     }
@@ -180,6 +198,11 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
         if (output) {
           terminal.write(output);
           lastOutputRef.current = output;
+        }
+        if (terminal.scrollToBottom) {
+          terminal.scrollToBottom();
+        } else {
+          requestAnimationFrame(() => terminal.scrollToBottom?.());
         }
       }
     }

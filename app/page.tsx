@@ -15,6 +15,11 @@ interface ChatMessage {
   timestamp: Date;
 }
 
+interface SuggestedCommand {
+  label: string;
+  command: string;
+}
+
 interface File {
   id: string;
   name: string;
@@ -98,9 +103,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [isResizingTerminal, setIsResizingTerminal] = useState(false);
   const [responseType, setResponseType] = useState<string>("explanation");
   const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(null);
+  const [diffBaseContent, setDiffBaseContent] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
+  const [suggestedCommands, setSuggestedCommands] = useState<SuggestedCommand[]>([]);
+  const [isExecutingCommands, setIsExecutingCommands] = useState(false);
+  const [shouldRunCommandsWhenReady, setShouldRunCommandsWhenReady] = useState(false);
+  const [commandStatuses, setCommandStatuses] = useState<('pending' | 'running' | 'done' | 'error')[]>([]);
+  const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<number | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -119,9 +130,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     isReady,
     error,
     serverUrl,
+    serverReadyCount,
     terminal,
     sendInput,
     sendControlKey,
+    runCommandsSequentially,
+    runCommandAndWait,
     writeFile,
     readFile,
     listDirectory,
@@ -672,6 +686,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverUrl]); // Remove activeSidebarTab dependency to prevent interference with manual switching
 
+  // Auto-refresh preview iframe whenever a new server-ready event fires
+  useEffect(() => {
+    if (!serverUrl) return;
+    const iframe = document.querySelector('iframe[title="Server Preview"]') as HTMLIFrameElement | null;
+    if (iframe) {
+      iframe.src = iframe.src;
+    }
+  }, [serverReadyCount, serverUrl]);
+
   // Load checkpoints from localStorage on mount and create initial checkpoint
   useEffect(() => {
     const savedCheckpoints = localStorage.getItem("baby-cursor-checkpoints");
@@ -803,12 +826,29 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const explanationMatch = fullResponse.match(
       /## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/
     );
+    const commandsMatch = fullResponse.match(
+      /## COMMANDS\s*```json\s*([\s\S]*?)\s*```/
+    );
 
     const type = typeMatch ? typeMatch[1].trim() : "explanation";
     const code = codeMatch ? codeMatch[1].trim() : "";
     const explanation = explanationMatch ? explanationMatch[1].trim() : "";
+    let commands: SuggestedCommand[] = [];
+    if (commandsMatch) {
+      try {
+        const parsed = JSON.parse(commandsMatch[1]);
+        if (Array.isArray(parsed)) {
+          commands = parsed.filter((c) => c && typeof c.command === 'string').map((c) => ({
+            label: typeof c.label === 'string' ? c.label : c.command,
+            command: c.command
+          }));
+        }
+      } catch {
+        // ignore JSON parse errors for commands
+      }
+    }
 
-    return { type, code, explanation };
+    return { type, code, explanation, commands };
   };
 
   const extractExplanationFromStream = (streamResponse: string) => {
@@ -839,6 +879,77 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     return "";
   };
+
+  const runSuggestedCommands = async () => {
+    if (!suggestedCommands.length) return;
+    if (!webcontainer || !isReady) return; // defer via effect
+    try {
+      setIsExecutingCommands(true);
+      // Ensure terminal is open for visibility
+      setShowTerminal(true);
+      const commands = suggestedCommands.map(c => c.command);
+      setCommandStatuses(commands.map(() => 'pending'));
+      const result = await runCommandsSequentially(commands, {
+        onStepStart: (i, cmd) => {
+          console.log(`Running command ${i + 1}/${commands.length}:`, cmd);
+          setCommandStatuses(prev => prev.map((s, idx) => idx === i ? 'running' : s));
+        },
+        onStepComplete: (i, _cmd, exitCode) => {
+          setCommandStatuses(prev => prev.map((s, idx) => idx === i ? (exitCode === 0 ? 'done' : 'error') : s));
+        }
+      });
+      if (result.failedIndex !== null) {
+        alert(`Command failed (step ${result.failedIndex + 1}): ${commands[result.failedIndex]}`);
+      }
+    } catch (err) {
+      console.error('Failed to run commands:', err);
+    } finally {
+      setIsExecutingCommands(false);
+    }
+  };
+
+  // Keep statuses in sync with command list length
+  useEffect(() => {
+    setCommandStatuses((prev) => {
+      if (prev.length === suggestedCommands.length) return prev;
+      return suggestedCommands.map(() => 'pending');
+    });
+  }, [suggestedCommands]);
+
+  const runSingleCommand = async (index: number) => {
+    if (!suggestedCommands[index]) return;
+    if (!webcontainer || !isReady) {
+      setQueuedSingleCommandIndex(index);
+      setShowTerminal(true);
+      return;
+    }
+    try {
+      setShowTerminal(true);
+      setCommandStatuses(prev => prev.map((s, idx) => idx === index ? 'running' : s));
+      const cmd = suggestedCommands[index].command;
+      const code = await runCommandAndWait(cmd);
+      setCommandStatuses(prev => prev.map((s, idx) => idx === index ? (code === 0 ? 'done' : 'error') : s));
+    } catch (e) {
+      setCommandStatuses(prev => prev.map((s, idx) => idx === index ? 'error' : s));
+      console.error('Failed to run command:', e);
+    }
+  };
+
+  useEffect(() => {
+    if (queuedSingleCommandIndex !== null && isReady) {
+      const idx = queuedSingleCommandIndex;
+      setQueuedSingleCommandIndex(null);
+      void runSingleCommand(idx);
+    }
+  }, [queuedSingleCommandIndex, isReady]);
+
+  // If user accepted while runtime wasn't ready, run once it becomes ready
+  useEffect(() => {
+    if (shouldRunCommandsWhenReady && isReady) {
+      setShouldRunCommandsWhenReady(false);
+      void runSuggestedCommands();
+    }
+  }, [shouldRunCommandsWhenReady, isReady]);
 
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
@@ -878,6 +989,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           sourceCode: sourceCodeToSend,
           instruction: currentInstruction,
           chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
+          fileName: activeFile?.name,
+          filePath: activeFile?.path,
         }),
       });
 
@@ -905,11 +1018,21 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 setIsLoading(false);
 
                 // Parse the complete response
-                const { type, code, explanation } = parseResponse(fullResponse);
+                const { type, code, explanation, commands } = parseResponse(fullResponse);
 
                 if (type === "generation" && code) {
                   setResponseType(type);
                   setPendingCode(code);
+                  // Preserve current file content as diff base, but keep saved file updated separately
+                  if (activeFile) {
+                    setDiffBaseContent(activeFile.content);
+                    // Save the new content to the file immediately so runtime uses newest content
+                    setFiles((prev) =>
+                      prev.map((f) =>
+                        f.id === activeFile.id ? { ...f, content: code } : f
+                      )
+                    );
+                  }
                 } else if (type === "explanation" || type === "unsupported") {
                   // Only change to explanation if no pending code or if user wants explanation/unsupported
                   if (!pendingCode) {
@@ -926,6 +1049,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   };
                   setChatHistory((prev) => [...prev, assistantMessage]);
                 }
+                setSuggestedCommands(commands || []);
                 return;
               }
               try {
@@ -958,18 +1082,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const handleAcceptCode = () => {
     if (pendingCode && activeFile) {
       createCheckpoint("Code accepted");
-      setFiles((prev) =>
-        prev.map((f) =>
-          f.id === activeFile.id ? { ...f, content: pendingCode } : f
-        )
-      );
+      // File already contains pendingCode; just clear overlays
       setPendingCode(null);
+      setDiffBaseContent(null);
     }
   };
 
   const handleUndoCode = () => {
     setPendingCode(null);
     setResponseType("explanation");
+    setDiffBaseContent(null);
   };
 
   const handleNewChat = () => {
@@ -1032,6 +1154,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           instruction: instruction,
           isInlineEdit: true,
           chatHistory: [], // Don't include chat history for inline edits
+          fileName: activeFile?.name,
+          filePath: activeFile?.path,
         }),
       });
 
@@ -1636,6 +1760,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 value={activeFile.content}
                 pendingCode={pendingCode}
                 showDiff={!!pendingCode && responseType === "generation"}
+                diffBase={diffBaseContent}
                 onInlineEdit={handleInlineEdit}
                 pendingInlineCode={pendingInlineCode}
                 onAcceptInlineEdit={handleAcceptInlineEdit}
@@ -1760,7 +1885,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   : 'transparent'
               }}
             >
-              💬 Assistant
+              💬 Baby Cursor
             </button>
             <button
               onClick={() => setActiveSidebarTab('preview')}
@@ -1794,7 +1919,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
         )}
 
-        {/* Assistant Tab Content */}
+        {/* Baby Cursor Tab Content */}
         {activeSidebarTab === 'assistant' && (
           <React.Fragment>
             {/* Chat History */}
@@ -1886,6 +2011,66 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           </div>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* Suggested Commands */}
+                  {suggestedCommands.length > 0 && (
+                    <div className="border rounded-md p-3 bg-gray-50 dark:bg-[#1a1a1a] border-gray-300 dark:border-[#3e3e3e]">
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-gray-900 dark:text-[#cccccc]">Commands</span>
+                          <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Suggested by baby cursor</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => setSuggestedCommands([])}
+                            className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
+                          >
+                            <span className="text-red-500">✗</span>
+                            Reject
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (!isReady) {
+                                setShouldRunCommandsWhenReady(true);
+                                setShowTerminal(true);
+                              } else {
+                                void runSuggestedCommands();
+                              }
+                            }}
+                            disabled={isExecutingCommands}
+                            className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <span className="text-green-500">✓</span>
+                            {isExecutingCommands ? 'Running…' : (isReady ? 'Accept & Run' : 'Accept & Queue')}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        {suggestedCommands.map((c, idx) => (
+                          <div key={`${idx}-${c.command}`} className="p-2 rounded border bg-white dark:bg-[#252526] border-gray-200 dark:border-[#3e3e3e]">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <div className="flex items-center gap-2">
+                                {commandStatuses[idx] === 'running' && <span title="Running" className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></span>}
+                                {commandStatuses[idx] === 'done' && <span title="Done" className="w-2 h-2 rounded-full bg-green-500"></span>}
+                                {commandStatuses[idx] === 'error' && <span title="Error" className="w-2 h-2 rounded-full bg-red-500"></span>}
+                                {(!commandStatuses[idx] || commandStatuses[idx] === 'pending') && <span title="Pending" className="w-2 h-2 rounded-full bg-gray-400"></span>}
+                                <div className="text-xs text-gray-600 dark:text-[#9a9a9a]">{c.label}</div>
+                              </div>
+                              <button
+                                onClick={() => runSingleCommand(idx)}
+                                disabled={isExecutingCommands || commandStatuses[idx] === 'running'}
+                                className="ml-2 text-[10px] px-2 py-0.5 rounded border border-gray-300 dark:border-[#4e4e4e] text-gray-600 dark:text-[#bdbdbd] hover:bg-gray-100 dark:hover:bg-[#2a2a2a] disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Run this command"
+                              >
+                                Run
+                              </button>
+                            </div>
+                            <pre className="text-xs overflow-x-auto"><code style={{ fontFamily: 'var(--font-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace' }}>{c.command}</code></pre>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

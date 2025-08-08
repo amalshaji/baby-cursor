@@ -33,6 +33,7 @@ interface TerminalInstance {
   refresh?: (start: number, end: number) => void;
   options?: Record<string, unknown>;
   rows?: number;
+  scrollToBottom?: () => void;
 }
 
 export default function XTerminal({
@@ -52,6 +53,7 @@ export default function XTerminal({
     cursorStyle: 'block' as const,
     fontSize: 14,
     fontFamily: 'var(--font-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    scrollOnUserInput: true,
     theme: {
       background: theme === 'dark' ? '#1a1a1a' : '#ffffff',
       foreground: theme === 'dark' ? '#cccccc' : '#24292e',
@@ -120,6 +122,13 @@ export default function XTerminal({
 
     // Focus the terminal
     terminal.focus();
+
+    // Best-effort autoscroll after ready
+    if (terminal.scrollToBottom) {
+      terminal.scrollToBottom();
+    } else if (typeof window !== 'undefined') {
+      requestAnimationFrame(() => terminal.scrollToBottom?.());
+    }
   };
 
   // Note: Terminal output handling is managed directly through WebContainer integration

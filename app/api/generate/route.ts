@@ -9,13 +9,13 @@ const cerebras = new Cerebras({
 
 export async function POST(request: NextRequest) {
   try {
-    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false } = await request.json();
+    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath } = await request.json();
 
     // Only instruction is required, source code can be empty for new file generation
     if (!instruction) {
       return new Response(
         JSON.stringify({ error: 'Instruction is required' }),
-        { 
+        {
           status: 400,
           headers: { 'Content-Type': 'application/json' }
         }
@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
 2. Follow the user's instructions precisely
 3. Determine if the request requires code generation or is just asking for explanation
 4. If source code is empty, create new code based on the instructions
-5. Return the response in three distinct sections: TYPE, CODE (if applicable), and EXPLANATION
+5. Return the response in FOUR distinct sections: TYPE, CODE (if applicable), EXPLANATION, and COMMANDS
 6. Ensure any generated code is syntactically correct and follows best practices
 7. If the instruction is unclear, ask for clarification
 
@@ -51,15 +51,37 @@ IMPORTANT: Always structure your response exactly as follows:
 ## EXPLANATION
 [Clear explanation of what changes were made and why (for generation), answer to the question (for explanation), or explanation of why the request is unsupported, formatted in markdown with proper headings, lists, code snippets, and emphasis where appropriate]
 
+## COMMANDS
+\`\`\`json
+[
+  {
+    "label": "Short description of why this command is needed",
+    "command": "the exact command to run"
+  }
+]
+\`\`\`
+
 Do not include any other text outside of these sections. Format the explanation section using proper markdown syntax including:
 - Use **bold** for important terms
 - Use 'code' for inline code references
 - Use ### for subheadings if needed
 - Use bullet points for lists
-- Use > for important notes or warnings`;
+- Use > for important notes or warnings
+
+COMMANDS SECTION RULES:
+- Only include the COMMANDS section when it makes sense to run terminal commands (e.g., installing packages, starting servers, running linters/tests).
+- Prefer 'pnpm' for package management commands (e.g., 'pnpm add ...', 'pnpm install'). Avoid npm/yarn unless explicitly requested.
+- Assume Node.js is the available runtime for starting servers (e.g., 'node server.js' or 'pnpm dev').
+- Ensure each command is non-interactive and safe to run in a CI-like environment.
+- Group related steps into separate commands (e.g., one for install, one for start).
+- Keep 1-5 commands maximum.
+- DO NOT chain multiple commands using '&&', ';', '||', or line continuations. Return each command as a separate list item in the JSON array so they can be run one-by-one.
+  - Good: [ {"command": "pnpm add express"}, {"command": "pnpm add -D nodemon"} ]
+  - Bad:   [ {"command": "pnpm add express && pnpm add -D nodemon"} ]
+`;
 
     let userPrompt: string;
-    
+
     if (isInlineEdit && selectedText) {
       userPrompt = `Source Code:
 \`\`\`
@@ -73,7 +95,12 @@ ${selectedText}
 
 Instructions: ${instruction}
 
-IMPORTANT: Focus your changes primarily on the selected text section above. Make minimal changes to other parts of the code unless absolutely necessary for the functionality to work correctly. Return the complete updated source code with your modifications applied to the selected section.`;
+IMPORTANT: Focus your changes primarily on the selected text section above. Make minimal changes to other parts of the code unless absolutely necessary for the functionality to work correctly. Return the complete updated source code with your modifications applied to the selected section.
+
+Context:
+- Current file name: ${fileName || 'unknown'}
+- Current file path: ${filePath || 'unknown'}
+`;
     } else {
       userPrompt = sourceCode ? `Source Code:
 \`\`\`
@@ -82,13 +109,21 @@ ${sourceCode}
 
 Instructions: ${instruction}
 
+Context:
+- Current file name: ${fileName || 'unknown'}
+- Current file path: ${filePath || 'unknown'}
+
 Please provide the modified code based on these instructions.` : `Instructions: ${instruction}
+
+Context:
+- Current file name: ${fileName || 'unknown'}
+- Current file path: ${filePath || 'unknown'}
 
 Please create new code based on these instructions. Since no source code was provided, create a complete implementation from scratch.`;
     }
 
     // Build messages array with chat history for context (skip for inline edits)
-    const messages: Array<{role: "system" | "user" | "assistant", content: string}> = [
+    const messages: Array<{ role: "system" | "user" | "assistant", content: string }> = [
       {
         role: "system" as const,
         content: systemPrompt
@@ -105,7 +140,7 @@ Please create new code based on these instructions. Since no source code was pro
           });
         } else if (msg.type === 'assistant') {
           messages.push({
-            role: "assistant" as const, 
+            role: "assistant" as const,
             content: msg.content
           });
         }
@@ -158,7 +193,7 @@ Please create new code based on these instructions. Since no source code was pro
     console.error('Error generating code:', error);
     return new Response(
       JSON.stringify({ error: 'Failed to generate code' }),
-      { 
+      {
         status: 500,
         headers: { 'Content-Type': 'application/json' }
       }

@@ -14,6 +14,7 @@ interface CodeEditorProps {
   value?: string;
   pendingCode?: string | null;
   showDiff?: boolean;
+  diffBase?: string | null;
   onInlineEdit?: (
     selectedText: string,
     instruction: string,
@@ -42,6 +43,7 @@ export default function CodeEditor({
   value: externalValue,
   pendingCode,
   showDiff = false,
+  diffBase = null,
   onInlineEdit,
   pendingInlineCode,
   onAcceptInlineEdit,
@@ -86,7 +88,7 @@ export default function CodeEditor({
         'diffEditor.border': '#3e3e3e',
       }
     });
-    
+
     // Configure lighter diff colors for light theme
     monaco.editor.defineTheme('subtle-light', {
       base: 'vs',
@@ -100,7 +102,7 @@ export default function CodeEditor({
         'diffEditor.border': '#e1e4e8',
       }
     });
-    
+
     monaco.editor.setTheme(currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light');
   }, [currentTheme]);
 
@@ -137,9 +139,9 @@ export default function CodeEditor({
         const useAbove = spaceBelow < dialogHeight && spaceAbove > dialogHeight;
         const dialogY = useAbove
           ? (editorBounds?.top || 0) +
-            (startPosition?.top || 0) -
-            dialogHeight -
-            10
+          (startPosition?.top || 0) -
+          dialogHeight -
+          10
           : (editorBounds?.top || 0) + (endPosition?.top || 0) + 30;
 
         // Calculate dialog width as half of editor width
@@ -173,7 +175,7 @@ export default function CodeEditor({
           inlineEdit.endPos
         );
         setInstruction("");
-        
+
         // Move dialog to end of modified section if we have new code
         if (result && editorRef.current) {
           const editor = editorRef.current;
@@ -183,20 +185,20 @@ export default function CodeEditor({
             const lines = result.split('\n');
             const originalLines = currentValue.split('\n');
             let lastChangedLine = 0;
-            
+
             // Find the last line that differs
             for (let i = 0; i < Math.max(lines.length, originalLines.length); i++) {
               if (lines[i] !== originalLines[i]) {
                 lastChangedLine = i;
               }
             }
-            
+
             // Position dialog near the end of changes
             const endPosition = { lineNumber: Math.min(lastChangedLine + 2, lines.length), column: 1 };
             const position = editor.getScrolledVisiblePosition(endPosition);
             const editorElement = editor.getDomNode();
             const editorBounds = editorElement?.getBoundingClientRect();
-            
+
             if (position && editorBounds) {
               setInlineEdit(prev => ({
                 ...prev,
@@ -208,7 +210,7 @@ export default function CodeEditor({
             }
           }
         }
-        
+
         // Keep dialog open to show diff in main editor
       } catch (error) {
         console.error("Inline edit failed:", error);
@@ -238,7 +240,7 @@ export default function CodeEditor({
           key={`diff-${diffCode.slice(0, 50)}`} // Force remount with new key
           height={height}
           language={language}
-          original={currentValue}
+          original={diffBase ?? currentValue}
           modified={diffCode}
           theme={currentTheme === "dark" ? "subtle-dark" : "subtle-light"}
           onMount={handleDiffEditorDidMount}
@@ -324,8 +326,8 @@ export default function CodeEditor({
                 {isProcessing
                   ? "Processing..."
                   : pendingInlineCode
-                  ? "Review diff in editor"
-                  : "⌘↵ to apply • Esc to close"}
+                    ? "Review diff in editor"
+                    : "⌘↵ to apply • Esc to close"}
               </div>
               <div className="flex items-center gap-2">
                 {pendingInlineCode ? (
@@ -442,8 +444,8 @@ export default function CodeEditor({
               {isProcessing
                 ? "Processing..."
                 : pendingInlineCode
-                ? "Review diff in editor"
-                : "⌘↵ to apply • Esc to close"}
+                  ? "Review diff in editor"
+                  : "⌘↵ to apply • Esc to close"}
             </div>
             <div className="flex items-center gap-2">
               {pendingInlineCode ? (
