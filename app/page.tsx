@@ -2067,7 +2067,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                 Run
                               </button>
                             </div>
-                            <pre className="text-xs overflow-x-auto"><code>{c.command}</code></pre>
+                            <pre className="text-xs overflow-x-auto"><code style={{ fontFamily: 'var(--font-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace' }}>{c.command}</code></pre>
                           </div>
                         ))}
                       </div>
