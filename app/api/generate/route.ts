@@ -9,7 +9,7 @@ const cerebras = new Cerebras({
 
 export async function POST(request: NextRequest) {
   try {
-    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, iterationNumber, additionalFiles = [], currentDirectoryFiles = [] } = await request.json();
+    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, iterationNumber, additionalFiles = [], currentDirectoryFiles = [], model } = await request.json();
 
     // Only instruction is required, source code can be empty for new file generation
     if (!instruction) {
@@ -234,14 +234,18 @@ Please create new code based on these instructions. Since no source code was pro
       content: userPrompt
     });
 
+    const selectedModel = (typeof model === 'string' && model.trim().length > 0)
+      ? model
+      : 'gpt-oss-120b';
+
     const stream = await cerebras.chat.completions.create({
       messages,
-      model: 'gpt-oss-120b',
+      model: selectedModel,
       stream: true,
       max_completion_tokens: 65536,
       temperature: 0.7,
       top_p: 1,
-      reasoning_effort: "medium"
+      ...(selectedModel.startsWith('gpt-oss') ? { reasoning_effort: 'medium' as const } : {}),
     });
 
     const encoder = new TextEncoder();

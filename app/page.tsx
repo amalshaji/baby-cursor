@@ -1118,6 +1118,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         body: JSON.stringify({
           sourceCode: sourceCodeToSend,
           instruction: currentInstruction,
+          model: selectedModel,
           chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
           fileName: activeFile?.name,
           filePath: activeFile?.path,
@@ -1475,6 +1476,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           selectedText: selectedText,
           instruction: instruction,
           isInlineEdit: true,
+          model: selectedModel,
           chatHistory: [], // Don't include chat history for inline edits
           fileName: activeFile?.name,
           filePath: activeFile?.path,
@@ -2561,6 +2563,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="gpt-oss-120b">gpt-oss-120b</SelectItem>
+                          <SelectItem value="qwen-3-coder-480b">qwen-3-coder-480b</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
