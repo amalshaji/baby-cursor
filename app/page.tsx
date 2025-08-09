@@ -2470,8 +2470,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
 
                         <WaveformVisualizer
-                          audioLevel={currentRecordingState.audioLevel}
                           isRecording={isRecording}
+                          waveformData={currentRecordingState.waveformData}
                           className="flex-1"
                         />
 

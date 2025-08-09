@@ -3,19 +3,18 @@
 import React, { useRef, useEffect } from 'react';
 
 interface WaveformVisualizerProps {
-    audioLevel: number;
     isRecording: boolean;
+    waveformData?: number[];
     className?: string;
 }
 
 export default function WaveformVisualizer({
-    audioLevel,
     isRecording,
+    waveformData = [],
     className = ""
 }: WaveformVisualizerProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const animationFrameRef = useRef<number | null>(null);
-    const waveDataRef = useRef<number[]>(new Array(50).fill(0));
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -24,13 +23,29 @@ export default function WaveformVisualizer({
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
+        // Set canvas size to match display size for proper scaling
+        const updateCanvasSize = () => {
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                canvas.width = rect.width;
+                canvas.height = rect.height;
+            } else {
+                // Fallback dimensions if getBoundingClientRect returns 0
+                canvas.width = 240;
+                canvas.height = 32;
+            }
+        };
+
+        // Use a small timeout to ensure the element is properly rendered
+        setTimeout(updateCanvasSize, 0);
+
         const draw = () => {
             const { width, height } = canvas;
 
             // Clear canvas
             ctx.clearRect(0, 0, width, height);
 
-            if (!isRecording) {
+            if (!isRecording || !waveformData || waveformData.length === 0) {
                 // Show static horizontal line when not recording
                 ctx.strokeStyle = 'rgba(156, 163, 175, 0.5)';
                 ctx.lineWidth = 2;
@@ -41,34 +56,38 @@ export default function WaveformVisualizer({
                 return;
             }
 
-            // Update wave data
-            waveDataRef.current.shift();
-            waveDataRef.current.push(audioLevel);
+            // Draw waveform following MDN documentation approach
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'rgb(59, 130, 246)'; // Blue color
+            ctx.beginPath();
 
-            // Draw waveform
-            const barWidth = width / waveDataRef.current.length;
-            const centerY = height / 2;
+            const sliceWidth = width / waveformData.length;
+            let x = 0;
 
-            ctx.fillStyle = 'rgb(59, 130, 246)'; // Blue color
+            for (let i = 0; i < waveformData.length; i++) {
+                // Convert from 0-255 range to -1 to 1 range as per MDN docs
+                const v = waveformData[i] / 128.0;
+                const y = v * (height / 2);
 
-            waveDataRef.current.forEach((level, index) => {
-                const barHeight = Math.max(2, level * height * 0.8);
-                const x = index * barWidth;
-                const y = centerY - barHeight / 2;
+                if (i === 0) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
 
-                // Create a pulsing effect
-                const opacity = 0.3 + (level * 0.7);
-                ctx.globalAlpha = opacity;
+                x += sliceWidth;
+            }
 
-                ctx.fillRect(x, y, barWidth - 1, barHeight);
-            });
-
-            ctx.globalAlpha = 1;
+            // Finish the line in the middle right
+            ctx.lineTo(width, height / 2);
+            ctx.stroke();
         };
 
         const animate = () => {
             draw();
-            animationFrameRef.current = requestAnimationFrame(animate);
+            if (isRecording) {
+                animationFrameRef.current = requestAnimationFrame(animate);
+            }
         };
 
         animate();
@@ -79,13 +98,11 @@ export default function WaveformVisualizer({
                 animationFrameRef.current = null;
             }
         };
-    }, [audioLevel, isRecording]);
+    }, [isRecording, waveformData]);
 
     return (
         <canvas
             ref={canvasRef}
-            width={240}
-            height={32}
             className={`rounded ${className}`}
             style={{
                 background: 'transparent',

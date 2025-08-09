@@ -8,6 +8,7 @@ interface SpeechRecordingState {
     audioLevel: number;
     duration: number;
     error: string | null;
+    waveformData?: number[];
 }
 
 interface SpeechRecordingHook {
@@ -25,6 +26,7 @@ export function useSpeechRecording(): SpeechRecordingHook {
         audioLevel: 0,
         duration: 0,
         error: null,
+        waveformData: [],
     });
 
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -36,6 +38,7 @@ export function useSpeechRecording(): SpeechRecordingHook {
     const animationFrameRef = useRef<number | null>(null);
     const startTimeRef = useRef<number | null>(null);
     const durationIntervalRef = useRef<NodeJS.Timeout | null>(null);
+    const isRecordingRef = useRef<boolean>(false);
 
     const isSupported = typeof navigator !== 'undefined' &&
         'mediaDevices' in navigator &&
@@ -44,32 +47,33 @@ export function useSpeechRecording(): SpeechRecordingHook {
     const updateAudioLevel = useCallback(() => {
         if (!analyserRef.current || !audioDataRef.current) return;
 
+        // Use time domain data for waveform visualization as per MDN docs
         // @ts-expect-error - TypeScript strictness issue with Uint8Array buffer types
-        analyserRef.current.getByteFrequencyData(audioDataRef.current);
+        analyserRef.current.getByteTimeDomainData(audioDataRef.current);
 
-        // Calculate average audio level
+        // Calculate RMS (Root Mean Square) for audio level
         let sum = 0;
         for (let i = 0; i < audioDataRef.current.length; i++) {
-            sum += audioDataRef.current[i];
+            const normalized = (audioDataRef.current[i] - 128) / 128; // Convert to -1 to 1 range
+            sum += normalized * normalized;
         }
-        const average = sum / audioDataRef.current.length;
-        const normalizedLevel = average / 255;
+        const rms = Math.sqrt(sum / audioDataRef.current.length);
 
-        setState(prev => ({ ...prev, audioLevel: normalizedLevel }));
-
-        if (state.isRecording) {
-            animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
-        }
-    }, [state.isRecording]);
+        setState(prev => ({
+            ...prev,
+            audioLevel: rms,
+            waveformData: audioDataRef.current ? Array.from(audioDataRef.current) : [] // Pass raw waveform data
+        }));
+    }, []);
 
     const startRecording = useCallback(async () => {
         if (!isSupported) {
-            setState(prev => ({ ...prev, error: 'Speech recording is not supported in this browser' }));
+            setState(prev => ({ ...prev, error: 'Speech recording is not supported in this browser', waveformData: [] }));
             return;
         }
 
         try {
-            setState(prev => ({ ...prev, error: null }));
+            setState(prev => ({ ...prev, error: null, waveformData: [] }));
 
             // Request microphone access
             const stream = await navigator.mediaDevices.getUserMedia({
@@ -113,15 +117,23 @@ export function useSpeechRecording(): SpeechRecordingHook {
             mediaRecorder.start(100); // Collect data every 100ms
             startTimeRef.current = Date.now();
 
+            isRecordingRef.current = true;
             setState(prev => ({
                 ...prev,
                 isRecording: true,
                 duration: 0,
-                audioLevel: 0
+                audioLevel: 0,
+                waveformData: []
             }));
 
-            // Start audio level monitoring
-            updateAudioLevel();
+            // Start audio level monitoring with animation frame
+            const startAudioLevelLoop = () => {
+                updateAudioLevel();
+                if (isRecordingRef.current) {
+                    animationFrameRef.current = requestAnimationFrame(startAudioLevelLoop);
+                }
+            };
+            startAudioLevelLoop();
 
             // Start duration timer
             durationIntervalRef.current = setInterval(() => {
@@ -137,7 +149,8 @@ export function useSpeechRecording(): SpeechRecordingHook {
                 ...prev,
                 error: error instanceof DOMException && error.name === 'NotAllowedError'
                     ? 'Microphone access denied. Please allow microphone access and try again.'
-                    : 'Failed to start recording. Please check your microphone.'
+                    : 'Failed to start recording. Please check your microphone.',
+                waveformData: []
             }));
         }
     }, [isSupported, updateAudioLevel]);
@@ -179,7 +192,8 @@ export function useSpeechRecording(): SpeechRecordingHook {
                     setState(prev => ({
                         ...prev,
                         isTranscribing: false,
-                        error: null
+                        error: null,
+                        waveformData: []
                     }));
 
                     resolve(result.text || null);
@@ -189,7 +203,8 @@ export function useSpeechRecording(): SpeechRecordingHook {
                     setState(prev => ({
                         ...prev,
                         error: 'Failed to transcribe audio. Please try again.',
-                        isTranscribing: false
+                        isTranscribing: false,
+                        waveformData: []
                     }));
                     resolve(null);
                 }
@@ -219,16 +234,18 @@ export function useSpeechRecording(): SpeechRecordingHook {
                 durationIntervalRef.current = null;
             }
 
+            isRecordingRef.current = false;
             setState(prev => ({
                 ...prev,
                 isRecording: false,
-                audioLevel: 0
+                audioLevel: 0,
+                waveformData: []
             }));
         });
     }, [state.isRecording]);
 
     const cancelRecording = useCallback(() => {
-        if (mediaRecorderRef.current && state.isRecording) {
+        if (mediaRecorderRef.current && isRecordingRef.current) {
             mediaRecorderRef.current.stop();
 
             // Clean up without transcription
@@ -252,15 +269,17 @@ export function useSpeechRecording(): SpeechRecordingHook {
                 durationIntervalRef.current = null;
             }
 
+            isRecordingRef.current = false;
             setState({
                 isRecording: false,
                 isTranscribing: false,
                 audioLevel: 0,
                 duration: 0,
                 error: null,
+                waveformData: [],
             });
         }
-    }, [state.isRecording]);
+    }, []);
 
     // Cleanup on unmount
     useEffect(() => {
