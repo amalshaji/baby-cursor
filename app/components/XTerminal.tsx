@@ -91,7 +91,7 @@ export default function XTerminal({
       terminal.writeln('\x1b[32m✓ WebContainer runtime is ready!\x1b[0m');
       terminal.writeln('\x1b[90mTry running some commands:\x1b[0m');
       terminal.writeln('\x1b[94m  node --version\x1b[0m');
-      terminal.writeln('\x1b[94m  npm --version\x1b[0m');
+      terminal.writeln('\x1b[94m  pnpm --version\x1b[0m');
       terminal.writeln('\x1b[94m  ls -la\x1b[0m');
       terminal.write('\x1b[0m');
     } else {

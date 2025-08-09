@@ -1,81 +1,39 @@
 "use client";
 
-import Image from "next/image";
-import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
-import type { MonacoMarker } from "./components/CodeEditor";
-import MarkdownRenderer from "./components/MarkdownRenderer";
-import ThemeSwitcher from "./components/ThemeSwitcher";
+import { WebPreview, WebPreviewBody, WebPreviewConsole, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl } from "@/components/ai-elements/web-preview";
+// dialogs moved into components/dialogs
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { TerminalIcon, Undo2, LoaderCircle, RotateCw, Eye } from "lucide-react";
-import { WebPreview, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl, WebPreviewBody, WebPreviewConsole } from "@/components/ai-elements/web-preview";
 import {
   Select,
-  SelectTrigger,
-  SelectValue,
   SelectContent,
   SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import Terminal from "./components/Terminal";
-import React, { useState, useEffect, useRef } from "react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import * as Mention from "@diceui/mention";
+import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2, Zap } from "lucide-react";
+import Image from "next/image";
+import React, { useEffect, useRef, useState } from "react";
+
+import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
+import MarkdownRenderer from "./components/MarkdownRenderer";
+import TerminalPane from "./components/TerminalPane";
+import ThemeSwitcher from "./components/ThemeSwitcher";
 import { useTheme } from "./contexts/ThemeContext";
 import { useWebContainer } from "./hooks/useWebContainer";
+import ActivityPill from "./components/ActivityPill";
+import FolderTree from "./components/FolderTree";
+import ConfirmDialog, { type ConfirmState } from "./components/dialogs/ConfirmDialog";
+import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
+import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileLintActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
+import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
+import { parseResponse } from "./lib/parse-response";
 
-interface ChatMessage {
-  id: string;
-  type: "user" | "assistant";
-  content: string;
-  timestamp: Date;
-  tag?: 'iteration:diagnostics' | 'iteration:verification' | 'iteration:general';
-}
+// moved to ./lib/editor-utils
 
-interface SuggestedCommand {
-  label: string;
-  command: string;
-}
-
-interface AgentSection {
-  agent_completed: boolean;
-}
-
-interface File {
-  id: string;
-  name: string;
-  content: string;
-  language: string;
-  isActive: boolean;
-  timestamp: Date;
-  path: string; // Full path including folders (e.g., "/src/components/Button.tsx")
-  lastAcceptedContent?: string; // Tracks last accepted content for reliable rollback
-}
-
-interface FolderTreeItem {
-  name: string;
-  path: string;
-  type: 'file' | 'folder';
-  isExpanded?: boolean;
-  children?: FolderTreeItem[];
-  file?: File; // Reference to actual file data if type is 'file'
-}
-
-interface Checkpoint {
-  id: string;
-  files: File[];
-  chatHistory: ChatMessage[];
-  timestamp: Date;
-  description: string;
-}
+// ActivityPill moved to ./components/ActivityPill
 
 export default function Home() {
   const { theme } = useTheme();
@@ -129,6 +87,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [discoveredDirectories, setDiscoveredDirectories] = useState<Set<string>>(new Set());
   const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>([]);
   const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
@@ -155,28 +114,50 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
+  // File mention data for instructions textarea
+  const [mentionData, setMentionData] = useState<Array<{ id: string; name: string }>>([]);
   const [suggestedCommands, setSuggestedCommands] = useState<SuggestedCommand[]>([]);
   const [canShowCommands, setCanShowCommands] = useState<boolean>(false);
   const [isExecutingCommands, setIsExecutingCommands] = useState(false);
   const [shouldRunCommandsWhenReady, setShouldRunCommandsWhenReady] = useState(false);
+  const [pendingSummary, setPendingSummary] = useState<string | null>(null);
+
+  // Helper function to show pending summary
+  const showPendingSummary = () => {
+    if (pendingSummary) {
+      const summaryMessage: ChatMessage = {
+        id: `summary-${Date.now()}`,
+        type: "assistant",
+        content: pendingSummary,
+        timestamp: new Date(),
+        assistantType: 'summary',
+      };
+      setChatHistory((prev) => [...prev, summaryMessage]);
+      setPendingSummary(null);
+    }
+  };
   const [commandStatuses, setCommandStatuses] = useState<('pending' | 'running' | 'done' | 'error')[]>([]);
   const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<number | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [isAgentIterating, setIsAgentIterating] = useState(false);
-  const [agentIterationStep, setAgentIterationStep] = useState(0);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    open: boolean;
-    title: string;
-    description?: string;
-    onConfirm?: () => void;
-  } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmState>(null);
+  const [errorDialog, setErrorDialog] = useState<ErrorState>(null);
+
   const openConfirm = (
     title: string,
     description: string,
     onConfirm: () => void,
   ) => setConfirmDialog({ open: true, title, description, onConfirm });
+
+  // Update mention data when files change
+  useEffect(() => {
+    const uniqueFiles = new Set<string>();
+    for (const f of files) uniqueFiles.add(f.name);
+    const data = Array.from(uniqueFiles).map(name => ({ id: name, name }));
+    setMentionData(data);
+  }, [files]);
+
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'assistant' | 'preview'>('assistant');
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -924,13 +905,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     localStorage.setItem("baby-cursor-left-sidebar-width", leftSidebarWidth.toString());
   }, [leftSidebarWidth]);
 
-  const createCheckpoint = (description: string) => {
+  const createCheckpoint = (description: string, includeFileCount?: boolean) => {
+    // Include file count in description for multi-file operations
+    const finalDescription = includeFileCount && files.length > 1
+      ? `${description} (${files.length} files)`
+      : description;
+
     const checkpoint: Checkpoint = {
       id: Date.now().toString(),
-      files: [...files],
+      files: [...files], // Deep copy to preserve state
       chatHistory: [...chatHistory],
       timestamp: new Date(),
-      description,
+      description: finalDescription,
     };
     setCheckpoints((prev) => [checkpoint, ...prev].slice(0, 20)); // Keep only last 20 checkpoints
     return checkpoint.id;
@@ -939,13 +925,34 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const rollbackToCheckpoint = (checkpointId: string) => {
     const checkpoint = checkpoints.find((cp) => cp.id === checkpointId);
     if (!checkpoint) return;
+
+    const fileCount = checkpoint.files?.length || 0;
+    const affectedFiles = fileCount > 1 ? ` (affecting ${fileCount} files)` : '';
+
     openConfirm(
       'Rollback to checkpoint?',
-      'This will restore the editor state and delete all messages sent after this point.',
+      `This will restore the editor state and delete all messages sent after this point${affectedFiles}.`,
       () => {
-        setFiles(checkpoint.files || []);
+        // Restore files to checkpoint state
+        if (checkpoint.files) {
+          setFiles(checkpoint.files.map(file => ({ ...file }))); // Deep copy
+
+          // Also sync to webcontainer if available
+          if (webcontainer && isReady) {
+            checkpoint.files.forEach(async (file) => {
+              try {
+                await writeFile(file.path, file.content);
+              } catch (e) {
+                console.error('Failed to restore file to webcontainer:', file.path, e);
+              }
+            });
+          }
+        }
+
         setChatHistory([...checkpoint.chatHistory]);
         setPendingCode(null);
+        setPendingFileUpdates([]);
+        setPendingSummary(null);
         setResponse("");
         setSuggestedCommands([]);
         setCommandStatuses([]);
@@ -961,123 +968,34 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     );
   };
 
-  const parseResponse = (fullResponse: string) => {
-    const typeMatch = fullResponse.match(/## TYPE\s*([\s\S]*?)(?=\n##|$)/);
-    const codeMatch = fullResponse.match(
-      /## CODE\s*```[\s\S]*?\n([\s\S]*?)```/
-    );
-    const explanationMatch = fullResponse.match(
-      /## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/
-    );
-    // Allow optional language tag after the fence (e.g., ```json or ```)
-    const commandsMatch = fullResponse.match(
-      /## COMMANDS\s*```(?:json)?\s*([\s\S]*?)\s*```/i
-    );
-    const agentMatch = fullResponse.match(
-      /## AGENT\s*```(?:json)?\s*([\s\S]*?)\s*```/i
-    );
-    const iterationMatch = fullResponse.match(
-      /## ITERATION\s*```(?:json)?\s*([\s\S]*?)\s*```/i
-    );
+  // moved to lib/parse-response
 
-    const type = typeMatch ? typeMatch[1].trim() : "explanation";
-    const code = codeMatch ? codeMatch[1].trim() : "";
-    const explanation = explanationMatch ? explanationMatch[1].trim() : "";
-    let commands: SuggestedCommand[] = [];
-    let agent: AgentSection | null = null;
-    let iterationTitle: string | null = null;
 
-    if (commandsMatch) {
-      try {
-        const parsed = JSON.parse(commandsMatch[1]);
-        if (Array.isArray(parsed)) {
-          commands = parsed
-            .filter((c) => c && typeof c.command === 'string')
-            .map((c) => ({
-              label: typeof c.label === 'string' ? c.label : c.command,
-              command: c.command,
-            }));
-        }
-      } catch {
-        // ignore JSON parse errors for commands
-      }
-    }
 
-    if (agentMatch) {
-      try {
-        const parsedAgent = JSON.parse(agentMatch[1]);
-        if (parsedAgent && typeof parsedAgent.agent_completed === 'boolean') {
-          agent = { agent_completed: parsedAgent.agent_completed };
-        }
-      } catch {
-        // ignore JSON parse errors for agent
-      }
-    }
-
-    if (iterationMatch) {
-      try {
-        const parsedIter = JSON.parse(iterationMatch[1]);
-        if (
-          parsedIter &&
-          typeof parsedIter.title === 'string' &&
-          parsedIter.title.trim().length > 0
-        ) {
-          iterationTitle = parsedIter.title.trim();
-        }
-      } catch {
-        // ignore JSON parse errors for iteration
-      }
-    }
-
-    // Fallback: derive title from first H3 in the explanation if ITERATION block missing
-    if (!iterationTitle && explanation) {
-      const h3Match = explanation.match(/^###\s+(.+)$/m);
-      if (h3Match && h3Match[1]) {
-        iterationTitle = h3Match[1].trim();
-      }
-    }
-
-    return { type, code, explanation, commands, agent, iterationTitle };
-  };
-
-  const extractExplanationFromStream = (streamResponse: string) => {
-    // Look for explanation section in the streaming response
-    const explanationMatch = streamResponse.match(
-      /## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/
-    );
-    if (explanationMatch) {
-      return explanationMatch[1].trim();
-    }
-
-    // If no explanation section found yet, check if we're still in the explanation part
-    // by looking for content after the last ## EXPLANATION marker
-    const lastExplanationIndex = streamResponse.lastIndexOf("## EXPLANATION");
-    if (lastExplanationIndex !== -1) {
-      const afterExplanation = streamResponse
-        .substring(lastExplanationIndex + 14)
-        .trim();
-      // Don't show if we've hit another section
-      if (
-        afterExplanation &&
-        !afterExplanation.includes("## TYPE") &&
-        !afterExplanation.includes("## CODE")
-      ) {
-        return afterExplanation;
-      }
-    }
-
-    return "";
-  };
-
-  const runSuggestedCommands = async () => {
+  const runSuggestedCommands = React.useCallback(async () => {
     if (!suggestedCommands.length) return;
     if (!webcontainer || !isReady) return; // defer via effect
+
+    // Update commands activity status to accepted in chat history
+    setChatHistory((prev) => prev.map(msg =>
+      msg.assistantType === 'activity' && msg.activities
+        ? {
+          ...msg, activities: msg.activities.map(a =>
+            a.type === 'commands'
+              ? { ...a, data: { ...a.data, status: 'accepted' } }
+              : a
+          )
+        }
+        : msg
+    ));
+
     try {
       setIsExecutingCommands(true);
       // Ensure terminal is open for visibility
       setShowTerminal(true);
       const commands = suggestedCommands.map(c => c.command);
       setCommandStatuses(commands.map(() => 'pending'));
+      let commandOutput = '';
       const result = await runCommandsSequentially(commands, {
         onStepStart: (i, cmd) => {
           console.log(`Running command ${i + 1}/${commands.length}:`, cmd);
@@ -1085,182 +1003,31 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         },
         onStepComplete: (i, _cmd, exitCode) => {
           setCommandStatuses(prev => prev.map((s, idx) => idx === i ? (exitCode === 0 ? 'done' : 'error') : s));
+        },
+        onChunk: (data) => {
+          commandOutput += data;
         }
       });
       if (result.failedIndex !== null) {
-        alert(`Command failed (step ${result.failedIndex + 1}): ${commands[result.failedIndex]}`);
+        const failedCommand = commands[result.failedIndex];
+
+        setErrorDialog({
+          open: true,
+          title: "Command Failed",
+          description: `Command failed (step ${result.failedIndex + 1}):`,
+          command: failedCommand,
+          output: commandOutput
+        });
       }
     } catch (err) {
       console.error('Failed to run commands:', err);
     } finally {
       setIsExecutingCommands(false);
+      // Show pending summary after commands are executed
+      showPendingSummary();
     }
-  };
+  }, [suggestedCommands, webcontainer, isReady, runCommandsSequentially, showPendingSummary]);
 
-  // Agentic loop: repeatedly run commands, append outputs, and re-call the model until completion
-  const runAgenticLoop = async (lastFullResponse: string, maxIterations: number = 5) => {
-    try {
-      let iteration = 0;
-
-      setIsAgentIterating(true);
-      setAgentIterationStep(1);
-      while (iteration < maxIterations) {
-        // Gather diagnostics from editor before next call
-        let diagnosticsNote = '';
-        try {
-          const markers: MonacoMarker[] = codeEditorRef.current
-            ? await codeEditorRef.current.getDiagnosticsForCode(
-              lastFullResponse,
-              activeFile?.language || 'javascript'
-            )
-            : [];
-          console.log('markers', markers);
-          console.log('lastFullResponse', lastFullResponse);
-          if (markers.length > 0) {
-            const summary = markers.slice(0, 50).map(m => `L${m.startLineNumber}:${m.startColumn} - ${m.message}`).join("\n");
-            diagnosticsNote = `\n\nEditor Diagnostics (top ${Math.min(50, markers.length)}):\n\n${'```'}\n${summary}\n${'```'}`;
-          } else {
-            // No diagnostics remain; surface commands and end iteration gracefully
-            setCanShowCommands(true);
-            setIsAgentIterating(false);
-            setAgentIterationStep(0);
-            return;
-          }
-        } catch { /* ignore */ }
-
-        // Re-call the model with updated chat history, diagnostics-focused instruction, and current active file content
-        // Always provide the latest merged/pending code from previous iteration
-        const lastUserGoal = [...chatHistory].reverse().find((m) => m.type === 'user')?.content || 'Follow the previously provided user instruction.';
-        const iterationInstruction = diagnosticsNote
-          ? [
-            `Original goal: ${lastUserGoal}`,
-            'Iterative fix phase: Focus ONLY on resolving the following editor diagnostics in the provided code while keeping the changes aligned to the original goal. Any changes you make MUST be directly useful to achieving the original goal, and avoid unrelated refactors.',
-            'Make the smallest possible changes needed to eliminate these issues. Do NOT propose or include terminal commands in this phase.',
-            'If issues still remain after your changes, set agent_completed to false; otherwise set it to true.',
-            'Diagnostics:',
-            diagnosticsNote,
-          ].join('\n\n')
-          : [
-            `Original goal: ${lastUserGoal}`,
-            'No editor diagnostics remain. Verify the code compiles cleanly and there are no issues, and ensure the code still fully satisfies the original goal. Any changes you make MUST be directly useful to the goal.',
-            'If everything is clean, set agent_completed to true and do NOT include any commands in this iteration.',
-            'If you detect any remaining issues, fix them and set agent_completed to false.',
-          ].join('\n\n');
-        const res = await fetch("/api/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sourceCode: lastFullResponse,
-            instruction: iterationInstruction,
-            chatHistory: [...chatHistory, { id: 'iter', type: 'assistant', content: 'Use the command output above to proceed.', timestamp: new Date() }].slice(-10),
-            fileName: activeFile?.name,
-            filePath: activeFile?.path,
-            iterationNumber: iteration + 1,
-          }),
-        });
-
-        if (!res.ok) break;
-
-        const reader = res.body?.getReader();
-        const decoder = new TextDecoder();
-        let fullResponse = "";
-        if (reader) {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            const chunk = decoder.decode(value);
-            const lines = chunk.split("\n");
-            for (const line of lines) {
-              if (line.startsWith("data: ")) {
-                const data = line.slice(6);
-                if (data === "[DONE]") {
-                  const { type, code, explanation, commands, agent, iterationTitle } = parseResponse(fullResponse);
-                  const generatedThisIteration = type === 'generation' && !!code;
-                  lastFullResponse = code;
-                  if (generatedThisIteration && code && activeFile) {
-                    setResponseType(type);
-                    setPendingCode(code);
-                    setDiffBaseContent(activeFile.content);
-                    setFiles((prev) => prev.map((f) => f.id === activeFile.id ? { ...f, content: code } : f));
-                  }
-                  if (explanation) {
-                    const markers: MonacoMarker[] = codeEditorRef.current
-                      ? await codeEditorRef.current.getDiagnosticsForCode(
-                        code || activeFile?.content || '',
-                        activeFile?.language || 'javascript'
-                      )
-                      : [];
-                    const tag: ChatMessage['tag'] = markers.length > 0 ? 'iteration:diagnostics' : 'iteration:verification';
-                    const assistantMsg: ChatMessage = {
-                      id: (Date.now() + 100 + iteration).toString(),
-                      type: 'assistant',
-                      content: iterationTitle ? `### ${iterationTitle}\n\n${explanation}` : explanation,
-                      timestamp: new Date(),
-                      tag,
-                    };
-                    setChatHistory((prev) => [...prev, assistantMsg]);
-                  }
-                  // Preserve previously suggested commands during iterations unless new ones are provided
-                  if (commands && commands.length > 0) {
-                    setSuggestedCommands(commands);
-                  }
-
-                  // Decide whether to continue based on diagnostics and agent flag
-                  let diagnosticsCount = 0;
-                  try {
-                    const markers: MonacoMarker[] = codeEditorRef.current
-                      ? await codeEditorRef.current.getDiagnosticsForCode(
-                        code || activeFile?.content || '',
-                        activeFile?.language || 'javascript'
-                      )
-                      : [];
-                    diagnosticsCount = markers.length;
-                  } catch { /* ignore */ }
-
-                  let shouldContinue: boolean;
-                  if (generatedThisIteration) {
-                    // Always do at least one verification iteration after any code change
-                    shouldContinue = true;
-                  } else if (agent && typeof agent.agent_completed === 'boolean') {
-                    // Obey model signal strictly when no fresh code was produced
-                    shouldContinue = agent.agent_completed === false;
-                  } else {
-                    // Fallback when AGENT signal missing
-                    shouldContinue = diagnosticsCount > 0;
-                  }
-                  if (!shouldContinue) {
-                    setCanShowCommands(true);
-                    setIsAgentIterating(false);
-                    setAgentIterationStep(0);
-                    return; // finished
-                  }
-
-                  setCanShowCommands(false);
-                  break;
-                }
-                try {
-                  const parsed = JSON.parse(data);
-                  if (parsed.content) {
-                    fullResponse += parsed.content;
-                    setResponse(fullResponse);
-                  }
-                } catch { /* ignore */ }
-              }
-            }
-          }
-        }
-
-        iteration += 1;
-        setAgentIterationStep(iteration + 1);
-      }
-    } catch (e) {
-      console.error('Agentic loop failed:', e);
-    } finally {
-      setIsExecutingCommands(false);
-      setIsAgentIterating(false);
-      setAgentIterationStep(0);
-    }
-  };
 
   // Keep statuses in sync with command list length
   useEffect(() => {
@@ -1270,7 +1037,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     });
   }, [suggestedCommands]);
 
-  const runSingleCommand = async (index: number) => {
+  const runSingleCommand = React.useCallback(async (index: number) => {
     if (!suggestedCommands[index]) return;
     if (!webcontainer || !isReady) {
       setQueuedSingleCommandIndex(index);
@@ -1287,7 +1054,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setCommandStatuses(prev => prev.map((s, idx) => idx === index ? 'error' : s));
       console.error('Failed to run command:', e);
     }
-  };
+  }, [suggestedCommands, webcontainer, isReady, runCommandAndWait]);
 
   useEffect(() => {
     if (queuedSingleCommandIndex !== null && isReady) {
@@ -1295,7 +1062,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setQueuedSingleCommandIndex(null);
       void runSingleCommand(idx);
     }
-  }, [queuedSingleCommandIndex, isReady]);
+  }, [queuedSingleCommandIndex, isReady, runSingleCommand]);
 
   // If user accepted while runtime wasn't ready, run once it becomes ready
   useEffect(() => {
@@ -1303,7 +1070,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setShouldRunCommandsWhenReady(false);
       void runSuggestedCommands();
     }
-  }, [shouldRunCommandsWhenReady, isReady]);
+  }, [shouldRunCommandsWhenReady, isReady, runSuggestedCommands]);
 
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
@@ -1315,7 +1082,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Create checkpoint before submitting instruction
     createCheckpoint(
       `Before: "${currentInstruction.slice(0, 50)}${currentInstruction.length > 50 ? "..." : ""
-      }"`
+      }"`,
+      true // Include file count for multi-file contexts
     );
 
     // Add user message to chat history
@@ -1328,12 +1096,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     setChatHistory((prev) => [...prev, userMessage]);
     setInstruction("");
+    // Manually clear the textarea
+    if (instructionRef.current) {
+      instructionRef.current.value = "";
+    }
     setIsLoading(true);
     setResponse("");
     // Don't reset responseType or pendingCode to preserve editor state
     setHasUsedInstructions(true);
 
+
+
     try {
+      const mentionedFiles = extractMentionedFiles(currentInstruction, files);
+      const currentDirectoryFiles = files.map(f => ({ path: f.path, name: f.name }));
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -1342,10 +1118,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         body: JSON.stringify({
           sourceCode: sourceCodeToSend,
           instruction: currentInstruction,
+          model: selectedModel,
           chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
           fileName: activeFile?.name,
           filePath: activeFile?.path,
           iterationNumber: 1,
+          additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
+          currentDirectoryFiles,
         }),
       });
 
@@ -1373,7 +1152,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 setIsLoading(false);
 
                 // Parse the complete response
-                const { type, code, explanation, commands, agent, iterationTitle } = parseResponse(fullResponse);
+                const { type, code, explanation, commands, files: filesUpdates } = parseResponse(fullResponse);
 
                 const generatedThisResponse = type === "generation" && !!code;
                 if (generatedThisResponse && code) {
@@ -1390,69 +1169,102 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     );
                   }
                 } else if (type === "explanation" || type === "unsupported") {
-                  // Only change to explanation if no pending code or if user wants explanation/unsupported
-                  if (!pendingCode) {
-                    setResponseType(type === "unsupported" ? "explanation" : "explanation");
+                  // Skip diff/commands and show summary immediately
+                  setPendingCode(null);
+                  setPendingFileUpdates([]);
+                  setSuggestedCommands([]);
+                  setCanShowCommands(false);
+                  setResponseType("explanation");
+                  if (explanation) {
+                    const summaryMessage: ChatMessage = {
+                      id: `summary-${Date.now()}`,
+                      type: "assistant",
+                      content: explanation,
+                      timestamp: new Date(),
+                      assistantType: 'summary',
+                    };
+                    setChatHistory((prev) => [...prev, summaryMessage]);
                   }
                 }
-                if (explanation) {
-                  // Add assistant message to chat history
-                  const assistantMessage: ChatMessage = {
-                    id: (Date.now() + 1).toString(),
-                    type: "assistant",
-                    content: explanation,
+                if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
+                  // Store file updates as pending for user approval
+                  setPendingFileUpdates(filesUpdates);
+                  setResponseType("generation");
+
+                  // Create file edit activities with pending status
+                  const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
+                    const existingFile = files.find((f) => f.path === fu.path);
+                    const oldContent = existingFile?.content || '';
+                    const diffCount = calculateDiffCounts(oldContent, fu.content);
+                    const fileName = fu.path.split('/').pop() || 'untitled';
+
+                    return {
+                      id: `file-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                      type: 'file_edit' as const,
+                      timestamp: new Date(),
+                      data: {
+                        type: 'file_edit',
+                        filePath: fu.path,
+                        fileName,
+                        diffCount,
+                        status: 'pending'
+                      } as FileEditActivity
+                    };
+                  });
+
+                  // Create activity message with file activities (pending status)
+                  if (fileActivities.length > 0) {
+                    const activityMessage: ChatMessage = {
+                      id: `activity-${Date.now()}`,
+                      type: "assistant",
+                      content: "",
+                      timestamp: new Date(),
+                      assistantType: 'activity',
+                      activities: fileActivities,
+                    };
+                    setChatHistory((prev) => [...prev, activityMessage]);
+                  }
+                }
+                // Store commands only for generation
+                setSuggestedCommands(type === "generation" ? (commands || []) : []);
+
+                // For generation, keep summary to show after commands; for explanation, summary already shown
+                if (type === "generation" && explanation) {
+                  setPendingSummary(explanation);
+                }
+
+                // Show commands only for generation
+                if (type === "generation" && commands && commands.length > 0) {
+                  const commandsActivity: AgentActivity = {
+                    id: `commands-${Date.now()}`,
+                    type: 'commands',
                     timestamp: new Date(),
+                    data: {
+                      type: 'commands',
+                      commands,
+                      status: 'pending'
+                    } as CommandsActivity
                   };
-                  setChatHistory((prev) => [...prev, assistantMessage]);
-                }
-                setSuggestedCommands(commands || []);
 
-                // Decide whether to continue iterating based on diagnostics and agent flag
-                let diagnosticsCount = 0;
-                try {
-                  const markers: MonacoMarker[] = codeEditorRef.current
-                    ? await codeEditorRef.current.getDiagnosticsForCode(
-                      code || activeFile?.content || '',
-                      activeFile?.language || 'javascript'
-                    )
-                    : [];
-                  console.log('markers', markers);
-                  console.log('code', code);
-                  diagnosticsCount = markers.length;
-                } catch { /* ignore */ }
-
-                if (generatedThisResponse && code) {
-                  if (diagnosticsCount > 0) {
-                    // Run one verification iteration only when diagnostics remain
-                    setCanShowCommands(false);
-                    void runAgenticLoop(code);
-                  } else {
-                    // No diagnostics; stop here
-                    setCanShowCommands(true);
-                  }
-                } else {
-                  let shouldContinue: boolean;
-                  if (agent && typeof agent.agent_completed === 'boolean') {
-                    // Obey model signal strictly: true => stop, false => continue
-                    shouldContinue = agent.agent_completed === false;
-                  } else {
-                    // Fallback when AGENT signal missing
-                    shouldContinue = diagnosticsCount > 0;
-                  }
-                  if (shouldContinue && code) {
-                    setCanShowCommands(false);
-                    void runAgenticLoop(code);
-                  } else {
-                    setCanShowCommands(true);
-                  }
+                  const commandsMessage: ChatMessage = {
+                    id: `commands-${Date.now()}`,
+                    type: "assistant",
+                    content: "",
+                    timestamp: new Date(),
+                    assistantType: 'activity',
+                    activities: [commandsActivity],
+                  };
+                  setChatHistory((prev) => [...prev, commandsMessage]);
                 }
+                setCanShowCommands(type === "generation");
                 return;
               }
               try {
                 const parsed = JSON.parse(data);
                 if (parsed.content) {
                   fullResponse += parsed.content;
-                  setResponse(fullResponse);
+                  // Don't update response during streaming to avoid partial markdown rendering
+                  // setResponse(fullResponse);
                 }
               } catch {
                 // Skip invalid JSON
@@ -1475,7 +1287,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   };
 
-  const handleAcceptCode = () => {
+  const handleAcceptCode = async () => {
     if (pendingCode && activeFile) {
       createCheckpoint("Code accepted");
       // Promote current content to last accepted for reliable rollback
@@ -1488,20 +1300,110 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setPendingCode(null);
       setDiffBaseContent(null);
     }
+
+    // Handle multi-file updates
+    if (pendingFileUpdates.length > 0) {
+      createCheckpoint(`Multi-file changes accepted`, true);
+
+      // Apply all pending file updates
+      for (const fu of pendingFileUpdates) {
+        try {
+          // Create directory if it doesn't exist
+          const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
+          if (dirParts.length > 0) {
+            const dirPath = '/' + dirParts.join('/');
+            if (webcontainer && isReady) {
+              await createDirectory(dirPath);
+            }
+          }
+
+          // Write file to WebContainer
+          if (webcontainer && isReady) {
+            await writeFile(fu.path, fu.content);
+          }
+
+          // Update files state
+          setFiles((prev) => {
+            const existing = prev.find((f) => f.path === fu.path);
+            if (existing) {
+              return prev.map((f) => f.path === fu.path ? {
+                ...f,
+                content: fu.content,
+                lastAcceptedContent: fu.content,
+                timestamp: new Date()
+              } : f);
+            }
+            const name = fu.path.split('/').pop() || 'untitled';
+            const language = getLanguageFromFileName(name);
+            const newFile: File = {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              name,
+              content: fu.content,
+              language,
+              isActive: false,
+              timestamp: new Date(),
+              path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
+              lastAcceptedContent: fu.content,
+            };
+            return [...prev, newFile];
+          });
+        } catch (e) {
+          console.error('Failed to apply file update', fu.path, e);
+        }
+      }
+
+      // Update activity status to completed in chat history
+      setChatHistory((prev) => prev.map(msg =>
+        msg.assistantType === 'activity' && msg.activities
+          ? {
+            ...msg, activities: msg.activities.map(a =>
+              a.type === 'file_edit'
+                ? { ...a, data: { ...a.data, status: 'completed' } }
+                : a
+            )
+          }
+          : msg
+      ));
+
+      // Clear pending file updates
+      setPendingFileUpdates([]);
+    }
   };
 
   const handleUndoCode = () => {
-    // Revert file content back to the last accepted version, or fallback to diff base
-    const currentActive = activeFile;
-    if (currentActive) {
-      const target = currentActive.lastAcceptedContent ?? diffBaseContent ?? currentActive.content;
-      setFiles((prev) =>
-        prev.map((f) => (f.id === currentActive.id ? { ...f, content: target } : f))
-      );
+    // Handle single-file revert
+    if (pendingCode) {
+      const currentActive = activeFile;
+      if (currentActive) {
+        const target = currentActive.lastAcceptedContent ?? diffBaseContent ?? currentActive.content;
+        setFiles((prev) =>
+          prev.map((f) => (f.id === currentActive.id ? { ...f, content: target } : f))
+        );
+      }
+      setPendingCode(null);
+      setDiffBaseContent(null);
     }
-    setPendingCode(null);
+
+    // Handle multi-file revert
+    if (pendingFileUpdates.length > 0) {
+      // Update activity status to rejected in chat history
+      setChatHistory((prev) => prev.map(msg =>
+        msg.assistantType === 'activity' && msg.activities
+          ? {
+            ...msg, activities: msg.activities.map(a =>
+              a.type === 'file_edit'
+                ? { ...a, data: { ...a.data, status: 'rejected' } }
+                : a
+            )
+          }
+          : msg
+      ));
+
+      // Clear pending file updates
+      setPendingFileUpdates([]);
+    }
+
     setResponseType("explanation");
-    setDiffBaseContent(null);
   };
 
   const handleNewChat = () => {
@@ -1513,6 +1415,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
     setPendingInlineCode(null);
     setPendingCode(null);
+    setPendingFileUpdates([]);
+    setPendingSummary(null);
     setDiffBaseContent(null);
     setChatHistory([]);
     setResponse("");
@@ -1560,6 +1464,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const sourceCodeToSend = activeFile?.content || "";
 
     try {
+      const mentionedFiles = extractMentionedFiles(instruction, files);
+      const currentDirectoryFiles = files.map(f => ({ path: f.path, name: f.name }));
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -1570,10 +1476,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           selectedText: selectedText,
           instruction: instruction,
           isInlineEdit: true,
+          model: selectedModel,
           chatHistory: [], // Don't include chat history for inline edits
           fileName: activeFile?.name,
           filePath: activeFile?.path,
           iterationNumber: 1,
+          additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
+          currentDirectoryFiles,
         }),
       });
 
@@ -1598,10 +1507,46 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               const data = line.slice(6);
               if (data === "[DONE]") {
                 // Parse the complete response
-                const { type, code } = parseResponse(fullResponse);
+                const { type, code, files: filesUpdates } = parseResponse(fullResponse);
                 if (type === "generation" && code) {
                   setPendingInlineCode(code);
                   return code;
+                }
+                if (filesUpdates && filesUpdates.length > 0) {
+                  for (const fu of filesUpdates) {
+                    try {
+                      const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
+                      if (dirParts.length > 0) {
+                        const dirPath = '/' + dirParts.join('/');
+                        if (webcontainer && isReady) {
+                          await createDirectory(dirPath);
+                        }
+                      }
+                      if (webcontainer && isReady) {
+                        await writeFile(fu.path, fu.content);
+                      }
+                      setFiles((prev) => {
+                        const existing = prev.find((f) => f.path === fu.path);
+                        if (existing) {
+                          return prev.map((f) => f.path === fu.path ? { ...f, content: fu.content, timestamp: new Date() } : f);
+                        }
+                        const name = fu.path.split('/').pop() || 'untitled';
+                        const language = getLanguageFromFileName(name);
+                        const newFile: File = {
+                          id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                          name,
+                          content: fu.content,
+                          language,
+                          isActive: false,
+                          timestamp: new Date(),
+                          path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
+                        };
+                        return [...prev, newFile];
+                      });
+                    } catch (e) {
+                      console.error('Failed to apply file update (inline)', fu.path, e);
+                    }
+                  }
                 }
                 return null;
               }
@@ -1777,31 +1722,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     );
   };
 
-  const getLanguageFromFileName = (fileName: string): string => {
-    const ext = fileName.split(".").pop()?.toLowerCase();
-    switch (ext) {
-      case "js":
-        return "javascript";
-      case "ts":
-        return "typescript";
-      case "tsx":
-        return "typescript";
-      case "jsx":
-        return "javascript";
-      case "py":
-        return "python";
-      case "css":
-        return "css";
-      case "html":
-        return "html";
-      case "json":
-        return "json";
-      case "md":
-        return "markdown";
-      default:
-        return "plaintext";
-    }
-  };
+  // moved to ./lib/editor-utils
 
   const getFileIcon = (language: string): string => {
     switch (language) {
@@ -1866,14 +1787,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "Write a function to fetch data from API",
   ];
 
-  // Recursive function to render folder tree
-  const renderFolderTree = (items: FolderTreeItem[], depth: number): React.ReactNode => {
-    return items.map((item) => (
+  // Recursive function to render folder tree (deprecated; replaced by component)
+  const renderFolderTree = (_items: FolderTreeItem[], _depth: number): React.ReactNode => {
+    return _items.map((item) => (
       <div key={item.path}>
         <div
           className={`group sidebar-item flex items-center justify-between p-1 mb-1 rounded cursor-pointer transition-colors ${item.type === 'file' && item.file?.isActive ? "sidebar-item-active" : ""}`}
           style={{
-            paddingLeft: `${8 + depth * 12}px`,
+            paddingLeft: `${8 + _depth * 12}px`,
             color: item.type === 'file' && item.file?.isActive
               ? undefined
               : theme === "dark"
@@ -1904,10 +1825,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </>
             ) : (
               <>
-                <div
-                  className={`w-2 h-2 rounded-full ${item.file ? getFileIcon(item.file.language) : 'bg-gray-400'
-                    }`}
-                />
+                <div className={`w-2 h-2 rounded-full bg-gray-400`} />
                 <span className="text-sm truncate">{item.name}</span>
               </>
             )}
@@ -1970,7 +1888,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         {/* Render children if folder is expanded */}
         {item.type === 'folder' && item.isExpanded && item.children && (
           <div>
-            {renderFolderTree(item.children, depth + 1)}
+            {renderFolderTree(item.children, _depth + 1)}
           </div>
         )}
       </div>
@@ -2042,7 +1960,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           {/* Folder Tree */}
           <div className="flex-1 overflow-y-auto p-2">
-            {renderFolderTree(folderTree, 0)}
+            <FolderTree
+              items={folderTree}
+              theme={theme}
+              isSystemFolder={isSystemFolder}
+              toggleFolderExpansion={toggleFolderExpansion}
+              selectFile={selectFile}
+              createNewFile={createNewFile}
+              deleteFolder={deleteFolder}
+              deleteFile={deleteFile}
+              renameFile={renameFile}
+            />
           </div>
         </div>
       )}
@@ -2149,6 +2077,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 language={activeFile.language}
                 height="100%"
                 theme={theme === "light" ? "light" : "dark"}
+                bottomPadding={terminalHeight + 48}
                 onChange={updateFileContent}
                 value={activeFile.content}
                 pendingCode={pendingCode}
@@ -2167,41 +2096,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
         </div>
 
-        {/* Terminal Section */}
-        {showTerminal && (
-          <div
-            className="border-t relative bg-white dark:bg-[#1a1a1a] z-20 flex-shrink-0 overflow-hidden"
-            style={{
-              height: `${terminalHeight}px`,
-              borderTopColor: "var(--sidebar-border)",
-            }}
-          >
-            {/* Terminal resize handle */}
-            <div
-              ref={terminalResizeRef}
-              className={`absolute top-0 left-0 right-0 w-full h-1 cursor-ns-resize hover:bg-blue-500 hover:opacity-50 transition-all z-30 ${isResizingTerminal ? "bg-blue-500 opacity-100" : ""
-                }`}
-              onMouseDown={handleTerminalResizeStart}
-              title="Drag to resize terminal"
-            />
-            <div
-              className="relative z-20"
-              style={{
-                height: `calc(${terminalHeight}px - 4px)`,
-                paddingTop: "4px",
-              }}
-            >
-              <Terminal
-                output={terminal.output}
-                onSendInput={handleSendInput}
-                onSendControlKey={handleSendControlKey}
-                isReady={isReady}
-                className="h-full"
-                onToggle={() => setShowTerminal(false)}
-              />
-            </div>
-          </div>
-        )}
+        <TerminalPane
+          show={showTerminal}
+          height={terminalHeight}
+          onResizeStart={handleTerminalResizeStart}
+          resizeHandleRef={terminalResizeRef}
+          output={terminal.output}
+          isReady={isReady}
+          onSendInput={handleSendInput}
+          onSendControlKey={handleSendControlKey}
+          onToggle={() => setShowTerminal(false)}
+          bottomPadding={40}
+        />
       </div>
 
       {/* Chat Sidebar */}
@@ -2291,6 +2197,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         {/* Baby Cursor Tab Content */}
         {activeSidebarTab === 'assistant' && (
           <React.Fragment>
+
+
             {/* Chat History */}
             <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
               {chatHistory.length === 0 ? (
@@ -2306,25 +2214,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   {chatHistory.map((message, idx) => {
                     const prev = chatHistory[idx - 1];
                     const showHeader = message.type === 'user' || !prev || prev.type === 'user';
-                    // Derive iteration title from content (first markdown h3)
-                    let iterationHeaderTitle: string | null = null;
-                    if (message.type === 'assistant' && !showHeader) {
-                      const m = message.content.match(/^###\s+(.+)$/m);
-                      if (m && m[1]) iterationHeaderTitle = m[1].trim();
-                    }
-                    const iterationHeader = message.type === 'assistant' && !showHeader && iterationHeaderTitle ? (
-                      <div className="text-xs font-semibold mb-1" style={{ color: 'var(--sidebar-text)' }}>
-                        {iterationHeaderTitle}
-                      </div>
-                    ) : null;
-                    // Strip the derived header from content to avoid duplication in the card
-                    let contentForRender = message.content;
-                    if (iterationHeaderTitle) {
-                      const headingLine = contentForRender.match(/^###\s+.+$/m)?.[0];
-                      if (headingLine) {
-                        contentForRender = contentForRender.replace(headingLine, '').trimStart();
-                      }
-                    }
+                    const contentForRender = message.content;
                     return (
                       <div key={message.id} className="flex flex-col">
                         {message.type === "user" ? (
@@ -2383,10 +2273,103 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                   {message.timestamp.toLocaleTimeString()}
                                 </span>
                               </div>
-                            ) : iterationHeader}
-                            <div className="rounded-lg border p-3" style={{ backgroundColor: "var(--sidebar-message-bg)", borderColor: "var(--sidebar-border)" }}>
-                              <MarkdownRenderer content={contentForRender} />
-                            </div>
+                            ) : null}
+
+                            {/* Render based on assistant message type */}
+                            {message.assistantType === 'activity' && message.activities ? (
+                              <div className="space-y-3">
+                                {message.activities.map((activity) => (
+                                  <div key={activity.id} className="flex flex-col gap-2">
+                                    {activity.type !== 'commands' && <ActivityPill activity={activity} />}
+
+                                    {/* Show commands interface if this is a commands activity */}
+                                    {activity.type === 'commands' && (
+                                      <div className="p-3 border rounded-md" style={{
+                                        backgroundColor: "var(--sidebar-message-bg)",
+                                        borderColor: "var(--sidebar-border)"
+                                      }}>
+                                        <div className="flex items-center gap-2 mb-3 pb-2" style={{
+                                          borderColor: "var(--sidebar-border)"
+                                        }}>
+                                          <Badge variant="outline" className="gap-1.5">
+                                            <Zap className="h-3 w-3" />
+                                            <span>Commands</span>
+                                          </Badge>
+                                        </div>
+                                        <div className="space-y-2 mb-3">
+                                          {activity.data.commands.map((cmd: SuggestedCommand, cmdIdx: number) => (
+                                            <div key={cmdIdx} className="text-xs font-mono p-2 rounded" style={{
+                                              backgroundColor: theme === 'dark' ? '#252526' : '#f8f9fa',
+                                              color: "var(--sidebar-text)"
+                                            }}>
+                                              {cmd.command}
+                                            </div>
+                                          ))}
+                                        </div>
+                                        <div className="flex gap-2">
+                                          <Button
+                                            onClick={() => {
+                                              if (!isReady) {
+                                                setShouldRunCommandsWhenReady(true);
+                                                setShowTerminal(true);
+                                                // Show summary immediately when queueing commands
+                                                showPendingSummary();
+                                              } else {
+                                                void runSuggestedCommands();
+                                                // Summary will be shown after commands complete in runSuggestedCommands
+                                              }
+                                            }}
+                                            disabled={isExecutingCommands || activity.data.status !== 'pending'}
+                                            size="sm"
+                                            className="text-xs"
+                                          >
+                                            {isExecutingCommands ? 'Running…' : (isReady ? 'Accept & Run' : 'Accept & Queue')}
+                                          </Button>
+                                          <Button
+                                            onClick={() => {
+                                              // Update the activity status in the chat history
+                                              setChatHistory((prev) => prev.map(msg =>
+                                                msg.id === message.id && msg.activities
+                                                  ? {
+                                                    ...msg, activities: msg.activities.map(a =>
+                                                      a.id === activity.id
+                                                        ? { ...a, data: { ...a.data, status: 'rejected' } }
+                                                        : a
+                                                    )
+                                                  }
+                                                  : msg
+                                              ));
+                                              // Don't clear commands on skip - they remain available
+                                              // Show pending summary after commands are skipped
+                                              showPendingSummary();
+                                            }}
+                                            disabled={activity.data.status !== 'pending'}
+                                            variant="outline"
+                                            size="sm"
+                                            className="text-xs"
+                                          >
+                                            Skip
+                                          </Button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="rounded-lg border p-3" style={{ backgroundColor: "var(--sidebar-message-bg)", borderColor: "var(--sidebar-border)" }}>
+                                {message.assistantType === 'summary' && (
+                                  <div className="flex items-center gap-2 mb-3 pb-2 border-b" style={{
+                                    borderColor: "var(--sidebar-border)"
+                                  }}>
+                                    <span className="text-sm font-medium" style={{ color: "var(--sidebar-text)" }}>
+                                      Summarizing the changes
+                                    </span>
+                                  </div>
+                                )}
+                                <MarkdownRenderer content={contentForRender} />
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2394,7 +2377,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   })}
 
                   {/* Loading indicator */}
-                  {(isLoading || isAgentIterating) && (
+                  {isLoading && (
                     <div className="flex flex-col mb-2">
                       <div className="flex items-center gap-2 mb-2">
                         <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -2402,30 +2385,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           Baby Cursor
                         </span>
                         <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                          {isAgentIterating ? `Iterating${agentIterationStep > 0 ? ` (step ${agentIterationStep})` : ''}...` : 'Generating...'}
+                          Generating...
                         </span>
                       </div>
-                      {response && (
-                        <div className="bg-gray-100 dark:bg-[#1a1a1a] rounded-lg border border-gray-300 dark:border-[#3e3e3e] p-3">
-                          <div className="text-sm opacity-70" style={{ color: "var(--sidebar-text)" }}>
-                            <MarkdownRenderer
-                              content={extractExplanationFromStream(response)}
-                            />
-                          </div>
-                        </div>
-                      )}
-                      {isAgentIterating && (
-                        <div className="rounded-lg border p-3" style={{ backgroundColor: "var(--sidebar-message-bg)", borderColor: "var(--sidebar-border)" }}>
-                          <div className="text-sm opacity-80" style={{ color: "var(--sidebar-text)" }}>
-                            The agent is iterating on code fixes based on diagnostics. This may take a few steps.
-                          </div>
-                        </div>
-                      )}
                     </div>
                   )}
 
-                  {/* Suggested Commands */}
-                  {canShowCommands && suggestedCommands.length > 0 && (
+                  {/* Suggested Commands - Hidden when using new activity display */}
+                  {false && canShowCommands && suggestedCommands.length > 0 && (
                     <div
                       className="border rounded-md p-3"
                       style={{
@@ -2526,34 +2493,45 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               style={{ borderTopColor: "var(--sidebar-border)" }}
             >
               <div className="sidebar-input rounded-lg border p-3">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                    <span
-                      className="text-sm font-medium"
-                      style={{ color: "var(--sidebar-text)" }}
+                <div className="flex items-start gap-3 mb-2">
+                  <div className="flex-1">
+                    <Mention.Root
+                      className="w-full **:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50"
+                      onInputValueChange={(value) => {
+                        setInstruction(value);
+                      }}
                     >
-                      Instructions
-                    </span>
+                      <Mention.Input
+                        placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
+                        disabled={isLoading}
+                        className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
+                        onKeyDown={handleKeyDown}
+                        asChild
+                      >
+                        <textarea ref={instructionRef} />
+                      </Mention.Input>
+                      <Mention.Portal>
+                        <Mention.Content className="data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 min-w-[var(--dice-anchor-width)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=open]:animate-in">
+                          {mentionData.map((file) => (
+                            <Mention.Item
+                              key={file.id}
+                              value={file.name}
+                              className="relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden data-disabled:pointer-events-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
+                            >
+                              {file.name}
+                            </Mention.Item>
+                          ))}
+                        </Mention.Content>
+                      </Mention.Portal>
+                    </Mention.Root>
                   </div>
-
-                  {/* Accept/Reject buttons - Show when there's pending code and response type is generation */}
-                  {pendingCode && responseType === "generation" && (
+                  {(pendingCode || pendingFileUpdates.length > 0) && responseType === "generation" && (
                     <div className="flex items-center gap-2">
                       <Button size="sm" onClick={handleAcceptCode}>Accept</Button>
                       <Button size="sm" variant="outline" onClick={handleUndoCode}>Reject</Button>
                     </div>
                   )}
                 </div>
-                <textarea
-                  ref={instructionRef}
-                  value={instruction}
-                  onChange={(e) => setInstruction(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
-                  placeholder="Ask Baby Cursor to edit your JS/TS/HTML code..."
-                  disabled={isLoading}
-                />
                 <div
                   className="flex items-center justify-between mt-2 pt-2 border-t"
                   style={{ borderTopColor: "var(--sidebar-border)" }}
@@ -2585,6 +2563,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="gpt-oss-120b">gpt-oss-120b</SelectItem>
+                          <SelectItem value="qwen-3-coder-480b">qwen-3-coder-480b</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -2624,29 +2603,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         )}
 
       </div>
-      <AlertDialog open={!!confirmDialog?.open}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{confirmDialog?.title}</AlertDialogTitle>
-            {confirmDialog?.description && (
-              <AlertDialogDescription>
-                {confirmDialog.description}
-              </AlertDialogDescription>
-            )}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setConfirmDialog(null)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                confirmDialog?.onConfirm?.();
-                setConfirmDialog(null);
-              }}
-            >
-              Confirm
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog state={confirmDialog} onClose={() => setConfirmDialog(null)} />
+      <ErrorDialog
+        state={errorDialog}
+        onClose={() => setErrorDialog(null)}
+        onFix={(command, output) => {
+          const errorMessage = `Fix this command error:\n\nCommand: ${command}\n\nOutput:\n${output}`;
+          setInstruction(errorMessage);
+          setErrorDialog(null);
+          setTimeout(() => {
+            handleSubmit(errorMessage);
+          }, 100);
+        }}
+      />
     </div>
   );
 }

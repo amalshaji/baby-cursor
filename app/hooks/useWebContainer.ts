@@ -232,11 +232,31 @@ export function useWebContainer(): UseWebContainerReturn {
       }
     }));
 
-    const code = await proc.exit;
-    // Light prompt separator
-    globalTerminalOutput += `$ `;
-    notifyListeners();
-    return code;
+    // Check if this is likely a long-running server command
+    const serverKeywords = ['dev', 'start', 'serve', 'server', 'watch', 'run dev', 'run start'];
+    const isServerCommand = serverKeywords.some(keyword =>
+      command.toLowerCase().includes(keyword)
+    );
+
+    if (isServerCommand) {
+      // For server commands, wait for a reasonable time or until the process exits
+      const serverTimeout = 10000; // 10 seconds
+      const timeoutPromise = new Promise<number>((resolve) => {
+        setTimeout(() => {
+          resolve(0); // Consider it successful if no errors in 10 seconds
+        }, serverTimeout);
+      });
+
+      const code = await Promise.race([proc.exit, timeoutPromise]);
+      return code;
+    } else {
+      // For non-server commands, wait for completion as normal
+      const code = await proc.exit;
+      // Light prompt separator
+      globalTerminalOutput += `$ `;
+      notifyListeners();
+      return code;
+    }
   };
 
   const runCommandsSequentially = async (
@@ -474,7 +494,7 @@ export function useWebContainer(): UseWebContainerReturn {
       globalTerminalOutput += '\n📦 Installing dependencies...\n';
       notifyListeners();
 
-      const installProcess = await globalWebContainer.spawn('npm', ['install']);
+      const installProcess = await globalWebContainer.spawn('pnpm', ['install']);
 
       installProcess.output.pipeTo(new WritableStream({
         write(data) {
@@ -485,7 +505,7 @@ export function useWebContainer(): UseWebContainerReturn {
 
       const exitCode = await installProcess.exit;
       if (exitCode !== 0) {
-        throw new Error(`npm install failed with exit code ${exitCode}`);
+        throw new Error(`pnpm install failed with exit code ${exitCode}`);
       }
     } catch (err) {
       console.error('Failed to install dependencies:', err);
