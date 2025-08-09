@@ -1,9 +1,32 @@
 "use client";
 
+import Image from "next/image";
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import type { MonacoMarker } from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
 import ThemeSwitcher from "./components/ThemeSwitcher";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { TerminalIcon, Undo2, LoaderCircle, RotateCw, Eye } from "lucide-react";
+import { WebPreview, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl, WebPreviewBody, WebPreviewConsole } from "@/components/ai-elements/web-preview";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import Terminal from "./components/Terminal";
 import React, { useState, useEffect, useRef } from "react";
 import { useTheme } from "./contexts/ThemeContext";
@@ -106,7 +129,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [discoveredDirectories, setDiscoveredDirectories] = useState<Set<string>>(new Set());
   const [pendingCode, setPendingCode] = useState<string | null>(null);
-  const [showFileExplorer, setShowFileExplorer] = useState(true);
+  const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-left-sidebar-width");
@@ -143,6 +166,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [isLoading, setIsLoading] = useState(false);
   const [isAgentIterating, setIsAgentIterating] = useState(false);
   const [agentIterationStep, setAgentIterationStep] = useState(0);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    open: boolean;
+    title: string;
+    description?: string;
+    onConfirm?: () => void;
+  } | null>(null);
+  const openConfirm = (
+    title: string,
+    description: string,
+    onConfirm: () => void,
+  ) => setConfirmDialog({ open: true, title, description, onConfirm });
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'assistant' | 'preview'>('assistant');
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -170,6 +204,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     listDirectory,
     deleteFile: deleteFileFromWebContainer,
     createDirectory,
+    watchFileSystem,
   } = useWebContainer();
 
   // Utility function to build folder tree from files and discovered directories
@@ -250,12 +285,64 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     });
   };
 
-  // Update folder tree whenever files or directories change
+  // Update folder tree whenever files or directories change and broadcast to layout sidebar
   React.useEffect(() => {
     const tree = buildFolderTree(files, discoveredDirectories);
     setFolderTree(tree);
+    try {
+      window.dispatchEvent(new CustomEvent('app:folder-tree', { detail: { items: tree } }));
+      const active = files.find((f) => f.isActive);
+      if (active) {
+        window.dispatchEvent(new CustomEvent('app:active-file', { detail: { path: active.path } }));
+      }
+    } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, discoveredDirectories, expandedFolders]);
+
+  // Listen for sidebar actions (selection and file ops)
+  React.useEffect(() => {
+    const handleSelectFile = (e: Event) => {
+      const ce = e as CustomEvent<{ path?: string }>; const path = ce.detail?.path;
+      if (!path) return; const file = filesRef.current.find((f) => f.path === path);
+      if (file) selectFile(file.id);
+    };
+    const handleCreateFile = (e: Event) => {
+      const ce = e as CustomEvent<{ folderPath?: string; name?: string }>;
+      if (!ce.detail?.name) return;
+      void createNewFile(ce.detail.folderPath, ce.detail.name);
+    };
+    const handleCreateFolder = (e: Event) => {
+      const ce = e as CustomEvent<{ folderPath?: string }>;
+      const target = ce.detail?.folderPath;
+      if (!target) return;
+      (async () => {
+        const normalized = target.startsWith('/') ? target : `/${target}`;
+        try { if (webcontainer && isReady) { await createDirectory(normalized); } setExpandedFolders(prev => new Set([...prev, normalized])); } catch { }
+      })();
+    };
+    const handleDeleteFile = (e: Event) => {
+      const ce = e as CustomEvent<{ path?: string }>; const path = ce.detail?.path;
+      if (!path) return; const file = filesRef.current.find((f) => f.path === path);
+      if (file) void deleteFile(file.id);
+    };
+    const handleDeleteFolder = (e: Event) => {
+      const ce = e as CustomEvent<{ folderPath?: string }>; const folderPath = ce.detail?.folderPath;
+      if (folderPath) void deleteFolder(folderPath);
+    };
+    window.addEventListener('app:select-file', handleSelectFile);
+    window.addEventListener('app:create-file', handleCreateFile);
+    window.addEventListener('app:create-folder', handleCreateFolder);
+    window.addEventListener('app:delete-file', handleDeleteFile);
+    window.addEventListener('app:delete-folder', handleDeleteFolder);
+    return () => {
+      window.removeEventListener('app:select-file', handleSelectFile);
+      window.removeEventListener('app:create-file', handleCreateFile);
+      window.removeEventListener('app:create-folder', handleCreateFolder);
+      window.removeEventListener('app:delete-file', handleDeleteFile);
+      window.removeEventListener('app:delete-folder', handleDeleteFolder);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isReady, webcontainer]);
 
   // Folder management functions
   const toggleFolderExpansion = (folderPath: string) => {
@@ -320,10 +407,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
       const newWidth = containerRect.right - e.clientX;
       const minWidth = 240;
-      const leftWidth = showFileExplorer && leftSidebarRef.current
-        ? leftSidebarRef.current.getBoundingClientRect().width
-        : 0;
-      const maxWidth = Math.max(0, containerRect.width - leftWidth); // fill remaining space
+      // Keep at least some space for the main editor area
+      const minMainWidth = 320;
+      const maxWidth = Math.max(minWidth, containerRect.width - minMainWidth);
 
       setSidebarWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
     };
@@ -346,6 +432,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       document.removeEventListener("mouseup", handleMouseUp);
     };
   }, [isResizing]);
+
+  // Ensure sidebar never exceeds container on viewport resize
+  useEffect(() => {
+    const clampWidth = () => {
+      if (!sidebarRef.current) return;
+      const containerRect = sidebarRef.current.parentElement?.getBoundingClientRect();
+      if (!containerRect) return;
+      const minWidth = 240;
+      const minMainWidth = 320;
+      const maxWidth = Math.max(minWidth, containerRect.width - minMainWidth);
+      setSidebarWidth((prev) => Math.min(prev, maxWidth));
+    };
+    clampWidth();
+    window.addEventListener('resize', clampWidth);
+    return () => window.removeEventListener('resize', clampWidth);
+  }, []);
 
   const handleResizeStart = () => {
     setIsResizing(true);
@@ -575,7 +677,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return files;
   };
 
-  // Periodic sync FROM WebContainer TO local (every 5 seconds)
+  // Event-driven sync FROM WebContainer TO local (fs.watch)
   const syncFromWebContainer = async () => {
     if (!webcontainer || !isReady || syncingFromWebContainer.current) return;
 
@@ -685,23 +787,31 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   };
 
-  // Simple periodic sync: WebContainer -> local (every 5 seconds)
+  // Subscribe to WebContainer fs changes and debounce sync
   useEffect(() => {
     if (!webcontainer || !isReady) return;
 
-    // Initial sync after WebContainer is ready
+    // Initial sync shortly after ready
     const initialTimeout = setTimeout(() => {
       syncFromWebContainer();
-    }, 1000);
+    }, 500);
 
-    // Periodic sync every 5 seconds
-    const interval = setInterval(() => {
-      syncFromWebContainer();
-    }, 5000);
+    const debounceRef: { timer: NodeJS.Timeout | null } = { timer: null };
+    const unsubscribe = watchFileSystem?.((event, filename) => {
+      // Debounce bursty events
+      if (debounceRef.timer) clearTimeout(debounceRef.timer);
+      debounceRef.timer = setTimeout(() => {
+        // Skip syncing if the user just typed to avoid flicker
+        syncFromWebContainer();
+      }, 300);
+      // Optionally log
+      console.debug(`fs.watch: ${event} ${filename}`);
+    });
 
     return () => {
       clearTimeout(initialTimeout);
-      clearInterval(interval);
+      if (debounceRef.timer) clearTimeout(debounceRef.timer);
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webcontainer, isReady]);
@@ -828,29 +938,27 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const rollbackToCheckpoint = (checkpointId: string) => {
     const checkpoint = checkpoints.find((cp) => cp.id === checkpointId);
-    if (
-      checkpoint &&
-      window.confirm(
-        `Are you sure you want to rollback to this checkpoint? This will restore the editor state and delete all messages sent after this point.`
-      )
-    ) {
-      setFiles(checkpoint.files || []);
-      setChatHistory([...checkpoint.chatHistory]);
-      setPendingCode(null);
-      setResponse("");
-      setSuggestedCommands([]);
-      setCommandStatuses([]);
-      setCanShowCommands(false);
-      setQueuedSingleCommandIndex(null);
-      setIsExecutingCommands(false);
-
-      // Remove all checkpoints created after this one
-      setCheckpoints((prev) =>
-        prev.filter(
-          (cp) => new Date(cp.timestamp) <= new Date(checkpoint.timestamp)
-        )
-      );
-    }
+    if (!checkpoint) return;
+    openConfirm(
+      'Rollback to checkpoint?',
+      'This will restore the editor state and delete all messages sent after this point.',
+      () => {
+        setFiles(checkpoint.files || []);
+        setChatHistory([...checkpoint.chatHistory]);
+        setPendingCode(null);
+        setResponse("");
+        setSuggestedCommands([]);
+        setCommandStatuses([]);
+        setCanShowCommands(false);
+        setQueuedSingleCommandIndex(null);
+        setIsExecutingCommands(false);
+        setCheckpoints((prev) =>
+          prev.filter(
+            (cp) => new Date(cp.timestamp) <= new Date(checkpoint.timestamp)
+          )
+        );
+      }
+    );
   };
 
   const parseResponse = (fullResponse: string) => {
@@ -1524,8 +1632,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   // File management functions
-  const createNewFile = async (folderPath?: string) => {
-    const fileName = prompt("Enter file name:", "untitled.js");
+  const createNewFile = async (folderPath?: string, providedName?: string) => {
+    const fileName = providedName ?? prompt("Enter file name:", "untitled.js");
     if (!fileName) return;
 
     try {
@@ -1535,7 +1643,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       // Build full path - either in specified folder or root
       let fullPath: string;
       if (folderPath && folderPath !== '/') {
-        fullPath = `${folderPath}/${fileName}`;
+        fullPath = `${folderPath.replace(/\/$/, '')}/${fileName}`;
       } else {
         fullPath = `/${fileName}`;
       }
@@ -1575,20 +1683,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       alert("Cannot delete the last file");
       return;
     }
-
     const fileToDelete = files.find((f) => f.id === fileId);
     if (!fileToDelete) return;
-
-    if (confirm(`Delete ${fileToDelete.path}?`)) {
+    openConfirm(`Delete ${fileToDelete.path}?`, 'This action cannot be undone.', async () => {
       try {
-        // Delete from WebContainer filesystem using full path
         if (webcontainer && isReady) {
           await deleteFileFromWebContainer(fileToDelete.path);
         }
-
         setFiles((prev) => {
           const filtered = prev.filter((f) => f.id !== fileId);
-          // If we deleted the active file, make the first remaining file active
           if (fileToDelete.isActive && filtered.length > 0) {
             filtered[0].isActive = true;
           }
@@ -1598,15 +1701,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         console.error("Failed to delete file:", err);
         alert("Failed to delete file from filesystem");
       }
-    }
+    });
   };
 
   const deleteFolder = async (folderPath: string) => {
     const filesInFolder = files.filter(f => f.path.startsWith(folderPath + '/') || f.path === folderPath);
 
     if (filesInFolder.length === 0) {
-      // Empty folder
-      if (confirm(`Delete empty folder ${folderPath}?`)) {
+      openConfirm(`Delete empty folder ${folderPath}?`, '', async () => {
         try {
           if (webcontainer && isReady) {
             await deleteFileFromWebContainer(folderPath);
@@ -1620,26 +1722,21 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           console.error("Failed to delete folder:", err);
           alert("Failed to delete folder");
         }
-      }
+      });
     } else {
-      // Folder with files
-      if (confirm(`Delete folder ${folderPath} and all ${filesInFolder.length} files inside it?`)) {
+      openConfirm(`Delete folder ${folderPath}?`, `This will delete ${filesInFolder.length} file(s) inside.`, async () => {
         try {
           if (webcontainer && isReady) {
             await deleteFileFromWebContainer(folderPath);
           }
-
-          // Remove all files from this folder
           setFiles((prev) => {
             const filtered = prev.filter(f => !f.path.startsWith(folderPath + '/') && f.path !== folderPath);
-            // If we deleted the active file, make the first remaining file active
             const deletedActiveFile = filesInFolder.some(f => f.isActive);
             if (deletedActiveFile && filtered.length > 0) {
               filtered[0].isActive = true;
             }
             return filtered;
           });
-
           setExpandedFolders(prev => {
             const newSet = new Set(prev);
             newSet.delete(folderPath);
@@ -1649,7 +1746,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           console.error("Failed to delete folder:", err);
           alert("Failed to delete folder");
         }
-      }
+      });
     }
   };
 
@@ -1881,7 +1978,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   return (
-    <div className="h-screen w-screen flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
+    <div className="h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
       {/* File Explorer */}
       {showFileExplorer && (
         <div
@@ -1951,12 +2048,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       )}
 
       {/* Main Content Area */}
-      <div
-        className="flex-1 h-full flex flex-col overflow-hidden"
-        style={{
-          width: `calc(100vw - ${showFileExplorer ? `${leftSidebarWidth}px` : "0px"} - ${sidebarWidth}px)`,
-        }}
-      >
+      <div className="flex-1 h-full flex flex-col overflow-hidden min-w-0">
         {/* Editor Section */}
         <div
           className={`flex flex-col overflow-hidden ${showTerminal ? "flex-1" : "h-full"}`}
@@ -1973,16 +2065,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             }}
           >
             <div className="flex items-center gap-2">
-              {!showFileExplorer && (
-                <button
-                  onClick={() => setShowFileExplorer(true)}
-                  className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
-                  title="Show Explorer"
-                  style={{ color: "var(--sidebar-text)" }}
-                >
-                  📁
-                </button>
-              )}
+              {/* Explorer moved to layout sidebar */}
               <div
                 className="text-sm font-medium"
                 style={{ color: "var(--sidebar-text)" }}
@@ -1999,7 +2082,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               )}
               {syncingFromWebContainer.current && (
                 <div className="flex items-center gap-1 text-xs" style={{ color: "var(--sidebar-text-secondary)" }}>
-                  <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                   <span>Syncing...</span>
                 </div>
               )}
@@ -2008,14 +2091,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             <div className="flex items-center gap-2">
               {/* WebContainer status */}
               <div className="flex items-center gap-1">
-                <div
-                  className={`w-2 h-2 rounded-full ${isReady
-                    ? "bg-green-500"
-                    : error
-                      ? "bg-red-500"
-                      : "bg-yellow-500 animate-pulse"
-                    }`}
-                ></div>
+                <div className="w-4 h-4 flex items-center justify-center">
+                  {isReady ? (
+                    <div className="w-2 h-2 rounded-full bg-green-500"></div>
+                  ) : error ? (
+                    <div className="w-2 h-2 rounded-full bg-red-500"></div>
+                  ) : (
+                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                </div>
                 <span
                   className="text-xs cursor-help"
                   style={{ color: "var(--sidebar-text-secondary)" }}
@@ -2036,7 +2120,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </div>
 
               {/* Terminal toggle - always visible */}
-              <button
+              <Button
                 onClick={() => {
                   console.log(
                     "Terminal button clicked, current state:",
@@ -2044,16 +2128,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   );
                   setShowTerminal(!showTerminal);
                 }}
-                className={`px-2 py-1 text-xs rounded transition-colors flex items-center gap-1`}
-                style={{
-                  backgroundColor: showTerminal ? "#2563eb" : "var(--sidebar-button-bg)",
-                  color: showTerminal ? "#ffffff" : "var(--sidebar-text)",
-                  border: "1px solid var(--sidebar-border)",
-                }}
+                size="sm"
+                variant={showTerminal ? "default" : "outline"}
                 title="Toggle terminal"
+                className="flex items-center gap-1"
               >
-                💻 Terminal
-              </button>
+                <TerminalIcon className="size-4" />
+                Terminal
+              </Button>
 
 
             </div>
@@ -2166,55 +2248,33 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
           <div className="flex items-center gap-2">
             <ThemeSwitcher />
-            <button
-              onClick={handleNewChat}
-              className="px-2 py-1 text-xs bg-orange-600 text-white rounded hover:bg-orange-700 transition-colors"
-              title="Start new chat"
-            >
+            <Button onClick={handleNewChat} className="text-xs" variant="default">
               New Chat
-            </button>
+            </Button>
           </div>
         </div>
 
         {/* Tab Navigation */}
         <div className="flex-shrink-0 border-b" style={{ borderBottomColor: "var(--sidebar-border)" }}>
           <div className="flex">
-            <button
+            <Button
               onClick={() => setActiveSidebarTab('assistant')}
-              className={`flex-1 px-3 py-2 text-sm font-medium border-b-2 transition-colors ${activeSidebarTab === 'assistant'
-                ? 'border-blue-500'
-                : 'border-transparent hover:border-gray-300'
-                }`}
-              style={{
-                color: activeSidebarTab === 'assistant'
-                  ? 'var(--sidebar-text)'
-                  : 'var(--sidebar-text-secondary)',
-                backgroundColor: activeSidebarTab === 'assistant'
-                  ? 'var(--sidebar-header-bg)'
-                  : 'transparent'
-              }}
+              variant="ghost"
+              className={`flex-1 justify-center border-b-2 rounded-none ${activeSidebarTab === 'assistant' ? 'border-blue-500' : 'border-transparent'}`}
             >
-              💬 Baby Cursor
-            </button>
-            <button
+              <Image src="/icon.svg" alt="Baby Cursor" width={16} height={16} className="h-4 w-4 mr-2 inline-block align-[-2px]" />
+              Baby Cursor
+            </Button>
+            <Button
               onClick={() => setActiveSidebarTab('preview')}
               disabled={!serverUrl}
-              className={`flex-1 px-3 py-2 text-sm font-medium border-b-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${activeSidebarTab === 'preview'
-                ? 'border-blue-500'
-                : 'border-transparent hover:border-gray-300'
-                }`}
-              style={{
-                color: activeSidebarTab === 'preview' && serverUrl
-                  ? 'var(--sidebar-text)'
-                  : 'var(--sidebar-text-secondary)',
-                backgroundColor: activeSidebarTab === 'preview'
-                  ? 'var(--sidebar-header-bg)'
-                  : 'transparent'
-              }}
+              variant="ghost"
+              className={`flex-1 justify-center border-b-2 rounded-none disabled:opacity-50 disabled:cursor-not-allowed ${activeSidebarTab === 'preview' ? 'border-blue-500' : 'border-transparent'}`}
               title={!serverUrl ? 'No server running' : 'View live preview'}
             >
-              🌐 Preview {!serverUrl && '(disabled)'}
-            </button>
+              <Eye className="h-4 w-4 mr-2" />
+              Preview {!serverUrl && '(disabled)'}
+            </Button>
           </div>
         </div>
 
@@ -2280,27 +2340,35 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             </div>
                             <div className="relative">
                               <div className="rounded-lg border p-3" style={{ backgroundColor: "var(--sidebar-message-bg)", borderColor: "var(--sidebar-border)" }}>
-                                <div className="text-sm" style={{ color: "var(--sidebar-text)" }}>
-                                  {message.content}
+                                <div className="flex items-center gap-2">
+                                  <div className="text-sm flex-1" style={{ color: "var(--sidebar-text)" }}>
+                                    {message.content}
+                                  </div>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        onClick={() => {
+                                          const checkpoint = checkpoints.find((cp) =>
+                                            cp.description.includes(
+                                              message.content.slice(0, 50)
+                                            )
+                                          );
+                                          if (checkpoint) {
+                                            rollbackToCheckpoint(checkpoint.id);
+                                          }
+                                        }}
+                                        variant="outline"
+                                        size="sm"
+                                      >
+                                        <Undo2 className="h-3.5 w-3.5" />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>
+                                      Restore checkpoint
+                                    </TooltipContent>
+                                  </Tooltip>
                                 </div>
                               </div>
-                              <button
-                                onClick={() => {
-                                  const checkpoint = checkpoints.find((cp) =>
-                                    cp.description.includes(
-                                      message.content.slice(0, 50)
-                                    )
-                                  );
-                                  if (checkpoint) {
-                                    rollbackToCheckpoint(checkpoint.id);
-                                  }
-                                }}
-                                className="absolute -bottom-3 -right-1 sidebar-button px-1 py-1 text-xs rounded opacity-80 hover:opacity-100 transition-all border"
-                                style={{ borderColor: "var(--sidebar-border)" }}
-                                title="Restore to this point and load message in instructions"
-                              >
-                                Restore
-                              </button>
                             </div>
                           </div>
                         ) : (
@@ -2329,7 +2397,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   {(isLoading || isAgentIterating) && (
                     <div className="flex flex-col mb-2">
                       <div className="flex items-center gap-2 mb-2">
-                        <div className="w-2 h-2 bg-yellow-500 rounded-full animate-pulse"></div>
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
                         <span className="text-xs font-medium" style={{ color: "var(--sidebar-text)" }}>
                           Baby Cursor
                         </span>
@@ -2371,14 +2439,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Suggested by baby cursor</span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => setSuggestedCommands([])}
-                            className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
-                          >
-                            <span className="text-red-500">✗</span>
+                          <Button variant="outline" size="sm" onClick={() => setSuggestedCommands([])}>
                             Reject
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             onClick={() => {
                               if (!isReady) {
                                 setShouldRunCommandsWhenReady(true);
@@ -2388,11 +2452,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                               }
                             }}
                             disabled={isExecutingCommands}
-                            className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                            size="sm"
                           >
-                            <span className="text-green-500">✓</span>
                             {isExecutingCommands ? 'Running…' : (isReady ? 'Accept & Run' : 'Accept & Queue')}
-                          </button>
+                          </Button>
                         </div>
                       </div>
                       <div className="space-y-2">
@@ -2407,25 +2470,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           >
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <div className="flex items-center gap-2">
-                                {commandStatuses[idx] === 'running' && <span title="Running" className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></span>}
+                                {commandStatuses[idx] === 'running' && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
                                 {commandStatuses[idx] === 'done' && <span title="Done" className="w-2 h-2 rounded-full bg-green-500"></span>}
                                 {commandStatuses[idx] === 'error' && <span title="Error" className="w-2 h-2 rounded-full bg-red-500"></span>}
                                 {(!commandStatuses[idx] || commandStatuses[idx] === 'pending') && <span title="Pending" className="w-2 h-2 rounded-full bg-gray-400"></span>}
                                 <div className="text-xs text-gray-600 dark:text-[#9a9a9a]">{c.label}</div>
                               </div>
-                              <button
+                              <Button
                                 onClick={() => runSingleCommand(idx)}
                                 disabled={isExecutingCommands || commandStatuses[idx] === 'running'}
-                                className="ml-2 text-[10px] px-2 py-0.5 rounded border hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                                style={{
-                                  backgroundColor: theme === 'dark' ? '#2a2a2a' : '#ffffff',
-                                  borderColor: theme === 'dark' ? '#4e4e4e' : '#d1d5db',
-                                  color: theme === 'dark' ? '#bdbdbd' : '#374151',
-                                }}
+                                variant="outline"
+                                size="sm"
+                                className="ml-2 text-[10px]"
                                 title="Run this command"
                               >
                                 Run
-                              </button>
+                              </Button>
                             </div>
                             <pre className="text-xs overflow-x-auto"><code style={{ fontFamily: 'var(--font-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace' }}>{c.command}</code></pre>
                           </div>
@@ -2480,20 +2540,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   {/* Accept/Reject buttons - Show when there's pending code and response type is generation */}
                   {pendingCode && responseType === "generation" && (
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={handleAcceptCode}
-                        className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
-                      >
-                        <span className="text-green-500">✓</span>
-                        Accept
-                      </button>
-                      <button
-                        onClick={handleUndoCode}
-                        className="sidebar-button px-2 py-1 text-xs rounded transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
-                      >
-                        <span className="text-red-500">✗</span>
-                        Reject
-                      </button>
+                      <Button size="sm" onClick={handleAcceptCode}>Accept</Button>
+                      <Button size="sm" variant="outline" onClick={handleUndoCode}>Reject</Button>
                     </div>
                   )}
                 </div>
@@ -2511,22 +2559,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   style={{ borderTopColor: "var(--sidebar-border)" }}
                 >
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => handleSubmit()}
-                      disabled={!instruction.trim() || isLoading}
-                      className="sidebar-button px-3 py-1 text-xs rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
+                    <Button onClick={() => handleSubmit()} disabled={!instruction.trim() || isLoading} size="sm">
                       {isLoading ? "Generating..." : "Apply"}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       onClick={() => {
                         setInstruction("");
                         setResponse("");
                       }}
-                      className="sidebar-button px-3 py-1 text-xs rounded transition-colors"
+                      variant="outline"
+                      size="sm"
                     >
                       Cancel
-                    </button>
+                    </Button>
                     <div className="flex items-center gap-1">
                       <span
                         className="text-xs"
@@ -2534,13 +2579,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       >
                         Model:
                       </span>
-                      <select
-                        value={selectedModel}
-                        onChange={(e) => setSelectedModel(e.target.value)}
-                        className="sidebar-button px-2 py-1 text-xs rounded border transition-colors outline-none"
-                      >
-                        <option value="gpt-oss-120b">gpt-oss-120b</option>
-                      </select>
+                      <Select value={selectedModel} onValueChange={(v) => setSelectedModel(v)}>
+                        <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="gpt-oss-120b">gpt-oss-120b</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                   <div
@@ -2557,51 +2603,50 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
         {/* Preview Tab Content */}
         {activeSidebarTab === 'preview' && serverUrl && (
-          <div className="flex-1 flex flex-col">
-            <div className="p-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span
-                    className="text-sm font-medium"
-                    style={{ color: "var(--sidebar-text)" }}
-                  >
-                    Live Preview
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => {
-                      const iframe = document.querySelector('iframe[title="Server Preview"]') as HTMLIFrameElement;
-                      if (iframe) {
-                        iframe.src = iframe.src;
-                      }
-                    }}
-                    className="text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-                    title="Refresh preview"
-                  >
-                    🔄 Refresh
-                  </button>
-
-                </div>
-              </div>
-              <div className="relative">
-                <iframe
-                  src={serverUrl}
-                  className="w-full border rounded"
-                  style={{
-                    borderColor: "var(--sidebar-border)",
-                    height: "calc(100vh - 200px)" // Take most of the available height
+          <div className="flex-1 flex flex-col min-h-0 p-4">
+            <WebPreview defaultUrl={serverUrl} className="flex-1 min-h-0">
+              <WebPreviewNavigation>
+                <WebPreviewUrl placeholder="" />
+                <WebPreviewNavigationButton
+                  tooltip="Refresh preview"
+                  onClick={() => {
+                    const iframe = document.querySelector('iframe[title=\"Preview\"]') as HTMLIFrameElement | null;
+                    if (iframe) iframe.src = iframe.src;
                   }}
-                  title="Server Preview"
-                  sandbox="allow-scripts allow-same-origin"
-                />
-              </div>
-            </div>
+                >
+                  <RotateCw className="h-4 w-4" />
+                </WebPreviewNavigationButton>
+              </WebPreviewNavigation>
+              <WebPreviewBody className="border-t" />
+              <WebPreviewConsole />
+            </WebPreview>
           </div>
         )}
 
       </div>
+      <AlertDialog open={!!confirmDialog?.open}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmDialog?.title}</AlertDialogTitle>
+            {confirmDialog?.description && (
+              <AlertDialogDescription>
+                {confirmDialog.description}
+              </AlertDialogDescription>
+            )}
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setConfirmDialog(null)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                confirmDialog?.onConfirm?.();
+                setConfirmDialog(null);
+              }}
+            >
+              Confirm
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

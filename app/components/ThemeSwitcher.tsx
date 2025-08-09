@@ -1,14 +1,16 @@
 "use client";
 
 import { useTheme } from "../contexts/ThemeContext";
+import { Button } from "@/components/ui/button";
 
 export default function ThemeSwitcher() {
   const { theme, toggleTheme } = useTheme();
 
   return (
-    <button
+    <Button
       onClick={toggleTheme}
-      className="sidebar-button p-2 rounded-lg transition-colors border"
+      variant="outline"
+      size="icon"
       title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
       aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
     >
@@ -40,6 +42,6 @@ export default function ThemeSwitcher() {
           <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
         </svg>
       )}
-    </button>
+    </Button>
   );
 }
