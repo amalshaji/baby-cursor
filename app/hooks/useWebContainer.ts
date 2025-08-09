@@ -38,7 +38,7 @@ interface UseWebContainerReturn {
   listDirectory: (path?: string) => Promise<FileSystemEntry[]>;
   deleteFile: (path: string) => Promise<void>;
   createDirectory: (path: string) => Promise<void>;
-  watchFileSystem: (callback: (entries: FileSystemEntry[]) => void) => void;
+  watchFileSystem: (listener: (event: 'rename' | 'change', filename: string) => void) => () => void;
   installDependencies: () => Promise<void>;
 }
 
@@ -52,7 +52,9 @@ let globalServerUrl: string | null = null;
 let globalServerReadyCount = 0;
 // Removed unused globalCurrentProcess variable
 let globalOutputCallback: ((data: string) => void) | null = null;
-let globalFileSystemCallback: ((entries: FileSystemEntry[]) => void) | null = null;
+type FsEventListener = (event: 'rename' | 'change', filename: string) => void;
+let globalFileSystemCallback: FsEventListener | null = null;
+let globalFsWatcher: { close(): void } | null = null;
 let isBooting = false;
 let bootPromise: Promise<WebContainer> | null = null;
 
@@ -306,11 +308,10 @@ export function useWebContainer(): UseWebContainerReturn {
     try {
       await globalWebContainer.fs.writeFile(path, content);
 
-      // Notify filesystem watchers after successful write
+      // Optimistic notify filesystem watchers after successful write
       if (globalFileSystemCallback) {
         try {
-          const entries = await listDirectory('/');
-          globalFileSystemCallback(entries);
+          globalFileSystemCallback('change', path);
         } catch (err) {
           console.warn('Failed to notify filesystem watcher:', err);
         }
@@ -393,8 +394,7 @@ export function useWebContainer(): UseWebContainerReturn {
 
       // Notify filesystem watchers
       if (globalFileSystemCallback) {
-        const entries = await listDirectory('/');
-        globalFileSystemCallback(entries);
+        globalFileSystemCallback('rename', path);
       }
     } catch (error) {
       console.error('Failed to delete file:', error);
@@ -412,8 +412,7 @@ export function useWebContainer(): UseWebContainerReturn {
 
       // Notify filesystem watchers
       if (globalFileSystemCallback) {
-        const entries = await listDirectory('/');
-        globalFileSystemCallback(entries);
+        globalFileSystemCallback('change', path);
       }
     } catch (err) {
       console.error('Failed to create directory:', err);
@@ -421,8 +420,49 @@ export function useWebContainer(): UseWebContainerReturn {
     }
   };
 
-  const watchFileSystem = (callback: (entries: FileSystemEntry[]) => void) => {
-    globalFileSystemCallback = callback;
+  const watchFileSystem = (listener: FsEventListener) => {
+    globalFileSystemCallback = listener;
+    if (!globalWebContainer || !globalIsReady) {
+      return () => {
+        // no-op unsubscribe when not ready
+      };
+    }
+    // Close any existing watcher to avoid duplicates
+    try {
+      if (globalFsWatcher) {
+        globalFsWatcher.close();
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      // Recursive watch from root
+      globalFsWatcher = globalWebContainer.fs.watch('/', { recursive: true }, (event, filename) => {
+        const name = typeof filename === 'string'
+          ? filename
+          : new TextDecoder('utf8').decode(filename as unknown as Uint8Array);
+        if (globalFileSystemCallback) {
+          globalFileSystemCallback(event, name);
+        }
+      });
+    } catch (err) {
+      console.error('Failed to start WebContainer fs.watch:', err);
+    }
+
+    return () => {
+      try {
+        if (globalFsWatcher) {
+          globalFsWatcher.close();
+          globalFsWatcher = null;
+        }
+      } catch {
+        // ignore
+      }
+      if (globalFileSystemCallback === listener) {
+        globalFileSystemCallback = null;
+      }
+    };
   };
 
   const installDependencies = async (): Promise<void> => {

@@ -204,6 +204,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     listDirectory,
     deleteFile: deleteFileFromWebContainer,
     createDirectory,
+    watchFileSystem,
   } = useWebContainer();
 
   // Utility function to build folder tree from files and discovered directories
@@ -676,7 +677,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return files;
   };
 
-  // Periodic sync FROM WebContainer TO local (every 5 seconds)
+  // Event-driven sync FROM WebContainer TO local (fs.watch)
   const syncFromWebContainer = async () => {
     if (!webcontainer || !isReady || syncingFromWebContainer.current) return;
 
@@ -786,23 +787,31 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   };
 
-  // Simple periodic sync: WebContainer -> local (every 5 seconds)
+  // Subscribe to WebContainer fs changes and debounce sync
   useEffect(() => {
     if (!webcontainer || !isReady) return;
 
-    // Initial sync after WebContainer is ready
+    // Initial sync shortly after ready
     const initialTimeout = setTimeout(() => {
       syncFromWebContainer();
-    }, 1000);
+    }, 500);
 
-    // Periodic sync every 5 seconds
-    const interval = setInterval(() => {
-      syncFromWebContainer();
-    }, 5000);
+    const debounceRef: { timer: NodeJS.Timeout | null } = { timer: null };
+    const unsubscribe = watchFileSystem?.((event, filename) => {
+      // Debounce bursty events
+      if (debounceRef.timer) clearTimeout(debounceRef.timer);
+      debounceRef.timer = setTimeout(() => {
+        // Skip syncing if the user just typed to avoid flicker
+        syncFromWebContainer();
+      }, 300);
+      // Optionally log
+      console.debug(`fs.watch: ${event} ${filename}`);
+    });
 
     return () => {
       clearTimeout(initialTimeout);
-      clearInterval(interval);
+      if (debounceRef.timer) clearTimeout(debounceRef.timer);
+      if (typeof unsubscribe === 'function') unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webcontainer, isReady]);
