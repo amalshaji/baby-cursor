@@ -11,7 +11,7 @@ const Mention = React.forwardRef<
     data-slot="mention"
     ref={ref}
     className={cn(
-      "**:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50",
+      "**:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-600 dark:**:data-tag:text-blue-100",
       className,
     )}
     {...props}
