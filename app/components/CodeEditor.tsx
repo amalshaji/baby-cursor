@@ -2,7 +2,6 @@
 
 import { Editor, DiffEditor } from "@monaco-editor/react";
 import React, { useState, useRef, useCallback, forwardRef, useImperativeHandle } from "react";
-// @ts-ignore
 import type { editor } from "monaco-editor";
 import { useTheme } from "../contexts/ThemeContext";
 

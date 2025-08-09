@@ -15,7 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import * as Mention from "@diceui/mention";
 import { Eye, LoaderCircle, Mic, MicOff, RotateCw, Square, TerminalIcon, Undo2, Zap } from "lucide-react";
 import Image from "next/image";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
@@ -119,6 +119,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [response, setResponse] = useState("");
   // File mention data for instructions textarea
   const [mentionData, setMentionData] = useState<Array<{ id: string; name: string }>>([]);
+  // Key to force Mention component reset
+  const [mentionResetKey, setMentionResetKey] = useState(0);
   const [suggestedCommands, setSuggestedCommands] = useState<SuggestedCommand[]>([]);
   const [canShowCommands, setCanShowCommands] = useState<boolean>(false);
   const [isExecutingCommands, setIsExecutingCommands] = useState(false);
@@ -126,7 +128,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [pendingSummary, setPendingSummary] = useState<string | null>(null);
 
   // Helper function to show pending summary
-  const showPendingSummary = () => {
+  const showPendingSummary = useCallback(() => {
     if (pendingSummary) {
       const summaryMessage: ChatMessage = {
         id: `summary-${Date.now()}`,
@@ -138,7 +140,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setChatHistory((prev) => [...prev, summaryMessage]);
       setPendingSummary(null);
     }
-  };
+  }, [pendingSummary]);
   const [commandStatuses, setCommandStatuses] = useState<('pending' | 'running' | 'done' | 'error')[]>([]);
   const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<number | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
@@ -886,7 +888,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setCheckpoints([initialCheckpoint]);
       }, 100);
     }
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Only run on mount - files is captured in closure
 
   // Save checkpoints to localStorage whenever they change
   useEffect(() => {
@@ -1099,6 +1102,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     setChatHistory((prev) => [...prev, userMessage]);
     setInstruction("");
+    // Reset the Mention component to clear its internal state
+    setMentionResetKey(prev => prev + 1);
     // Manually clear the textarea
     if (instructionRef.current) {
       instructionRef.current.value = "";
@@ -2420,6 +2425,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 <div className="flex items-start gap-3 mb-2">
                   <div className="flex-1">
                     <Mention.Root
+                      key={mentionResetKey}
                       className="w-full **:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50"
                       onInputValueChange={(value) => {
                         setInstruction(value);
@@ -2450,9 +2456,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     </Mention.Root>
                   </div>
                   {(pendingCode || pendingFileUpdates.length > 0) && responseType === "generation" && (
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" onClick={handleAcceptCode}>Accept</Button>
-                      <Button size="sm" variant="outline" onClick={handleUndoCode}>Reject</Button>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="sm" onClick={handleAcceptCode} className="h-6 px-2 text-xs">Accept</Button>
+                      <Button size="sm" variant="outline" onClick={handleUndoCode} className="h-6 px-2 text-xs">Reject</Button>
                     </div>
                   )}
                 </div>

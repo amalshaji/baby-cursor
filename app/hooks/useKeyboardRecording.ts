@@ -83,7 +83,7 @@ export function useKeyboardRecording({
         } finally {
             isRecordingRef.current = false;
         }
-    }, [shortcutKey, requireShift, stopRecording, onTranscriptionComplete]);
+    }, [shortcutKey, stopRecording, onTranscriptionComplete]);
 
     // Handle window blur to prevent stuck recording
     const handleWindowBlur = useCallback(() => {

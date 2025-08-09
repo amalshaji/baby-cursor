@@ -100,8 +100,8 @@ export default function SpeechRecordingButton({
                 }}>
                     <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
                     <WaveformVisualizer
-                        audioLevel={currentState.audioLevel}
                         isRecording={isRecording}
+                        waveformData={currentState.waveformData}
                         className="flex-1"
                     />
                     <span className="text-xs text-gray-500 min-w-[40px]">
