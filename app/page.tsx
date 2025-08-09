@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
-import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2 } from "lucide-react";
+import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2, Zap } from "lucide-react";
 import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
 
@@ -1168,12 +1168,24 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     );
                   }
                 } else if (type === "explanation" || type === "unsupported") {
-                  // Only change to explanation if no pending code or if user wants explanation/unsupported
-                  if (!pendingCode) {
-                    setResponseType(type === "unsupported" ? "explanation" : "explanation");
+                  // Skip diff/commands and show summary immediately
+                  setPendingCode(null);
+                  setPendingFileUpdates([]);
+                  setSuggestedCommands([]);
+                  setCanShowCommands(false);
+                  setResponseType("explanation");
+                  if (explanation) {
+                    const summaryMessage: ChatMessage = {
+                      id: `summary-${Date.now()}`,
+                      type: "assistant",
+                      content: explanation,
+                      timestamp: new Date(),
+                      assistantType: 'summary',
+                    };
+                    setChatHistory((prev) => [...prev, summaryMessage]);
                   }
                 }
-                if (filesUpdates && filesUpdates.length > 0) {
+                if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
                   // Store file updates as pending for user approval
                   setPendingFileUpdates(filesUpdates);
                   setResponseType("generation");
@@ -1212,16 +1224,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     setChatHistory((prev) => [...prev, activityMessage]);
                   }
                 }
-                // Store commands but don't show them yet - they'll be shown after iterations
-                setSuggestedCommands(commands || []);
+                // Store commands only for generation
+                setSuggestedCommands(type === "generation" ? (commands || []) : []);
 
-                // Store summary to show later after commands are handled
-                if (explanation) {
+                // For generation, keep summary to show after commands; for explanation, summary already shown
+                if (type === "generation" && explanation) {
                   setPendingSummary(explanation);
                 }
 
-                // Show commands if any exist
-                if (commands && commands.length > 0) {
+                // Show commands only for generation
+                if (type === "generation" && commands && commands.length > 0) {
                   const commandsActivity: AgentActivity = {
                     id: `commands-${Date.now()}`,
                     type: 'commands',
@@ -1243,7 +1255,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   };
                   setChatHistory((prev) => [...prev, commandsMessage]);
                 }
-                setCanShowCommands(true);
+                setCanShowCommands(type === "generation");
                 return;
               }
               try {
@@ -2277,6 +2289,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                           borderColor: "var(--sidebar-border)"
                                         }}>
                                           <Badge variant="outline" className="gap-1.5">
+                                            <Zap className="h-3 w-3" />
                                             <span>Commands</span>
                                           </Badge>
                                         </div>

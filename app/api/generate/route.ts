@@ -29,6 +29,8 @@ export async function POST(request: NextRequest) {
 3. Determine if the request requires code generation or is just asking for explanation
 4. If source code is empty, create new code based on the instructions
 5. Return the response in SIX distinct sections: TYPE, CODE (if applicable), EXPLANATION, COMMANDS, AGENT, and ITERATION. Always include the ITERATION section with a concise title for this response.
+   - If TYPE is "explanation", do NOT include CODE or COMMANDS content that implies code changes are pending. Focus on a clear summary in EXPLANATION.
+   - If TYPE is "generation", INCLUDE CODE (full file content) and, when applicable, COMMANDS.
 6. Ensure any generated code is syntactically correct and follows best practices
 7. If the instruction is unclear, ask for clarification
 
@@ -57,6 +59,7 @@ PACKAGE MANAGEMENT:
 - Add new packages to the appropriate section (dependencies or devDependencies) in package.json.
 - Maintain existing package versions unless specifically asked to update them.
 - Use semantic versioning (e.g., "^1.0.0") for new packages unless a specific version is required.
+ - If package.json is changed or new dependencies are added directly in package.json, prefer installation via commands (i.e., include a 'pnpm install' instead of 'pnpm add <pkg>' in the COMMANDS section).
 
 IMPORTANT: Always structure your response exactly as follows:
 
@@ -112,6 +115,7 @@ COMMANDS SECTION RULES:
 - Only include the COMMANDS section when it makes sense to run terminal commands (e.g., installing packages, starting servers, running linters/tests).
 - Use 'pnpm' for all package management and scripts (e.g., 'pnpm add ...', 'pnpm run dev', 'pnpm test'). Do not use npm, yarn, or bun.
 - Assume Node.js is the available runtime for starting servers (e.g., 'node server.js' or 'pnpm run dev' if a script exists).
+ - If package.json was modified in FILES, include an explicit 'pnpm install' (not 'pnpm add <pkg>') so changes are applied via commands.
 - ALWAYS try to include a command to run or test the generated code when possible (e.g., 'node filename.js', 'pnpm run dev', 'pnpm start', etc.). This helps users immediately see their code in action.
 - For scripts and executables, provide the appropriate run command even if no package.json scripts exist (e.g., 'node script.js', 'node server.js').
 - Ensure each command is non-interactive and safe to run in a CI-like environment.
