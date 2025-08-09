@@ -1585,8 +1585,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const handleTranscriptionComplete = (transcribedText: string) => {
-    // Append the transcribed text to current instruction
-    const currentText = instruction.trim();
+    // Get the actual current text from the textarea element, not React state
+    // This handles cases where user manually deleted text that hasn't synced to state yet
+    const currentText = instructionRef.current?.value?.trim() || '';
     const newInstruction = currentText
       ? `${currentText} ${transcribedText}`
       : transcribedText;
