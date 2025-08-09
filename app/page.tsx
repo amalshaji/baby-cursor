@@ -25,7 +25,7 @@ import * as Mention from "@diceui/mention";
 import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2, FileEdit, Search, Zap, FileText } from "lucide-react";
 import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
-import type { MonacoMarker } from "./components/CodeEditor";
+
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
 import Terminal from "./components/Terminal";
@@ -57,6 +57,7 @@ interface AgentActivity {
   id: string;
   type: 'file_edit' | 'file_lint' | 'commands' | 'summary';
   timestamp: Date;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: any;
 }
 
@@ -82,11 +83,7 @@ interface CommandsActivity {
   status: 'pending' | 'accepted' | 'rejected';
 }
 
-interface SummaryActivity {
-  type: 'summary';
-  content: string;
-  status: 'completed';
-}
+
 
 
 interface File {
@@ -212,7 +209,7 @@ function ActivityPill({ activity }: { activity: AgentActivity }) {
     const data = activity.data as FileLintActivity;
     return (
       <div className="inline-flex items-center gap-2">
-        <Badge variant={getStatusVariant(data.status) as any} className="gap-1.5">
+        <Badge variant={getStatusVariant(data.status) as "default" | "success" | "error" | "warning"} className="gap-1.5">
           {getIcon(activity.type)}
           <span>{data.fileName}</span>
           {data.errorCount > 0 && (
@@ -229,7 +226,7 @@ function ActivityPill({ activity }: { activity: AgentActivity }) {
     const data = activity.data as CommandsActivity;
     return (
       <div className="inline-flex items-center gap-2">
-        <Badge variant={getStatusVariant(data.status) as any} className="gap-1.5">
+        <Badge variant={getStatusVariant(data.status) as "default" | "success" | "error" | "warning"} className="gap-1.5">
           {getIcon(activity.type)}
           <span>Commands</span>
         </Badge>
@@ -371,7 +368,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     command: string;
     output: string;
   } | null>(null);
-  const [lastCommandOutput, setLastCommandOutput] = useState<string>('');
+
   const openConfirm = (
     title: string,
     description: string,
@@ -1224,8 +1221,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             ? parsedFiles.files
             : [];
         filesUpdates = arr
-          .filter((f: any) => f && typeof f.path === 'string' && typeof f.content === 'string')
-          .map((f: any) => ({ path: f.path, content: f.content }));
+          .filter((f: { path?: unknown; content?: unknown }) => f && typeof f.path === 'string' && typeof f.content === 'string')
+          .map((f: { path: string; content: string }) => ({ path: f.path, content: f.content }));
       } catch {
         // ignore JSON parse errors for files
       }
@@ -1252,36 +1249,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return { type, code, explanation, commands, files: filesUpdates };
   };
 
-  const extractExplanationFromStream = (streamResponse: string) => {
-    // Look for explanation section in the streaming response
-    const explanationMatch = streamResponse.match(
-      /## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/
-    );
-    if (explanationMatch) {
-      return explanationMatch[1].trim();
-    }
 
-    // If no explanation section found yet, check if we're still in the explanation part
-    // by looking for content after the last ## EXPLANATION marker
-    const lastExplanationIndex = streamResponse.lastIndexOf("## EXPLANATION");
-    if (lastExplanationIndex !== -1) {
-      const afterExplanation = streamResponse
-        .substring(lastExplanationIndex + 14)
-        .trim();
-      // Don't show if we've hit another section
-      if (
-        afterExplanation &&
-        !afterExplanation.includes("## TYPE") &&
-        !afterExplanation.includes("## CODE")
-      ) {
-        return afterExplanation;
-      }
-    }
 
-    return "";
-  };
-
-  const runSuggestedCommands = async () => {
+  const runSuggestedCommands = React.useCallback(async () => {
     if (!suggestedCommands.length) return;
     if (!webcontainer || !isReady) return; // defer via effect
 
@@ -1319,7 +1289,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       });
       if (result.failedIndex !== null) {
         const failedCommand = commands[result.failedIndex];
-        setLastCommandOutput(commandOutput);
+
         setErrorDialog({
           open: true,
           title: "Command Failed",
@@ -1335,7 +1305,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       // Show pending summary after commands are executed
       showPendingSummary();
     }
-  };
+  }, [suggestedCommands, webcontainer, isReady, runCommandsSequentially, showPendingSummary]);
 
 
   // Keep statuses in sync with command list length
@@ -1346,7 +1316,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     });
   }, [suggestedCommands]);
 
-  const runSingleCommand = async (index: number) => {
+  const runSingleCommand = React.useCallback(async (index: number) => {
     if (!suggestedCommands[index]) return;
     if (!webcontainer || !isReady) {
       setQueuedSingleCommandIndex(index);
@@ -1363,7 +1333,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setCommandStatuses(prev => prev.map((s, idx) => idx === index ? 'error' : s));
       console.error('Failed to run command:', e);
     }
-  };
+  }, [suggestedCommands, webcontainer, isReady, runCommandAndWait]);
 
   useEffect(() => {
     if (queuedSingleCommandIndex !== null && isReady) {
@@ -1371,7 +1341,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setQueuedSingleCommandIndex(null);
       void runSingleCommand(idx);
     }
-  }, [queuedSingleCommandIndex, isReady]);
+  }, [queuedSingleCommandIndex, isReady, runSingleCommand]);
 
   // If user accepted while runtime wasn't ready, run once it becomes ready
   useEffect(() => {
@@ -1379,7 +1349,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setShouldRunCommandsWhenReady(false);
       void runSuggestedCommands();
     }
-  }, [shouldRunCommandsWhenReady, isReady]);
+  }, [shouldRunCommandsWhenReady, isReady, runSuggestedCommands]);
 
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
@@ -2548,7 +2518,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   {chatHistory.map((message, idx) => {
                     const prev = chatHistory[idx - 1];
                     const showHeader = message.type === 'user' || !prev || prev.type === 'user';
-                    let contentForRender = message.content;
+                    const contentForRender = message.content;
                     return (
                       <div key={message.id} className="flex flex-col">
                         {message.type === "user" ? (
