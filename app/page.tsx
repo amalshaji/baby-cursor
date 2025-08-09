@@ -1,16 +1,7 @@
 "use client";
 
 import { WebPreview, WebPreviewBody, WebPreviewConsole, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl } from "@/components/ai-elements/web-preview";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from "@/components/ui/alert-dialog";
+// dialogs moved into components/dialogs
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,232 +13,27 @@ import {
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
-import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2, FileEdit, Search, Zap, FileText } from "lucide-react";
+import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2 } from "lucide-react";
 import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
-import Terminal from "./components/Terminal";
+import TerminalPane from "./components/TerminalPane";
 import ThemeSwitcher from "./components/ThemeSwitcher";
 import { useTheme } from "./contexts/ThemeContext";
 import { useWebContainer } from "./hooks/useWebContainer";
+import ActivityPill from "./components/ActivityPill";
+import FolderTree from "./components/FolderTree";
+import ConfirmDialog, { type ConfirmState } from "./components/dialogs/ConfirmDialog";
+import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
+import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileLintActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
+import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
+import { parseResponse } from "./lib/parse-response";
 
-interface ChatMessage {
-  id: string;
-  type: "user" | "assistant";
-  content: string;
-  timestamp: Date;
-  assistantType?: 'summary' | 'activity';
-  activities?: AgentActivity[];
-}
+// moved to ./lib/editor-utils
 
-interface SuggestedCommand {
-  label: string;
-  command: string;
-}
-
-
-interface FileUpdate {
-  path: string;
-  content: string;
-}
-
-interface AgentActivity {
-  id: string;
-  type: 'file_edit' | 'file_lint' | 'commands' | 'summary';
-  timestamp: Date;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  data: any;
-}
-
-interface FileEditActivity {
-  type: 'file_edit';
-  filePath: string;
-  fileName: string;
-  diffCount: { added: number; removed: number };
-  status: 'pending' | 'completed' | 'error';
-}
-
-interface FileLintActivity {
-  type: 'file_lint';
-  filePath: string;
-  fileName: string;
-  errorCount: number;
-  status: 'pending' | 'completed' | 'error';
-}
-
-interface CommandsActivity {
-  type: 'commands';
-  commands: SuggestedCommand[];
-  status: 'pending' | 'accepted' | 'rejected';
-}
-
-
-
-
-interface File {
-  id: string;
-  name: string;
-  content: string;
-  language: string;
-  isActive: boolean;
-  timestamp: Date;
-  path: string; // Full path including folders (e.g., "/src/components/Button.tsx")
-  lastAcceptedContent?: string; // Tracks last accepted content for reliable rollback
-}
-
-interface FolderTreeItem {
-  name: string;
-  path: string;
-  type: 'file' | 'folder';
-  isExpanded?: boolean;
-  children?: FolderTreeItem[];
-  file?: File; // Reference to actual file data if type is 'file'
-}
-
-interface Checkpoint {
-  id: string;
-  files: File[];
-  chatHistory: ChatMessage[];
-  timestamp: Date;
-  description: string;
-}
-
-// Extract files mentioned in the instruction by matching likely file path patterns
-function extractMentionedFiles(instruction: string, allFiles: File[]): File[] {
-  if (!instruction) return [];
-  const candidates = new Set<string>();
-  const filePattern = /[A-Za-z0-9_./-]+\.(?:tsx|ts|jsx|js|css|scss|sass|html|json|md|mjs|cjs|svg|yaml|yml|toml|env)/g;
-  let match: RegExpExecArray | null;
-  while ((match = filePattern.exec(instruction)) !== null) {
-    candidates.add(match[0]);
-  }
-  const found: File[] = [];
-  const seenIds = new Set<string>();
-  for (const cand of candidates) {
-    const byPath = allFiles.find((f) => f.path.endsWith(cand));
-    const byName = allFiles.find((f) => f.name === cand);
-    const file = byPath || byName;
-    if (file && !seenIds.has(file.id)) {
-      seenIds.add(file.id);
-      found.push(file);
-    }
-  }
-  return found;
-}
-
-// Calculate diff counts between old and new content
-function calculateDiffCounts(oldContent: string, newContent: string): { added: number; removed: number } {
-  const oldLines = oldContent.split('\n');
-  const newLines = newContent.split('\n');
-
-  // Simple line-based diff calculation
-  const oldSet = new Set(oldLines);
-  const newSet = new Set(newLines);
-
-  let added = 0;
-  let removed = 0;
-
-  for (const line of newLines) {
-    if (!oldSet.has(line)) added++;
-  }
-
-  for (const line of oldLines) {
-    if (!newSet.has(line)) removed++;
-  }
-
-  return { added, removed };
-}
-
-// Helper functions for activity display
-const getStatusVariant = (status: string) => {
-  switch (status) {
-    case 'completed': return 'success';
-    case 'pending': return 'pending';
-    case 'error': return 'error';
-    case 'accepted': return 'success';
-    case 'rejected': return 'secondary';
-    default: return 'secondary';
-  }
-};
-
-const getIcon = (type: string) => {
-  switch (type) {
-    case 'file_edit': return <FileEdit className="h-3 w-3" />;
-    case 'file_lint': return <Search className="h-3 w-3" />;
-    case 'commands': return <Zap className="h-3 w-3" />;
-    case 'summary': return <FileText className="h-3 w-3" />;
-    default: return <FileText className="h-3 w-3" />;
-  }
-};
-
-// Component for rendering activity pills
-function ActivityPill({ activity }: { activity: AgentActivity }) {
-
-  if (activity.type === 'file_edit') {
-    const data = activity.data as FileEditActivity;
-    return (
-      <div className="inline-flex items-center gap-2">
-        <Badge variant="outline" className="gap-1.5">
-          {getIcon(activity.type)}
-          <span>{data.fileName}</span>
-          <Badge variant="success" className="px-1 py-0 text-[10px] ml-1">
-            +{data.diffCount.added}
-          </Badge>
-          {data.diffCount.removed > 0 && (
-            <Badge variant="error" className="px-1 py-0 text-[10px] ml-1">
-              -{data.diffCount.removed}
-            </Badge>
-          )}
-        </Badge>
-      </div>
-    );
-  }
-
-  if (activity.type === 'file_lint') {
-    const data = activity.data as FileLintActivity;
-    return (
-      <div className="inline-flex items-center gap-2">
-        <Badge variant={getStatusVariant(data.status) as "default" | "success" | "error" | "warning"} className="gap-1.5">
-          {getIcon(activity.type)}
-          <span>{data.fileName}</span>
-          {data.errorCount > 0 && (
-            <Badge variant="error" className="px-1 py-0 text-[10px] ml-1">
-              {data.errorCount}
-            </Badge>
-          )}
-        </Badge>
-      </div>
-    );
-  }
-
-  if (activity.type === 'commands') {
-    const data = activity.data as CommandsActivity;
-    return (
-      <div className="inline-flex items-center gap-2">
-        <Badge variant={getStatusVariant(data.status) as "default" | "success" | "error" | "warning"} className="gap-1.5">
-          {getIcon(activity.type)}
-          <span>Commands</span>
-        </Badge>
-      </div>
-    );
-  }
-
-  if (activity.type === 'summary') {
-    return (
-      <div className="inline-flex items-center gap-2">
-        <Badge variant="success" className="gap-1.5">
-          {getIcon(activity.type)}
-          <span>Summary</span>
-        </Badge>
-      </div>
-    );
-  }
-
-
-  return null;
-}
+// ActivityPill moved to ./components/ActivityPill
 
 export default function Home() {
   const { theme } = useTheme();
@@ -355,19 +141,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    open: boolean;
-    title: string;
-    description?: string;
-    onConfirm?: () => void;
-  } | null>(null);
-  const [errorDialog, setErrorDialog] = useState<{
-    open: boolean;
-    title: string;
-    description: string;
-    command: string;
-    output: string;
-  } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmState>(null);
+  const [errorDialog, setErrorDialog] = useState<ErrorState>(null);
 
   const openConfirm = (
     title: string,
@@ -1193,61 +968,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     );
   };
 
-  const parseResponse = (fullResponse: string) => {
-    const typeMatch = fullResponse.match(/## TYPE\s*([\s\S]*?)(?=\n##|$)/);
-    const codeMatch = fullResponse.match(
-      /## CODE\s*```[\s\S]*?\n([\s\S]*?)```/
-    );
-    const filesMatch = fullResponse.match(
-      /## FILES\s*```(?:json)?\s*([\s\S]*?)\s*```/i
-    );
-    const explanationMatch = fullResponse.match(
-      /## EXPLANATION\s*([\s\S]*?)(?=\n##|$)/
-    );
-    // Allow optional language tag after the fence (e.g., ```json or ```)
-    const commandsMatch = fullResponse.match(
-      /## COMMANDS\s*```(?:json)?\s*([\s\S]*?)\s*```/i
-    );
-
-    const type = typeMatch ? typeMatch[1].trim() : "explanation";
-    const code = codeMatch ? codeMatch[1].trim() : "";
-    let filesUpdates: FileUpdate[] = [];
-    if (filesMatch) {
-      try {
-        const parsedFiles = JSON.parse(filesMatch[1]);
-        const arr = Array.isArray(parsedFiles)
-          ? parsedFiles
-          : Array.isArray(parsedFiles?.files)
-            ? parsedFiles.files
-            : [];
-        filesUpdates = arr
-          .filter((f: { path?: unknown; content?: unknown }) => f && typeof f.path === 'string' && typeof f.content === 'string')
-          .map((f: { path: string; content: string }) => ({ path: f.path, content: f.content }));
-      } catch {
-        // ignore JSON parse errors for files
-      }
-    }
-    const explanation = explanationMatch ? explanationMatch[1].trim() : "";
-    let commands: SuggestedCommand[] = [];
-
-    if (commandsMatch) {
-      try {
-        const parsed = JSON.parse(commandsMatch[1]);
-        if (Array.isArray(parsed)) {
-          commands = parsed
-            .filter((c) => c && typeof c.command === 'string')
-            .map((c) => ({
-              label: typeof c.label === 'string' ? c.label : c.command,
-              command: c.command,
-            }));
-        }
-      } catch {
-        // ignore JSON parse errors for commands
-      }
-    }
-
-    return { type, code, explanation, commands, files: filesUpdates };
-  };
+  // moved to lib/parse-response
 
 
 
@@ -1987,31 +1708,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     );
   };
 
-  const getLanguageFromFileName = (fileName: string): string => {
-    const ext = fileName.split(".").pop()?.toLowerCase();
-    switch (ext) {
-      case "js":
-        return "javascript";
-      case "ts":
-        return "typescript";
-      case "tsx":
-        return "typescript";
-      case "jsx":
-        return "javascript";
-      case "py":
-        return "python";
-      case "css":
-        return "css";
-      case "html":
-        return "html";
-      case "json":
-        return "json";
-      case "md":
-        return "markdown";
-      default:
-        return "plaintext";
-    }
-  };
+  // moved to ./lib/editor-utils
 
   const getFileIcon = (language: string): string => {
     switch (language) {
@@ -2076,14 +1773,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "Write a function to fetch data from API",
   ];
 
-  // Recursive function to render folder tree
-  const renderFolderTree = (items: FolderTreeItem[], depth: number): React.ReactNode => {
-    return items.map((item) => (
+  // Recursive function to render folder tree (deprecated; replaced by component)
+  const renderFolderTree = (_items: FolderTreeItem[], _depth: number): React.ReactNode => {
+    return _items.map((item) => (
       <div key={item.path}>
         <div
           className={`group sidebar-item flex items-center justify-between p-1 mb-1 rounded cursor-pointer transition-colors ${item.type === 'file' && item.file?.isActive ? "sidebar-item-active" : ""}`}
           style={{
-            paddingLeft: `${8 + depth * 12}px`,
+            paddingLeft: `${8 + _depth * 12}px`,
             color: item.type === 'file' && item.file?.isActive
               ? undefined
               : theme === "dark"
@@ -2114,10 +1811,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </>
             ) : (
               <>
-                <div
-                  className={`w-2 h-2 rounded-full ${item.file ? getFileIcon(item.file.language) : 'bg-gray-400'
-                    }`}
-                />
+                <div className={`w-2 h-2 rounded-full bg-gray-400`} />
                 <span className="text-sm truncate">{item.name}</span>
               </>
             )}
@@ -2180,7 +1874,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         {/* Render children if folder is expanded */}
         {item.type === 'folder' && item.isExpanded && item.children && (
           <div>
-            {renderFolderTree(item.children, depth + 1)}
+            {renderFolderTree(item.children, _depth + 1)}
           </div>
         )}
       </div>
@@ -2252,7 +1946,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           {/* Folder Tree */}
           <div className="flex-1 overflow-y-auto p-2">
-            {renderFolderTree(folderTree, 0)}
+            <FolderTree
+              items={folderTree}
+              theme={theme}
+              isSystemFolder={isSystemFolder}
+              toggleFolderExpansion={toggleFolderExpansion}
+              selectFile={selectFile}
+              createNewFile={createNewFile}
+              deleteFolder={deleteFolder}
+              deleteFile={deleteFile}
+              renameFile={renameFile}
+            />
           </div>
         </div>
       )}
@@ -2359,6 +2063,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 language={activeFile.language}
                 height="100%"
                 theme={theme === "light" ? "light" : "dark"}
+                bottomPadding={terminalHeight + 48}
                 onChange={updateFileContent}
                 value={activeFile.content}
                 pendingCode={pendingCode}
@@ -2377,41 +2082,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
         </div>
 
-        {/* Terminal Section */}
-        {showTerminal && (
-          <div
-            className="border-t relative bg-white dark:bg-[#1a1a1a] z-20 flex-shrink-0 overflow-hidden"
-            style={{
-              height: `${terminalHeight}px`,
-              borderTopColor: "var(--sidebar-border)",
-            }}
-          >
-            {/* Terminal resize handle */}
-            <div
-              ref={terminalResizeRef}
-              className={`absolute top-0 left-0 right-0 w-full h-1 cursor-ns-resize hover:bg-blue-500 hover:opacity-50 transition-all z-30 ${isResizingTerminal ? "bg-blue-500 opacity-100" : ""
-                }`}
-              onMouseDown={handleTerminalResizeStart}
-              title="Drag to resize terminal"
-            />
-            <div
-              className="relative z-20"
-              style={{
-                height: `calc(${terminalHeight}px - 4px)`,
-                paddingTop: "4px",
-              }}
-            >
-              <Terminal
-                output={terminal.output}
-                onSendInput={handleSendInput}
-                onSendControlKey={handleSendControlKey}
-                isReady={isReady}
-                className="h-full"
-                onToggle={() => setShowTerminal(false)}
-              />
-            </div>
-          </div>
-        )}
+        <TerminalPane
+          show={showTerminal}
+          height={terminalHeight}
+          onResizeStart={handleTerminalResizeStart}
+          resizeHandleRef={terminalResizeRef}
+          output={terminal.output}
+          isReady={isReady}
+          onSendInput={handleSendInput}
+          onSendControlKey={handleSendControlKey}
+          onToggle={() => setShowTerminal(false)}
+        />
       </div>
 
       {/* Chat Sidebar */}
@@ -2596,7 +2277,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                           borderColor: "var(--sidebar-border)"
                                         }}>
                                           <Badge variant="outline" className="gap-1.5">
-                                            {getIcon(activity.type)}
                                             <span>Commands</span>
                                           </Badge>
                                         </div>
@@ -2798,16 +2478,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             >
               <div className="sidebar-input rounded-lg border p-3">
                 <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                    <span
-                      className="text-sm font-medium"
-                      style={{ color: "var(--sidebar-text)" }}
-                    >
-                      Instructions
-                    </span>
-                  </div>
-
                   {/* Accept/Reject buttons - Show when there's pending code or file updates and response type is generation */}
                   {(pendingCode || pendingFileUpdates.length > 0) && responseType === "generation" && (
                     <div className="flex items-center gap-2">
@@ -2823,7 +2493,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   }}
                 >
                   <Mention.Input
-                    placeholder="Ask Baby Cursor to edit your JS/TS/HTML code..."
+                    placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
                     disabled={isLoading}
                     className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
                     onKeyDown={handleKeyDown}
@@ -2915,75 +2585,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         )}
 
       </div>
-      <AlertDialog open={!!confirmDialog?.open}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{confirmDialog?.title}</AlertDialogTitle>
-            {confirmDialog?.description && (
-              <AlertDialogDescription>
-                {confirmDialog.description}
-              </AlertDialogDescription>
-            )}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setConfirmDialog(null)}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                confirmDialog?.onConfirm?.();
-                setConfirmDialog(null);
-              }}
-            >
-              Confirm
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Error Dialog */}
-      <AlertDialog open={!!errorDialog?.open}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{errorDialog?.title}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {errorDialog?.description}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="space-y-4">
-            <div>
-              <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">Command:</p>
-              <code className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded block font-mono">
-                {errorDialog?.command}
-              </code>
-            </div>
-            {errorDialog?.output && (
-              <div>
-                <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">Output:</p>
-                <pre className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded max-h-32 overflow-auto font-mono whitespace-pre-wrap">
-                  {errorDialog.output}
-                </pre>
-              </div>
-            )}
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setErrorDialog(null)}>Close</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (errorDialog?.output) {
-                  const errorMessage = `Fix this command error:\n\nCommand: ${errorDialog.command}\n\nOutput:\n${errorDialog.output}`;
-                  setInstruction(errorMessage);
-                  setErrorDialog(null);
-                  // Auto-submit the instruction
-                  setTimeout(() => {
-                    handleSubmit(errorMessage);
-                  }, 100);
-                }
-              }}
-            >
-              Fix in Baby Cursor
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog state={confirmDialog} onClose={() => setConfirmDialog(null)} />
+      <ErrorDialog
+        state={errorDialog}
+        onClose={() => setErrorDialog(null)}
+        onFix={(command, output) => {
+          const errorMessage = `Fix this command error:\n\nCommand: ${command}\n\nOutput:\n${output}`;
+          setInstruction(errorMessage);
+          setErrorDialog(null);
+          setTimeout(() => {
+            handleSubmit(errorMessage);
+          }, 100);
+        }}
+      />
     </div>
   );
 }

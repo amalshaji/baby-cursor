@@ -34,6 +34,7 @@ interface CodeEditorProps {
   pendingCode?: string | null;
   showDiff?: boolean;
   diffBase?: string | null;
+  bottomPadding?: number;
   onInlineEdit?: (
     selectedText: string,
     instruction: string,
@@ -81,6 +82,7 @@ function CodeEditorInternal({
   pendingInlineCode,
   onAcceptInlineEdit,
   onRejectInlineEdit,
+  bottomPadding = 0,
 }: CodeEditorProps, ref: React.Ref<CodeEditorRef>) {
   const { theme: currentTheme } = useTheme();
   const [internalValue, setInternalValue] = useState(defaultValue);
@@ -391,12 +393,13 @@ function CodeEditorInternal({
             fontFamily: "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
             lineNumbers: "on",
             roundedSelection: false,
-            scrollBeyondLastLine: false,
+            scrollBeyondLastLine: true,
             automaticLayout: true,
             readOnly: true,
             renderSideBySide: false,
             ignoreTrimWhitespace: true,
             renderIndicators: true,
+            padding: { top: 0, bottom: Math.max(0, bottomPadding) },
           }}
         />
 
@@ -541,8 +544,9 @@ function CodeEditorInternal({
           fontFamily: "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
           lineNumbers: "on",
           roundedSelection: false,
-          scrollBeyondLastLine: false,
+          scrollBeyondLastLine: true,
           automaticLayout: true,
+          padding: { top: 0, bottom: Math.max(0, bottomPadding) },
         }}
       />
 
