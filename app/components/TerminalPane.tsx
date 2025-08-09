@@ -12,6 +12,7 @@ type Props = {
     onSendInput: (s: string) => Promise<void>;
     onSendControlKey: (k: 'C' | 'Z' | 'D') => Promise<void>;
     onToggle: () => void;
+    bottomPadding?: number;
 };
 
 export default function TerminalPane({
@@ -24,6 +25,7 @@ export default function TerminalPane({
     onSendInput,
     onSendControlKey,
     onToggle,
+    bottomPadding = 64,
 }: Props) {
     if (!show) return null;
     return (
@@ -45,6 +47,7 @@ export default function TerminalPane({
                     isReady={isReady}
                     className="h-full"
                     onToggle={onToggle}
+                    bottomPadding={bottomPadding}
                 />
             </div>
         </div>

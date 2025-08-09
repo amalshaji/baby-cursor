@@ -2104,6 +2104,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           onSendInput={handleSendInput}
           onSendControlKey={handleSendControlKey}
           onToggle={() => setShowTerminal(false)}
+          bottomPadding={40}
         />
       </div>
 
@@ -2490,8 +2491,38 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               style={{ borderTopColor: "var(--sidebar-border)" }}
             >
               <div className="sidebar-input rounded-lg border p-3">
-                <div className="flex items-center justify-between mb-2">
-                  {/* Accept/Reject buttons - Show when there's pending code or file updates and response type is generation */}
+                <div className="flex items-start gap-3 mb-2">
+                  <div className="flex-1">
+                    <Mention.Root
+                      className="w-full **:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50"
+                      onInputValueChange={(value) => {
+                        setInstruction(value);
+                      }}
+                    >
+                      <Mention.Input
+                        placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
+                        disabled={isLoading}
+                        className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
+                        onKeyDown={handleKeyDown}
+                        asChild
+                      >
+                        <textarea ref={instructionRef} />
+                      </Mention.Input>
+                      <Mention.Portal>
+                        <Mention.Content className="data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 min-w-[var(--dice-anchor-width)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=open]:animate-in">
+                          {mentionData.map((file) => (
+                            <Mention.Item
+                              key={file.id}
+                              value={file.name}
+                              className="relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden data-disabled:pointer-events-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
+                            >
+                              {file.name}
+                            </Mention.Item>
+                          ))}
+                        </Mention.Content>
+                      </Mention.Portal>
+                    </Mention.Root>
+                  </div>
                   {(pendingCode || pendingFileUpdates.length > 0) && responseType === "generation" && (
                     <div className="flex items-center gap-2">
                       <Button size="sm" onClick={handleAcceptCode}>Accept</Button>
@@ -2499,35 +2530,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     </div>
                   )}
                 </div>
-                <Mention.Root
-                  className="w-full **:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50"
-                  onInputValueChange={(value) => {
-                    setInstruction(value);
-                  }}
-                >
-                  <Mention.Input
-                    placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
-                    disabled={isLoading}
-                    className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
-                    onKeyDown={handleKeyDown}
-                    asChild
-                  >
-                    <textarea ref={instructionRef} />
-                  </Mention.Input>
-                  <Mention.Portal>
-                    <Mention.Content className="data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 min-w-[var(--dice-anchor-width)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=open]:animate-in">
-                      {mentionData.map((file) => (
-                        <Mention.Item
-                          key={file.id}
-                          value={file.name}
-                          className="relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden data-disabled:pointer-events-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
-                        >
-                          {file.name}
-                        </Mention.Item>
-                      ))}
-                    </Mention.Content>
-                  </Mention.Portal>
-                </Mention.Root>
                 <div
                   className="flex items-center justify-between mt-2 pt-2 border-t"
                   style={{ borderTopColor: "var(--sidebar-border)" }}

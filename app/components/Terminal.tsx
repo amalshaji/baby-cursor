@@ -12,12 +12,14 @@ interface TerminalProps {
   className?: string;
   onToggle?: () => void;
   theme?: string;
+  bottomPadding?: number;
 }
 
 interface TerminalRef {
   writeToTerminal: (text: string) => void;
   clearTerminal: () => void;
   focus: () => void;
+  scrollToBottom: () => void;
 }
 
 type XTermTerminal = {
@@ -38,7 +40,8 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   isReady = false,
   className = "",
   onToggle,
-  theme = 'dark'
+  theme = 'dark',
+  bottomPadding = 64
 }, ref) => {
   const lastOutputRef = useRef('');
 
@@ -160,6 +163,13 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
       if (terminal) {
         terminal.focus();
       }
+    },
+    scrollToBottom: () => {
+      if (terminal?.scrollToBottom) {
+        terminal.scrollToBottom();
+      } else {
+        requestAnimationFrame(() => terminal?.scrollToBottom?.());
+      }
     }
   }), [terminal]);
 
@@ -258,9 +268,10 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
       {/* Terminal */}
       <div
         ref={xtermRef}
-        className="flex-1 relative p-3 pb-16"
+        className="flex-1 relative p-3"
         style={{
-          backgroundColor: theme === 'dark' ? '#1a1a1a' : '#ffffff'
+          backgroundColor: theme === 'dark' ? '#1a1a1a' : '#ffffff',
+          paddingBottom: bottomPadding
         }}
       >
         {/* Keyboard shortcuts hint */}
