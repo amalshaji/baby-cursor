@@ -12,6 +12,7 @@
     "@cerebras/cerebras_cloud_sdk": "^1.46.0",
     "@diceui/mention": "^0.7.1",
     "@monaco-editor/react": "^4.7.0",
+    "groq-sdk": "^0.30.0",
     "@radix-ui/react-alert-dialog": "^1.1.14",
     "@radix-ui/react-collapsible": "^1.1.11",
     "@radix-ui/react-dialog": "^1.1.14",

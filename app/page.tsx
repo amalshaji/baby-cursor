@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
-import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2, Zap } from "lucide-react";
+import { Eye, LoaderCircle, Mic, MicOff, RotateCw, Square, TerminalIcon, Undo2, Zap } from "lucide-react";
 import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
 
@@ -27,7 +27,10 @@ import ActivityPill from "./components/ActivityPill";
 import FolderTree from "./components/FolderTree";
 import ConfirmDialog, { type ConfirmState } from "./components/dialogs/ConfirmDialog";
 import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
-import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileLintActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
+import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
+import { useSpeechRecording } from "./hooks/useSpeechRecording";
+import WaveformVisualizer from "./components/WaveformVisualizer";
+import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
 import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
 import { parseResponse } from "./lib/parse-response";
 
@@ -1576,6 +1579,54 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   };
 
+  const handleTranscriptionComplete = (transcribedText: string) => {
+    // Append the transcribed text to current instruction
+    const currentText = instruction.trim();
+    const newInstruction = currentText
+      ? `${currentText} ${transcribedText}`
+      : transcribedText;
+
+    setInstruction(newInstruction);
+
+    // Update the textarea value directly to sync with the state and focus it
+    if (instructionRef.current) {
+      instructionRef.current.value = newInstruction;
+      // Focus the textarea and position cursor at the end
+      instructionRef.current.focus();
+      instructionRef.current.setSelectionRange(newInstruction.length, newInstruction.length);
+    }
+  };
+
+  // Speech recording functionality
+  const {
+    state: speechState,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+    isSupported: speechSupported
+  } = useSpeechRecording();
+
+  const {
+    isKeyboardRecording,
+    speechState: keyboardState,
+    keyboardShortcut
+  } = useKeyboardRecording({
+    onTranscriptionComplete: handleTranscriptionComplete,
+    disabled: isLoading
+  });
+
+  // Combined recording states
+  const isRecording = speechState.isRecording || isKeyboardRecording;
+  const isTranscribing = speechState.isTranscribing || keyboardState.isTranscribing;
+  const currentRecordingState = isKeyboardRecording ? keyboardState : speechState;
+  const recordingError = speechState.error || keyboardState.error;
+
+  const formatDuration = (seconds: number): string => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
   // File management functions
   const createNewFile = async (folderPath?: string, providedName?: string) => {
     const fileName = providedName ?? prompt("Enter file name:", "untitled.js");
@@ -1724,27 +1775,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // moved to ./lib/editor-utils
 
-  const getFileIcon = (language: string): string => {
-    switch (language) {
-      case "javascript":
-        return "bg-yellow-500";
-      case "typescript":
-        return "bg-blue-500";
-      case "python":
-        return "bg-green-500";
-      case "css":
-        return "bg-purple-500";
-      case "html":
-        return "bg-orange-500";
-      case "json":
-        return "bg-gray-500";
-      case "markdown":
-        return "bg-gray-700";
-      default:
-        return "bg-gray-400";
-    }
-  };
-
   const updateFileContent = async (content: string | undefined) => {
     if (!activeFile || content === undefined) return;
 
@@ -1787,113 +1817,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "Write a function to fetch data from API",
   ];
 
-  // Recursive function to render folder tree (deprecated; replaced by component)
-  const renderFolderTree = (_items: FolderTreeItem[], _depth: number): React.ReactNode => {
-    return _items.map((item) => (
-      <div key={item.path}>
-        <div
-          className={`group sidebar-item flex items-center justify-between p-1 mb-1 rounded cursor-pointer transition-colors ${item.type === 'file' && item.file?.isActive ? "sidebar-item-active" : ""}`}
-          style={{
-            paddingLeft: `${8 + _depth * 12}px`,
-            color: item.type === 'file' && item.file?.isActive
-              ? undefined
-              : theme === "dark"
-                ? "#e0e0e0"
-                : "var(--sidebar-text)",
-          }}
-          onClick={() => {
-            if (item.type === 'folder') {
-              toggleFolderExpansion(item.path);
-            } else if (item.file) {
-              selectFile(item.file.id);
-            }
-          }}
-        >
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            {item.type === 'folder' ? (
-              <>
-                <span className="text-sm">
-                  {isSystemFolder(item.name) ?
-                    (item.isExpanded ? '📦' : '📦') :
-                    (item.isExpanded ? '📂' : '📁')
-                  }
-                </span>
-                <span className={`text-sm truncate font-medium ${isSystemFolder(item.name) ? 'opacity-60 italic' : ''
-                  }`}>
-                  {item.name}
-                </span>
-              </>
-            ) : (
-              <>
-                <div className={`w-2 h-2 rounded-full bg-gray-400`} />
-                <span className="text-sm truncate">{item.name}</span>
-              </>
-            )}
-          </div>
 
-          {/* Action buttons */}
-          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            {item.type === 'folder' ? (
-              <>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    createNewFile(item.path);
-                  }}
-                  className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded"
-                  title="New File in Folder"
-                >
-                  +
-                </button>
-                {!isSystemFolder(item.name) && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteFolder(item.path);
-                    }}
-                    className="p-1 text-xs hover:bg-red-200 dark:hover:bg-red-900/30 rounded text-red-600"
-                    title="Delete Folder"
-                  >
-                    ×
-                  </button>
-                )}
-              </>
-            ) : item.file ? (
-              <>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    renameFile(item.file!.id);
-                  }}
-                  className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded"
-                  title="Rename"
-                >
-                  ✎
-                </button>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    deleteFile(item.file!.id);
-                  }}
-                  className="p-1 text-xs hover:bg-red-200 dark:hover:bg-red-900/30 rounded text-red-600"
-                  title="Delete"
-                >
-                  ×
-                </button>
-              </>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Render children if folder is expanded */}
-        {item.type === 'folder' && item.isExpanded && item.children && (
-          <div>
-            {renderFolderTree(item.children, _depth + 1)}
-          </div>
-        )}
-      </div>
-    ));
-  };
 
   return (
     <div className="h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
@@ -2536,44 +2460,131 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   className="flex items-center justify-between mt-2 pt-2 border-t"
                   style={{ borderTopColor: "var(--sidebar-border)" }}
                 >
-                  <div className="flex items-center gap-2">
-                    <Button onClick={() => handleSubmit()} disabled={!instruction.trim() || isLoading} size="sm">
-                      {isLoading ? "Generating..." : "Apply"}
-                    </Button>
-                    <Button
-                      onClick={() => {
-                        setInstruction("");
-                        setResponse("");
-                      }}
-                      variant="outline"
-                      size="sm"
-                    >
-                      Cancel
-                    </Button>
-                    <div className="flex items-center gap-1">
-                      <span
-                        className="text-xs"
-                        style={{ color: "var(--sidebar-text-secondary)" }}
-                      >
-                        Model:
-                      </span>
-                      <Select value={selectedModel} onValueChange={(v) => setSelectedModel(v)}>
-                        <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="gpt-oss-120b">gpt-oss-120b</SelectItem>
-                          <SelectItem value="qwen-3-coder-480b">qwen-3-coder-480b</SelectItem>
-                        </SelectContent>
-                      </Select>
+                  {isRecording ? (
+                    /* Recording interface - flex row */
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 p-2 border rounded-md" style={{
+                        backgroundColor: "var(--sidebar-message-bg)",
+                        borderColor: "var(--sidebar-border)"
+                      }}>
+                        <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+
+                        <WaveformVisualizer
+                          audioLevel={currentRecordingState.audioLevel}
+                          isRecording={isRecording}
+                          className="flex-1"
+                        />
+
+                        <span className="text-xs text-gray-500 min-w-[40px]">
+                          {formatDuration(currentRecordingState.duration)}
+                        </span>
+
+                        <Button
+                          onClick={async () => {
+                            const transcribedText = await stopRecording();
+                            if (transcribedText) {
+                              handleTranscriptionComplete(transcribedText);
+                            }
+                          }}
+                          size="sm"
+                          disabled={isKeyboardRecording}
+                          className="flex items-center gap-1 bg-red-600 hover:bg-red-700 text-white disabled:opacity-60 text-xs"
+                        >
+                          <Square className="h-3 w-3" />
+                          <span>Stop</span>
+                        </Button>
+
+                        {!isKeyboardRecording && (
+                          <Button
+                            onClick={cancelRecording}
+                            variant="outline"
+                            size="sm"
+                            className="text-xs"
+                          >
+                            Cancel
+                          </Button>
+                        )}
+                      </div>
+
+                      {isKeyboardRecording && (
+                        <div className="text-[10px] text-gray-400 text-center mt-1">
+                          Hold {keyboardShortcut} to record
+                        </div>
+                      )}
+
+                      {recordingError && (
+                        <div className="text-xs text-red-600 text-center mt-1">
+                          {recordingError}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                  <div
-                    className="text-xs"
-                    style={{ color: "var(--sidebar-text-secondary)" }}
-                  >
-                    ⌘↵ to apply
-                  </div>
+                  ) : isTranscribing ? (
+                    /* Transcribing interface */
+                    <div className="flex-1 flex justify-center">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled
+                        className="flex items-center gap-1 text-xs"
+                      >
+                        <LoaderCircle className="h-3 w-3 animate-spin" />
+                        <span>Transcribing...</span>
+                      </Button>
+                    </div>
+                  ) : (
+                    /* Normal interface */
+                    <div className="flex items-center gap-2">
+                      <Button onClick={() => handleSubmit()} disabled={!instruction.trim() || isLoading} size="sm">
+                        {isLoading ? "Generating..." : "Apply (⌘↵)"}
+                      </Button>
+
+                      {speechSupported ? (
+                        <Button
+                          onClick={async () => {
+                            await startRecording();
+                          }}
+                          variant="outline"
+                          size="sm"
+                          disabled={isLoading}
+                          className="flex items-center gap-1 text-xs"
+                          title={`Click to record or hold ${keyboardShortcut}`}
+                        >
+                          <Mic className="h-3 w-3" />
+                          <span>Record</span>
+                          <span className="text-gray-400 text-[10px]">({keyboardShortcut})</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled
+                          className="flex items-center gap-1 text-xs"
+                          title="Speech recording not supported in this browser"
+                        >
+                          <MicOff className="h-3 w-3" />
+                          <span>Record</span>
+                        </Button>
+                      )}
+
+                      <div className="flex items-center gap-1">
+                        <span
+                          className="text-xs"
+                          style={{ color: "var(--sidebar-text-secondary)" }}
+                        >
+                          Model:
+                        </span>
+                        <Select value={selectedModel} onValueChange={(v) => setSelectedModel(v)}>
+                          <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="gpt-oss-120b">gpt-oss-120b</SelectItem>
+                            <SelectItem value="qwen-3-coder-480b">qwen-3-coder-480b</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
