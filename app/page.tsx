@@ -1,21 +1,6 @@
 "use client";
 
-import Image from "next/image";
-import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
-import type { MonacoMarker } from "./components/CodeEditor";
-import MarkdownRenderer from "./components/MarkdownRenderer";
-import ThemeSwitcher from "./components/ThemeSwitcher";
-import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { TerminalIcon, Undo2, LoaderCircle, RotateCw, Eye } from "lucide-react";
-import { WebPreview, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl, WebPreviewBody, WebPreviewConsole } from "@/components/ai-elements/web-preview";
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@/components/ui/select";
+import { WebPreview, WebPreviewBody, WebPreviewConsole, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl } from "@/components/ai-elements/web-preview";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,11 +9,26 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
+  AlertDialogTitle
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import * as Mention from "@diceui/mention";
+import { Eye, LoaderCircle, RotateCw, TerminalIcon, Undo2 } from "lucide-react";
+import Image from "next/image";
+import React, { useEffect, useRef, useState } from "react";
+import type { MonacoMarker } from "./components/CodeEditor";
+import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
+import MarkdownRenderer from "./components/MarkdownRenderer";
 import Terminal from "./components/Terminal";
-import React, { useState, useEffect, useRef } from "react";
+import ThemeSwitcher from "./components/ThemeSwitcher";
 import { useTheme } from "./contexts/ThemeContext";
 import { useWebContainer } from "./hooks/useWebContainer";
 
@@ -155,6 +155,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
+  // File mention data for instructions textarea
+  const [mentionData, setMentionData] = useState<Array<{ id: string; name: string }>>([]);
   const [suggestedCommands, setSuggestedCommands] = useState<SuggestedCommand[]>([]);
   const [canShowCommands, setCanShowCommands] = useState<boolean>(false);
   const [isExecutingCommands, setIsExecutingCommands] = useState(false);
@@ -177,6 +179,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     description: string,
     onConfirm: () => void,
   ) => setConfirmDialog({ open: true, title, description, onConfirm });
+
+  // Update mention data when files change
+  useEffect(() => {
+    const uniqueFiles = new Set<string>();
+    for (const f of files) uniqueFiles.add(f.name);
+    const data = Array.from(uniqueFiles).map(name => ({ id: name, name }));
+    setMentionData(data);
+  }, [files]);
+
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'assistant' | 'preview'>('assistant');
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -2545,15 +2556,35 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     </div>
                   )}
                 </div>
-                <textarea
-                  ref={instructionRef}
-                  value={instruction}
-                  onChange={(e) => setInstruction(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
-                  placeholder="Ask Baby Cursor to edit your JS/TS/HTML code..."
-                  disabled={isLoading}
-                />
+                <Mention.Root
+                  className="w-full **:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50"
+                  onInputValueChange={(value) => {
+                    setInstruction(value);
+                  }}
+                >
+                  <Mention.Input
+                    placeholder="Ask Baby Cursor to edit your JS/TS/HTML code..."
+                    disabled={isLoading}
+                    className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
+                    onKeyDown={handleKeyDown}
+                    asChild
+                  >
+                    <textarea ref={instructionRef} />
+                  </Mention.Input>
+                  <Mention.Portal>
+                    <Mention.Content className="data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 min-w-[var(--dice-anchor-width)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=open]:animate-in">
+                      {mentionData.map((file) => (
+                        <Mention.Item
+                          key={file.id}
+                          value={file.name}
+                          className="relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden data-disabled:pointer-events-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
+                        >
+                          {file.name}
+                        </Mention.Item>
+                      ))}
+                    </Mention.Content>
+                  </Mention.Portal>
+                </Mention.Root>
                 <div
                   className="flex items-center justify-between mt-2 pt-2 border-t"
                   style={{ borderTopColor: "var(--sidebar-border)" }}
