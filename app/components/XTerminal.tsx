@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useMemo } from 'react';
+import { LoaderCircle } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import dynamic from 'next/dynamic';
 
@@ -171,7 +172,13 @@ export default function XTerminal({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${isReady ? 'bg-green-500' : 'bg-yellow-500'}`}></div>
+          <div className="w-4 h-4 flex items-center justify-center">
+            {isReady ? (
+              <div className="w-2 h-2 rounded-full bg-green-500"></div>
+            ) : (
+              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+            )}
+          </div>
           <span className="text-xs" style={{
             color: theme === 'dark' ? '#888888' : '#666666'
           }}>
