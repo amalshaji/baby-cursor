@@ -1,12 +1,14 @@
 "use client";
 
+import Image from "next/image";
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import type { MonacoMarker } from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
 import ThemeSwitcher from "./components/ThemeSwitcher";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { TerminalIcon, Undo2, LoaderCircle } from "lucide-react";
+import { TerminalIcon, Undo2, LoaderCircle, RotateCw, Eye } from "lucide-react";
+import { WebPreview, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl, WebPreviewBody, WebPreviewConsole } from "@/components/ai-elements/web-preview";
 import {
   Select,
   SelectTrigger,
@@ -2251,7 +2253,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               variant="ghost"
               className={`flex-1 justify-center border-b-2 rounded-none ${activeSidebarTab === 'assistant' ? 'border-blue-500' : 'border-transparent'}`}
             >
-              💬 Baby Cursor
+              <Image src="/icon.svg" alt="Baby Cursor" width={16} height={16} className="h-4 w-4 mr-2 inline-block align-[-2px]" />
+              Baby Cursor
             </Button>
             <Button
               onClick={() => setActiveSidebarTab('preview')}
@@ -2260,7 +2263,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               className={`flex-1 justify-center border-b-2 rounded-none disabled:opacity-50 disabled:cursor-not-allowed ${activeSidebarTab === 'preview' ? 'border-blue-500' : 'border-transparent'}`}
               title={!serverUrl ? 'No server running' : 'View live preview'}
             >
-              🌐 Preview {!serverUrl && '(disabled)'}
+              <Eye className="h-4 w-4 mr-2" />
+              Preview {!serverUrl && '(disabled)'}
             </Button>
           </div>
         </div>
@@ -2590,44 +2594,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
         {/* Preview Tab Content */}
         {activeSidebarTab === 'preview' && serverUrl && (
-          <div className="flex-1 flex flex-col min-h-0">
-            <div className="p-4 flex-1 flex flex-col min-h-0">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span
-                    className="text-sm font-medium"
-                    style={{ color: "var(--sidebar-text)" }}
-                  >
-                    Live Preview
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => {
-                      const iframe = document.querySelector('iframe[title="Server Preview"]') as HTMLIFrameElement;
-                      if (iframe) {
-                        iframe.src = iframe.src;
-                      }
-                    }}
-                    className="text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-                    title="Refresh preview"
-                  >
-                    🔄 Refresh
-                  </button>
-
-                </div>
-              </div>
-              <div className="relative flex-1 min-h-0">
-                <iframe
-                  src={serverUrl}
-                  className="w-full h-full border rounded"
-                  style={{ borderColor: "var(--sidebar-border)" }}
-                  title="Server Preview"
-                  sandbox="allow-scripts allow-same-origin"
-                />
-              </div>
-            </div>
+          <div className="flex-1 flex flex-col min-h-0 p-4">
+            <WebPreview defaultUrl={serverUrl} className="flex-1 min-h-0">
+              <WebPreviewNavigation>
+                <WebPreviewUrl placeholder="" />
+                <WebPreviewNavigationButton
+                  tooltip="Refresh preview"
+                  onClick={() => {
+                    const iframe = document.querySelector('iframe[title=\"Preview\"]') as HTMLIFrameElement | null;
+                    if (iframe) iframe.src = iframe.src;
+                  }}
+                >
+                  <RotateCw className="h-4 w-4" />
+                </WebPreviewNavigationButton>
+              </WebPreviewNavigation>
+              <WebPreviewBody className="border-t" />
+              <WebPreviewConsole />
+            </WebPreview>
           </div>
         )}
 
