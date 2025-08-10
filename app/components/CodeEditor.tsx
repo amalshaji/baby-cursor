@@ -1,7 +1,7 @@
 "use client";
 
 import { Editor, DiffEditor } from "@monaco-editor/react";
-import React, { useState, useRef, useCallback, forwardRef, useImperativeHandle } from "react";
+import React, { useState, useRef, useCallback, forwardRef, useImperativeHandle, useEffect } from "react";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore - Monaco editor types not available in production build environment
 import type { editor } from "monaco-editor";
@@ -123,6 +123,7 @@ function CodeEditorInternal({
   const handleDiffEditorDidMount = useCallback((editor: editor.IStandaloneDiffEditor, monaco: typeof import("monaco-editor")) => {
     diffEditorRef.current = editor;
     monacoRef.current = monaco;
+
     // Configure lighter diff colors for dark theme
     monaco.editor.defineTheme('subtle-dark', {
       base: 'vs-dark',
@@ -151,7 +152,24 @@ function CodeEditorInternal({
       }
     });
 
+    // Set initial theme
     monaco.editor.setTheme(currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light');
+  }, []);
+
+  // Update Monaco editor theme when currentTheme changes
+  useEffect(() => {
+    if (monacoRef.current) {
+      try {
+        // Always use subtle themes for consistency, whether diff or regular editor
+        const theme = currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light';
+        monacoRef.current.editor.setTheme(theme);
+      } catch (error) {
+        console.warn('Failed to update Monaco theme:', error);
+        // Fallback to standard themes
+        const fallbackTheme = currentTheme === 'dark' ? 'vs-dark' : 'vs-light';
+        monacoRef.current.editor.setTheme(fallbackTheme);
+      }
+    }
   }, [currentTheme]);
 
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -159,6 +177,33 @@ function CodeEditorInternal({
   const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
+
+    // Define custom themes for regular editor as well
+    monaco.editor.defineTheme('subtle-dark', {
+      base: 'vs-dark',
+      inherit: true,
+      rules: [],
+      colors: {
+        'diffEditor.insertedTextBackground': '#28a74528',
+        'diffEditor.removedTextBackground': '#f8514928',
+        'diffEditor.insertedLineBackground': '#28a74518',
+        'diffEditor.removedLineBackground': '#f8514918',
+        'diffEditor.border': '#3e3e3e',
+      }
+    });
+
+    monaco.editor.defineTheme('subtle-light', {
+      base: 'vs',
+      inherit: true,
+      rules: [],
+      colors: {
+        'diffEditor.insertedTextBackground': '#28a74520',
+        'diffEditor.removedTextBackground': '#f8514920',
+        'diffEditor.insertedLineBackground': '#28a74510',
+        'diffEditor.removedLineBackground': '#f8514910',
+        'diffEditor.border': '#e1e4e8',
+      }
+    });
 
     // Add Cmd+K keyboard shortcut
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
@@ -397,7 +442,7 @@ function CodeEditorInternal({
     return (
       <div className="relative w-full h-full">
         <DiffEditor
-          key={`diff-${diffCode.slice(0, 50)}`} // Force remount with new key
+          key="stable-diff-editor"
           height={height}
           language={language}
           original={diffBase ?? currentValue}
@@ -552,7 +597,7 @@ function CodeEditorInternal({
         height={height}
         language={language}
         value={currentValue}
-        theme={currentTheme === "dark" ? "vs-dark" : "vs-light"}
+        theme={currentTheme === "dark" ? "subtle-dark" : "subtle-light"}
         onChange={handleEditorChange}
         onMount={handleEditorDidMount}
         options={{
