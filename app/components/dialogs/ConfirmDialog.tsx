@@ -20,7 +20,7 @@ type ConfirmState = {
 
 export default function ConfirmDialog({ state, onClose }: { state: ConfirmState; onClose: () => void }) {
     return (
-        <AlertDialog open={!!state?.open}>
+        <AlertDialog open={!!state?.open} onOpenChange={(open) => { if (!open) onClose(); }}>
             <AlertDialogContent>
                 <AlertDialogHeader>
                     <AlertDialogTitle>{state?.title}</AlertDialogTitle>

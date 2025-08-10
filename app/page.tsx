@@ -14,6 +14,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
 import { Eye, LoaderCircle, Mic, MicOff, RotateCw, Square, TerminalIcon, Undo2, Zap } from "lucide-react";
+import { toast } from "sonner";
 import Image from "next/image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
@@ -157,7 +158,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     title: string,
     description: string,
     onConfirm: () => void,
-  ) => setConfirmDialog({ open: true, title, description, onConfirm });
+  ) => {
+    let handled = false;
+    const once = () => {
+      if (handled) return;
+      handled = true;
+      try { onConfirm(); } finally { setConfirmDialog(null); }
+    };
+    setConfirmDialog({ open: true, title, description, onConfirm: once });
+  };
 
   // Update mention data when files change
   useEffect(() => {
@@ -192,7 +201,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     writeFile,
     readFile,
     listDirectory,
-    deleteFile: deleteFileFromWebContainer,
     createDirectory,
     watchFileSystem,
     clearTerminalOutput,
@@ -357,20 +365,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const createNewFolder = async () => {
     const folderPath = prompt("Enter folder path (e.g., 'src' or 'src/components'):");
     if (!folderPath) return;
-
-    try {
-      const normalizedPath = folderPath.startsWith('/') ? folderPath : `/${folderPath}`;
-
-      if (webcontainer && isReady) {
-        await createDirectory(normalizedPath);
+    const normalizedPath = folderPath.startsWith('/') ? folderPath : `/${folderPath}`;
+    openConfirm(`Create folder at ${normalizedPath}?`, '', async () => {
+      try {
+        if (webcontainer && isReady) {
+          // Use shell via runCommandAndWait so WC owns the operation
+          await runCommandAndWait(`mkdir -p ${JSON.stringify(normalizedPath)}`);
+        }
+        setExpandedFolders(prev => new Set([...prev, normalizedPath]));
+      } catch (err) {
+        console.error('Failed to create folder:', err);
+        toast.error('Failed to create folder');
       }
-
-      // Add to expanded folders so it's visible
-      setExpandedFolders(prev => new Set([...prev, normalizedPath]));
-    } catch (err) {
-      console.error("Failed to create folder:", err);
-      alert("Failed to create folder");
-    }
+    });
   };
 
   // Helper function to check if a folder is a system/dependency folder
@@ -633,9 +640,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 files.push(existingFile);
               }
             } else {
-              // Add new file - NEVER make it active during sync
+              // Add new file - use full path as stable unique id; NEVER make it active during sync
               files.push({
-                id: `wc-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+                id: fullPath,
                 name: entry.name,
                 content,
                 language,
@@ -1726,65 +1733,59 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // File management functions
   const createNewFile = async (folderPath?: string, providedName?: string) => {
-    const fileName = providedName ?? prompt("Enter file name:", "untitled.js");
+    const fileName = providedName ?? prompt('Enter file name:', 'untitled.js');
     if (!fileName) return;
-
-    try {
-      const language = getLanguageFromFileName(fileName);
-      const defaultContent = `// ${fileName}\n`;
-
-      // Build full path - either in specified folder or root
-      let fullPath: string;
-      if (folderPath && folderPath !== '/') {
-        fullPath = `${folderPath.replace(/\/$/, '')}/${fileName}`;
-      } else {
-        fullPath = `/${fileName}`;
+    const language = getLanguageFromFileName(fileName);
+    const defaultContent = `// ${fileName}\n`;
+    const fullPath = (folderPath && folderPath !== '/') ? `${folderPath.replace(/\/$/, '')}/${fileName}` : `/${fileName}`;
+    openConfirm(`Create file ${fullPath}?`, '', async () => {
+      try {
+        if (webcontainer && isReady) {
+          await runCommandAndWait(`bash -lc "printf %s ${JSON.stringify(defaultContent)} > ${JSON.stringify(fullPath)}"`);
+        }
+        const newFile: File = {
+          id: fullPath,
+          name: fileName,
+          content: defaultContent,
+          language,
+          isActive: false,
+          timestamp: new Date(),
+          path: fullPath,
+        };
+        setFiles((prev) => {
+          const updated = prev.map((f) => ({ ...f, isActive: false }));
+          return [...updated, { ...newFile, isActive: true }];
+        });
+        if (folderPath && folderPath !== '/') {
+          setExpandedFolders(prev => new Set([...prev, folderPath]));
+        }
+      } catch (err) {
+        console.error('Failed to create file:', err);
+        toast.error('Failed to create file');
       }
-
-      // Create in WebContainer filesystem first
-      if (webcontainer && isReady) {
-        await writeFile(fullPath, defaultContent);
-      }
-
-      const newFile: File = {
-        id: Date.now().toString(),
-        name: fileName,
-        content: defaultContent,
-        language,
-        isActive: false,
-        timestamp: new Date(),
-        path: fullPath,
-      };
-
-      setFiles((prev) => {
-        const updated = prev.map((f) => ({ ...f, isActive: false }));
-        return [...updated, { ...newFile, isActive: true }];
-      });
-
-      // Expand parent folder if file was created in a folder
-      if (folderPath && folderPath !== '/') {
-        setExpandedFolders(prev => new Set([...prev, folderPath]));
-      }
-    } catch (err) {
-      console.error("Failed to create file:", err);
-      alert("Failed to create file in filesystem");
-    }
+    });
   };
 
-  const deleteFile = async (fileId: string) => {
-    if (files.length === 1) {
-      alert("Cannot delete the last file");
+  const deleteFile = async (filePathOrId: string) => {
+    console.log('deleteFile', filePathOrId);
+    const willDelete = files.some(f => f.id === filePathOrId || f.path === filePathOrId);
+    const remaining = willDelete ? files.length - 1 : files.length;
+    if (remaining < 1) {
+      toast.error("Cannot delete the last file");
       return;
     }
-    const fileToDelete = files.find((f) => f.id === fileId);
+
+    console.log('files', files);
+    const fileToDelete = files.find((f) => f.id === filePathOrId || f.path === filePathOrId);
+    console.log('fileToDelete', fileToDelete);
     if (!fileToDelete) return;
     openConfirm(`Delete ${fileToDelete.path}?`, 'This action cannot be undone.', async () => {
       try {
         if (webcontainer && isReady) {
-          await deleteFileFromWebContainer(fileToDelete.path);
+          await runCommandAndWait(`rm ${JSON.stringify(fileToDelete.path)}`);
         }
         setFiles((prev) => {
-          const filtered = prev.filter((f) => f.id !== fileId);
+          const filtered = prev.filter((f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path);
           if (fileToDelete.isActive && filtered.length > 0) {
             filtered[0].isActive = true;
           }
@@ -1792,7 +1793,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         });
       } catch (err) {
         console.error("Failed to delete file:", err);
-        alert("Failed to delete file from filesystem");
+        toast.error("Failed to delete file from filesystem");
       }
     });
   };
@@ -1804,7 +1805,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       openConfirm(`Delete empty folder ${folderPath}?`, '', async () => {
         try {
           if (webcontainer && isReady) {
-            await deleteFileFromWebContainer(folderPath);
+            await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
           }
           setExpandedFolders(prev => {
             const newSet = new Set(prev);
@@ -1813,14 +1814,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           });
         } catch (err) {
           console.error("Failed to delete folder:", err);
-          alert("Failed to delete folder");
+          toast.error("Failed to delete folder");
         }
       });
     } else {
       openConfirm(`Delete folder ${folderPath}?`, `This will delete ${filesInFolder.length} file(s) inside.`, async () => {
         try {
           if (webcontainer && isReady) {
-            await deleteFileFromWebContainer(folderPath);
+            await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
           }
           setFiles((prev) => {
             const filtered = prev.filter(f => !f.path.startsWith(folderPath + '/') && f.path !== folderPath);
@@ -1837,14 +1838,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           });
         } catch (err) {
           console.error("Failed to delete folder:", err);
-          alert("Failed to delete folder");
+          toast.error("Failed to delete folder");
         }
       });
     }
   };
 
-  const selectFile = (fileId: string) => {
-    console.log('🎯 User selecting file:', fileId);
+  const selectFile = (filePathOrId: string) => {
+    console.log('🎯 User selecting file:', filePathOrId);
 
     // Mark user interaction to prevent sync interference
     userInteractionRef.current = Date.now();
@@ -1852,13 +1853,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Log for debugging
     console.log('🛡️ User interaction timestamp set:', userInteractionRef.current);
 
-    setFiles((prev) => prev.map((f) => ({ ...f, isActive: f.id === fileId })));
+    setFiles((prev) => prev.map((f) => ({ ...f, isActive: f.id === filePathOrId || f.path === filePathOrId })));
     setPendingCode(null);
     setPendingInlineCode(null);
   };
 
-  const renameFile = (fileId: string) => {
-    const file = files.find((f) => f.id === fileId);
+  const renameFile = (filePathOrId: string) => {
+    const file = files.find((f) => f.id === filePathOrId || f.path === filePathOrId);
     if (!file) return;
 
     const newName = prompt("Enter new name:", file.name);
@@ -1866,7 +1867,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     const language = getLanguageFromFileName(newName);
     setFiles((prev) =>
-      prev.map((f) => (f.id === fileId ? { ...f, name: newName, language } : f))
+      prev.map((f) => (f.id === filePathOrId || f.path === filePathOrId ? { ...f, name: newName, language } : f))
     );
   };
 

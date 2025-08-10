@@ -6,6 +6,7 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
+import { Toaster } from "@/components/ui/sonner"
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -42,6 +43,7 @@ export default function RootLayout({
             </SidebarProvider>
           </NuqsAdapter>
         </ThemeProvider>
+        <Toaster position="top-right" richColors />
         <Script
           src="https://scripts.simpleanalyticscdn.com/latest.js"
           data-collect-dnt="true"

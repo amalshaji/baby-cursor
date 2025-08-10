@@ -7,7 +7,7 @@ type Props = {
     theme: string;
     isSystemFolder: (name: string) => boolean;
     toggleFolderExpansion: (folderPath: string) => void;
-    selectFile: (fileId: string) => void;
+    selectFile: (fileIdOrPath: string) => void;
     createNewFile: (folderPath?: string, providedName?: string) => void;
     deleteFolder: (folderPath: string) => void;
     deleteFile: (fileId: string) => void;
@@ -95,6 +95,7 @@ export default function FolderTree({
                         {item.type === 'folder' ? (
                             <>
                                 <button
+                                    type="button"
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         createNewFile(item.path);
@@ -106,7 +107,9 @@ export default function FolderTree({
                                 </button>
                                 {!isSystemFolder(item.name) && (
                                     <button
+                                        type="button"
                                         onClick={(e) => {
+                                            e.preventDefault();
                                             e.stopPropagation();
                                             deleteFolder(item.path);
                                         }}
@@ -121,9 +124,10 @@ export default function FolderTree({
                             <>
                                 {renameFile && (
                                     <button
+                                        type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            renameFile(item.file!.id);
+                                            renameFile(item.file!.path);
                                         }}
                                         className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded"
                                         title="Rename"
@@ -132,9 +136,11 @@ export default function FolderTree({
                                     </button>
                                 )}
                                 <button
+                                    type="button"
                                     onClick={(e) => {
+                                        e.preventDefault();
                                         e.stopPropagation();
-                                        deleteFile(item.file!.id);
+                                        deleteFile(item.file!.path);
                                     }}
                                     className="p-1 text-xs hover:bg-red-200 dark:hover:bg-red-900/30 rounded text-red-600"
                                     title="Delete"
