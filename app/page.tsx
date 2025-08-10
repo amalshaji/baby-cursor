@@ -131,6 +131,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [isExecutingCommands, setIsExecutingCommands] = useState(false);
   const [shouldRunCommandsWhenReady, setShouldRunCommandsWhenReady] = useState(false);
   const [pendingSummary, setPendingSummary] = useState<string | null>(null);
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [projectGuard, setProjectGuard] = useState<'checking' | 'valid' | 'missing'>('checking');
 
   // Helper function to show pending summary
   const showPendingSummary = useCallback(() => {
@@ -875,13 +877,34 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   }, [serverReadyCount, serverUrl]);
 
-  // On first load, if no project is selected, prompt to create/select
+  // On first load or when project id changes, validate and show Manage Projects when missing/invalid
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!projectId) {
-      setProjectsDialogOpen(true);
-    }
-  }, [projectId]);
+    (async () => {
+      if (!projectId) {
+        setProjectsDialogOpen(true);
+        setIsBootstrapping(false);
+        setProjectGuard('missing');
+        return;
+      }
+      try {
+        const rec = await getProjectById(projectId);
+        if (!rec) {
+          toast.error('Project not found. Please select or create a project.');
+          setProjectsDialogOpen(true);
+          setIsBootstrapping(false);
+          setProjectGuard('missing');
+        } else {
+          setProjectGuard('valid');
+        }
+      } catch {
+        // If DB check fails for any reason, allow user to pick a project
+        setProjectsDialogOpen(true);
+        setIsBootstrapping(false);
+        setProjectGuard('missing');
+      }
+    })();
+  }, [projectId, getProjectById]);
 
   // Load active project metadata for display
   useEffect(() => {
@@ -901,58 +924,63 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // Handle project switches: reset state, load DB/template into WebContainer, then start syncing
   useEffect(() => {
-    if (!projectId || !webcontainer || !isReady) return;
+    if (!projectId || !webcontainer || !isReady || projectGuard !== 'valid') return;
     let cancelled = false;
     (async () => {
-      // Reset UI state
-      setFiles([]);
-      setDiscoveredDirectories(new Set());
-      setPendingCode(null);
-      setPendingFileUpdates([]);
-      setPendingInlineCode(null);
-      setDiffBaseContent(null);
-      setChatHistory([]);
-      setCheckpoints([]);
-      setSuggestedCommands([]);
-      setResponse("");
-      clearTerminalOutput();
-
-      // Load project files from DB
-      const dbFiles = await loadProjectFiles(projectId);
-      // Logging: show DB snapshot on load
+      setIsBootstrapping(true);
       try {
-        console.log("📦 DB snapshot on load:", {
-          projectId,
-          count: dbFiles.length,
-          files: dbFiles.map(f => ({ path: f.path, size: f.content?.length ?? 0 })).slice(0, 50),
-        });
-      } catch { }
-      // Filter ignored paths (e.g., node_modules) defensively
-      const filesToWrite = filterOutIgnoredPaths(
-        dbFiles.filter(f => !isIgnoredPath(f.path)).map(f => ({ path: f.path, content: f.content }))
-      );
-      const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
+        // Reset UI state
+        setFiles([]);
+        setDiscoveredDirectories(new Set());
+        setPendingCode(null);
+        setPendingFileUpdates([]);
+        setPendingInlineCode(null);
+        setDiffBaseContent(null);
+        setChatHistory([]);
+        setCheckpoints([]);
+        setSuggestedCommands([]);
+        setResponse("");
+        clearTerminalOutput();
 
-      if (cancelled) return;
-      await replaceFileSystemWith(seedFiles);
+        // Load project files from DB
+        const dbFiles = await loadProjectFiles(projectId);
+        // Logging: show DB snapshot on load
+        try {
+          console.log("📦 DB snapshot on load:", {
+            projectId,
+            count: dbFiles.length,
+            files: dbFiles.map(f => ({ path: f.path, size: f.content?.length ?? 0 })).slice(0, 50),
+          });
+        } catch { }
+        // Filter ignored paths (e.g., node_modules) defensively
+        const filesToWrite = filterOutIgnoredPaths(
+          dbFiles.filter(f => !isIgnoredPath(f.path)).map(f => ({ path: f.path, content: f.content }))
+        );
+        const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
 
-      // Logging after replacing FS
-      try {
-        console.log("🔁 WebContainer replaced from DB:", {
-          projectId,
-          wrote: seedFiles.map(f => f.path).slice(0, 50),
-          wroteCount: seedFiles.length,
-        });
-      } catch { }
+        if (cancelled) return;
+        await replaceFileSystemWith(seedFiles);
 
-      if (cancelled) return;
-      // Trigger an initial sync into UI
-      await new Promise(res => setTimeout(res, 300));
-      await syncFromWebContainer();
+        // Logging after replacing FS
+        try {
+          console.log("🔁 WebContainer replaced from DB:", {
+            projectId,
+            wrote: seedFiles.map(f => f.path).slice(0, 50),
+            wroteCount: seedFiles.length,
+          });
+        } catch { }
+
+        if (cancelled) return;
+        // Trigger an initial sync into UI
+        await new Promise(res => setTimeout(res, 300));
+        await syncFromWebContainer();
+      } finally {
+        if (!cancelled) setIsBootstrapping(false);
+      }
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, webcontainer, isReady]);
+  }, [projectId, webcontainer, isReady, projectGuard]);
 
   // Load checkpoints from localStorage on mount and create initial checkpoint
   useEffect(() => {
@@ -1967,7 +1995,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "Add input validation",
     "Explain this code",
     "Create a new React component",
-    "Add TypeScript types",
     "Create a web server with Express",
     "Write a function to fetch data from API",
   ];
@@ -1975,9 +2002,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
 
   return (
-    <div className="h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
+    <div className="relative h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
+      {(isBootstrapping || projectGuard !== 'valid') && (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center" style={{ backgroundColor: 'var(--background)', color: 'var(--foreground)' }}>
+          <div className="flex items-center gap-3 px-4 py-2 rounded-md border bg-background">
+            <LoaderCircle className="h-4 w-4 animate-spin" />
+            <span className="text-sm">Loading project…</span>
+          </div>
+        </div>
+      )}
       {/* File Explorer */}
-      {showFileExplorer && (
+      {projectGuard === 'valid' && showFileExplorer && (
         <div
           ref={leftSidebarRef}
           className="h-full border-r flex flex-col relative"
@@ -2055,7 +2090,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 h-full flex flex-col overflow-hidden min-w-0">
+      <div className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0">
         {/* Editor Section */}
         <div
           className={`flex flex-col overflow-hidden ${showTerminal ? "flex-1" : "h-full"}`}

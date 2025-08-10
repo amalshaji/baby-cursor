@@ -173,7 +173,6 @@ IMPORTANT: Focus your changes primarily on the selected text section above. Make
 Context:
 - Current file name: ${fileName || 'unknown'}
 - Current file path: ${filePath || 'unknown'}
- - Iteration number: ${currentIteration}
 `;
     } else {
       const additionalFilesContext = Array.isArray(additionalFiles) && additionalFiles.length > 0
