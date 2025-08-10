@@ -23,13 +23,15 @@ import { SvelteLogo } from "@/app/components/icons/SvelteLogo";
 import { VueLogo } from "@/app/components/icons/VueLogo";
 // import { Separator } from "@/components/ui/separator";
 import type { ProjectRecord } from "@/app/lib/projects-db";
+// no routing hooks needed; parent controls whether dialog can be closed
 
 type ProjectsDialogProps = {
     open: boolean;
     onClose: () => void;
+    disableClose?: boolean; // when true, hide Cancel/Back and prevent closing without selecting/creating
 };
 
-export default function ProjectsDialog({ open, onClose }: ProjectsDialogProps) {
+export default function ProjectsDialog({ open, onClose, disableClose = false }: ProjectsDialogProps) {
     const { listAllProjects, createNewProject, setProjectId } = useProjects();
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
     const [isCreating, setIsCreating] = useState(false);
@@ -190,7 +192,9 @@ export default function ProjectsDialog({ open, onClose }: ProjectsDialogProps) {
                 </div>
 
                 <AlertDialogFooter>
-                    <AlertDialogCancel onClick={onCancel}>{step === 'list' ? 'Close' : 'Back'}</AlertDialogCancel>
+                    {!disableClose && (
+                        <AlertDialogCancel onClick={onCancel}>{step === 'list' ? 'Close' : 'Back'}</AlertDialogCancel>
+                    )}
                     <AlertDialogAction disabled={primaryDisabled} onClick={onPrimary}>
                         {isCreating ? 'Creating…' : primaryLabel}
                     </AlertDialogAction>

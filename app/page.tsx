@@ -2230,7 +2230,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         />
       </div>
 
-      <ProjectsDialog open={projectsDialogOpen} onClose={() => setProjectsDialogOpen(false)} />
+      <ProjectsDialog open={projectsDialogOpen} onClose={() => setProjectsDialogOpen(false)} disableClose={projectGuard !== 'valid'} />
 
       {/* Chat Sidebar */}
       <div
