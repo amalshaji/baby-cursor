@@ -9,7 +9,7 @@ const cerebras = new Cerebras({
 
 export async function POST(request: NextRequest) {
   try {
-    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, iterationNumber, additionalFiles = [], currentDirectoryFiles = [], model } = await request.json();
+    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, additionalFiles = [], currentDirectoryFiles = [], model } = await request.json();
 
     // Only instruction is required, source code can be empty for new file generation
     if (!instruction) {
@@ -26,11 +26,12 @@ export async function POST(request: NextRequest) {
 
 1. Analyze the provided source code (if any)
 2. Follow the user's instructions precisely
-3. Determine if the request requires code generation or is just asking for explanation
+3. Determine if the request requires code generation, execution (if the user is asking to run a script or project), or is just asking for explanation
 4. If source code is empty, create new code based on the instructions
-5. Return the response in SIX distinct sections: TYPE, CODE (if applicable), EXPLANATION, COMMANDS, AGENT, and ITERATION. Always include the ITERATION section with a concise title for this response.
+5. Return the response in FIVE distinct sections: TYPE, CODE (if applicable), EXPLANATION, COMMANDS, and AGENT.
    - If TYPE is "explanation", do NOT include CODE or COMMANDS content that implies code changes are pending. Focus on a clear summary in EXPLANATION.
    - If TYPE is "generation", INCLUDE CODE (full file content) and, when applicable, COMMANDS.
+   - If TYPE is "execution", focus on returning only COMMANDS necessary to achieve the task. Keep CODE and EXPLANATION empty unless essential. Choose exeution type if the user is asking to run a script or project.
 6. Ensure any generated code is syntactically correct and follows best practices
 7. If the instruction is unclear, ask for clarification
 
@@ -64,11 +65,11 @@ PACKAGE MANAGEMENT:
 IMPORTANT: Always structure your response exactly as follows:
 
 ## TYPE
-[Either "generation" if you're providing modified code, or "explanation" if you're only explaining/answering questions without code changes, or "unsupported" if the request is for non-JS/TS/HTML code]
+[One of: "generation" | "explanation" | "execution" | "unsupported"]
 
 ## CODE
 \`\`\`javascript
-[Complete modified code here - not just the changes, but the entire updated code. ONLY include this section if TYPE is "generation"]
+[Complete modified code here - not just the changes, but the entire updated code. ONLY include this section if TYPE is "generation". Omit for "execution" unless strictly needed.]
 \`\`\`
 
 ## FILES
@@ -80,7 +81,7 @@ IMPORTANT: Always structure your response exactly as follows:
 \`\`\`
 
 ## EXPLANATION
-[Clear explanation of what changes were made and why (for generation), answer to the question (for explanation), or explanation of why the request is unsupported, formatted in markdown with proper headings, lists, code snippets, and emphasis where appropriate]
+[Clear explanation of what changes were made and why (for generation), answer to the question (for explanation), or explanation of why the request is unsupported. For "execution", this section is optional and can be omitted.]
 
 ## COMMANDS
 \`\`\`json
@@ -118,8 +119,10 @@ COMMANDS SECTION RULES:
  - If package.json was modified in FILES, include an explicit 'pnpm install' (not 'pnpm add <pkg>') so changes are applied via commands.
 - ALWAYS try to include a command to run or test the generated code when possible (e.g., 'node filename.js', 'pnpm run dev', 'pnpm start', etc.). This helps users immediately see their code in action.
 - For scripts and executables, provide the appropriate run command even if no package.json scripts exist (e.g., 'node script.js', 'node server.js').
+- For TypeScript scripts, prefer using 'pnpx tsx <filename.ts>' to execute them directly (instead of ts-node or transpiling first).
 - Ensure each command is non-interactive and safe to run in a CI-like environment.
 - Group related steps into separate commands (e.g., one for install, one for start/test).
+- For TYPE "execution", prioritize concise, correct commands and avoid code unless necessary.
 - Keep 1-5 commands maximum.
 - DO NOT chain multiple commands using '&&', ';', '||', or line continuations. Return each command as a separate list item in the JSON array so they can be run one-by-one.
    - Good: [ {"command": "pnpm add express"}, {"command": "pnpm run dev"} ]
@@ -142,7 +145,6 @@ ITERATIVE FIXING POLICY:
 `;
 
     let userPrompt: string;
-    const currentIteration = typeof iterationNumber === 'number' && iterationNumber > 0 ? iterationNumber : 1;
     const directoryFilesContext = Array.isArray(currentDirectoryFiles) && currentDirectoryFiles.length > 0
       ? `\n\nCurrent Directory Files:\n${currentDirectoryFiles.map((f: { name?: string; path?: string }) => `- ${f.path || f.name || 'unknown'}`).join('\n')}`
       : '';
@@ -171,7 +173,6 @@ IMPORTANT: Focus your changes primarily on the selected text section above. Make
 Context:
 - Current file name: ${fileName || 'unknown'}
 - Current file path: ${filePath || 'unknown'}
- - Iteration number: ${currentIteration}
 `;
     } else {
       const additionalFilesContext = Array.isArray(additionalFiles) && additionalFiles.length > 0
@@ -190,7 +191,7 @@ ${additionalFilesContext}
  Context:
  - Current file name: ${fileName || 'unknown'}
  - Current file path: ${filePath || 'unknown'}
-  - Iteration number: ${currentIteration}
+  
 
 Please provide the modified code based on these instructions.` : `Instructions: ${instruction}${directoryFilesContext}
 ${additionalFilesContext}
@@ -198,7 +199,7 @@ ${additionalFilesContext}
 Context:
 - Current file name: ${fileName || 'unknown'}
 - Current file path: ${filePath || 'unknown'}
- - Iteration number: ${currentIteration}
+  
 
 Please create new code based on these instructions. Since no source code was provided, create a complete implementation from scratch.`;
     }

@@ -30,6 +30,7 @@ type XTermTerminal = {
   rows: number;
   options: Record<string, unknown>;
   scrollToBottom?: () => void;
+  getSelection?: () => string;
 };
 
 // Component that safely uses XTerm hooks (only renders when library is loaded)
@@ -44,6 +45,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   bottomPadding = 64
 }, ref) => {
   const lastOutputRef = useRef('');
+  const termInstanceRef = useRef<XTermTerminal | null>(null);
 
   // Always import and use the hook since this component only renders when available
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -63,7 +65,9 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
       foreground: theme === 'dark' ? '#cccccc' : '#24292e',
       cursor: theme === 'dark' ? '#cccccc' : '#24292e',
       cursorAccent: theme === 'dark' ? '#1a1a1a' : '#ffffff',
-      selection: theme === 'dark' ? '#3e3e3e' : '#d0d7de',
+      // Use xterm theme props for selection; 'selection' is not used by xterm
+      selectionBackground: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,120,212,0.25)',
+      selectionForeground: theme === 'dark' ? '#ffffff' : '#24292e',
       black: theme === 'dark' ? '#2d3748' : '#000000',
       red: theme === 'dark' ? '#f56565' : '#d73a49',
       green: theme === 'dark' ? '#68d391' : '#2da44e',
@@ -89,6 +93,15 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
     macOptionIsMeta: true,
     windowsMode: false,
   }), [theme]);
+
+  // Utility to strip ANSI escape codes (ESC-prefixed) and stray bracket color codes like "[41m"
+  const stripAnsi = (value: string): string => {
+    // ESC or C1 control codes
+    const escSeq = /[\u001B\u009B][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+    // Stray SGR bracket codes that sometimes leak
+    const bracketSGR = /\[[0-9;]*m/g;
+    return value.replace(escSeq, "").replace(bracketSGR, "");
+  };
 
   // Handle terminal data input
   const handleData = useCallback(async (data: string) => {
@@ -119,17 +132,22 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   }, [isReady, onSendInput, onSendControlKey]);
 
   const handleCustomKeyEvent = useCallback((event: KeyboardEvent): boolean => {
-    // Allow copy/paste when there's a selection
     if (event.ctrlKey || event.metaKey) {
-      if (event.key === 'c' && window.getSelection()?.toString()) {
-        return false; // Allow browser copy only when text is selected
+      if (event.key.toLowerCase() === 'c') {
+        const termSel = (termInstanceRef.current && typeof termInstanceRef.current.getSelection === 'function') ? termInstanceRef.current.getSelection() : '';
+        const domSel = window.getSelection()?.toString() || '';
+        const selection = termSel || domSel;
+        if (selection) {
+          try { void navigator.clipboard.writeText(stripAnsi(selection)); } catch { }
+          return false; // prevent default so we copy our cleaned text
+        }
+        return true;
       }
-      if (event.key === 'v') {
+      if (event.key.toLowerCase() === 'v') {
         return false; // Allow browser paste
       }
     }
-    // Allow all other keys to be processed by xterm
-    return true;
+    return true; // let xterm handle the rest
   }, []);
 
   const listeners = useMemo(() => ({
@@ -145,6 +163,10 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
 
   const xtermRef = xtermResult.ref;
   const terminal = xtermResult.instance as XTermTerminal | null;
+
+  useEffect(() => {
+    termInstanceRef.current = terminal;
+  }, [terminal]);
 
   // Expose methods to parent component
   useImperativeHandle(ref, () => ({

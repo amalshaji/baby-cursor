@@ -14,6 +14,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
 import { Eye, LoaderCircle, Mic, MicOff, RotateCw, Square, TerminalIcon, Undo2, Zap } from "lucide-react";
+import { toast } from "sonner";
 import Image from "next/image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
@@ -26,6 +27,10 @@ import { useWebContainer } from "./hooks/useWebContainer";
 import ActivityPill from "./components/ActivityPill";
 import FolderTree from "./components/FolderTree";
 import ConfirmDialog, { type ConfirmState } from "./components/dialogs/ConfirmDialog";
+import ProjectsDialog from "./components/dialogs/ProjectsDialog";
+import { useProjects } from "./hooks/useProjects";
+import { scratchTemplateFiles } from "./lib/project-templates";
+import { filterOutIgnoredPaths, isIgnoredPath } from "./lib/path-filters";
 import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
 import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
@@ -33,6 +38,7 @@ import WaveformVisualizer from "./components/WaveformVisualizer";
 import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
 import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
 import { parseResponse } from "./lib/parse-response";
+import { stripAnsi } from "./lib/ansi";
 
 // moved to ./lib/editor-utils
 
@@ -126,6 +132,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [isExecutingCommands, setIsExecutingCommands] = useState(false);
   const [shouldRunCommandsWhenReady, setShouldRunCommandsWhenReady] = useState(false);
   const [pendingSummary, setPendingSummary] = useState<string | null>(null);
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [projectGuard, setProjectGuard] = useState<'checking' | 'valid' | 'missing'>('checking');
 
   // Helper function to show pending summary
   const showPendingSummary = useCallback(() => {
@@ -153,7 +161,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     title: string,
     description: string,
     onConfirm: () => void,
-  ) => setConfirmDialog({ open: true, title, description, onConfirm });
+  ) => {
+    let handled = false;
+    const once = () => {
+      if (handled) return;
+      handled = true;
+      try { onConfirm(); } finally { setConfirmDialog(null); }
+    };
+    setConfirmDialog({ open: true, title, description, onConfirm: once });
+  };
 
   // Update mention data when files change
   useEffect(() => {
@@ -188,10 +204,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     writeFile,
     readFile,
     listDirectory,
-    deleteFile: deleteFileFromWebContainer,
     createDirectory,
     watchFileSystem,
+    clearTerminalOutput,
+    replaceFileSystemWith,
   } = useWebContainer();
+
+  // Project routing & state
+  const { projectId, loadProjectFiles, saveFile, deleteFileInProject, getProjectById } = useProjects();
+  const [activeProjectMeta, setActiveProjectMeta] = useState<{ name: string; description?: string } | null>(null);
+  const [projectsDialogOpen, setProjectsDialogOpen] = useState(false);
 
   // Utility function to build folder tree from files and discovered directories
   const buildFolderTree = (fileList: File[], directories: Set<string>): FolderTreeItem[] => {
@@ -346,20 +368,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const createNewFolder = async () => {
     const folderPath = prompt("Enter folder path (e.g., 'src' or 'src/components'):");
     if (!folderPath) return;
-
-    try {
-      const normalizedPath = folderPath.startsWith('/') ? folderPath : `/${folderPath}`;
-
-      if (webcontainer && isReady) {
-        await createDirectory(normalizedPath);
+    const normalizedPath = folderPath.startsWith('/') ? folderPath : `/${folderPath}`;
+    openConfirm(`Create folder at ${normalizedPath}?`, '', async () => {
+      try {
+        if (webcontainer && isReady) {
+          // Use shell via runCommandAndWait so WC owns the operation
+          await runCommandAndWait(`mkdir -p ${JSON.stringify(normalizedPath)}`);
+        }
+        setExpandedFolders(prev => new Set([...prev, normalizedPath]));
+      } catch (err) {
+        console.error('Failed to create folder:', err);
+        toast.error('Failed to create folder');
       }
-
-      // Add to expanded folders so it's visible
-      setExpandedFolders(prev => new Set([...prev, normalizedPath]));
-    } catch (err) {
-      console.error("Failed to create folder:", err);
-      alert("Failed to create folder");
-    }
+    });
   };
 
   // Helper function to check if a folder is a system/dependency folder
@@ -524,6 +545,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const syncToWebContainerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const userInteractionRef = useRef<number>(0);
   const filesRef = useRef<File[]>([]);
+  const wcChangedPathsRef = useRef<Set<string>>(new Set());
 
   // Keep a ref to the latest files to avoid stale closures in intervals/timeouts
   useEffect(() => {
@@ -600,6 +622,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       for (const entry of entries) {
         const fullPath = dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
 
+        if (isIgnoredPath(fullPath)) continue;
+
         if (entry.type === 'file') {
           try {
             const content = await readFile(fullPath);
@@ -619,9 +643,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 files.push(existingFile);
               }
             } else {
-              // Add new file - NEVER make it active during sync
+              // Add new file - use full path as stable unique id; NEVER make it active during sync
               files.push({
-                id: `wc-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+                id: fullPath,
                 name: entry.name,
                 content,
                 language,
@@ -778,20 +802,53 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!webcontainer || !isReady) return;
 
     // Initial sync shortly after ready
-    const initialTimeout = setTimeout(() => {
-      syncFromWebContainer();
+    const initialTimeout = setTimeout(async () => {
+      await syncFromWebContainer();
+      // Reconcile DB with current WC snapshot to remove any stale files (e.g., old /index.js)
+      try {
+        if (projectId) {
+          const currentPaths = new Set(filesRef.current.map(f => f.path));
+          const dbFiles = await loadProjectFiles(projectId);
+          const stale = dbFiles.filter(df => !currentPaths.has(df.path));
+          if (stale.length > 0) {
+            await Promise.all(stale.map(df => deleteFileInProject(projectId, df.path))).catch(() => undefined);
+          }
+        }
+      } catch (err) {
+        console.warn('DB reconcile failed:', err);
+      }
     }, 500);
 
     const debounceRef: { timer: NodeJS.Timeout | null } = { timer: null };
-    const unsubscribe = watchFileSystem?.((event, filename) => {
+    const unsubscribe = watchFileSystem?.(async (event, filename) => {
+      // Normalize to absolute path
+      const absPath = filename.startsWith('/') ? filename : `/${filename}`;
+      if (isIgnoredPath(absPath)) return;
+      if (projectId) {
+        wcChangedPathsRef.current.add(absPath);
+      }
       // Debounce bursty events
       if (debounceRef.timer) clearTimeout(debounceRef.timer);
       debounceRef.timer = setTimeout(() => {
         // Skip syncing if the user just typed to avoid flicker
         syncFromWebContainer();
+        // Flush DB writes for changed paths
+        (async () => {
+          const paths = Array.from(wcChangedPathsRef.current);
+          wcChangedPathsRef.current.clear();
+          if (!projectId) return;
+          for (const p of paths) {
+            try {
+              const content = await readFile(p);
+              await saveFile(projectId, p, content);
+            } catch {
+              await deleteFileInProject(projectId, p);
+            }
+          }
+        })();
       }, 300);
       // Optionally log
-      console.debug(`fs.watch: ${event} ${filename}`);
+      console.debug(`fs.watch: ${event} ${absPath}`);
     });
 
     return () => {
@@ -800,7 +857,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (typeof unsubscribe === 'function') unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [webcontainer, isReady]);
+  }, [webcontainer, isReady, projectId]);
 
   // Auto-switch to preview tab when server becomes available (but allow manual override)
   useEffect(() => {
@@ -820,6 +877,111 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       iframe.src = iframe.src;
     }
   }, [serverReadyCount, serverUrl]);
+
+  // On first load or when project id changes, validate and show Manage Projects when missing/invalid
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    (async () => {
+      if (!projectId) {
+        setProjectsDialogOpen(true);
+        setIsBootstrapping(false);
+        setProjectGuard('missing');
+        return;
+      }
+      try {
+        const rec = await getProjectById(projectId);
+        if (!rec) {
+          toast.error('Project not found. Please select or create a project.');
+          setProjectsDialogOpen(true);
+          setIsBootstrapping(false);
+          setProjectGuard('missing');
+        } else {
+          setProjectGuard('valid');
+        }
+      } catch {
+        // If DB check fails for any reason, allow user to pick a project
+        setProjectsDialogOpen(true);
+        setIsBootstrapping(false);
+        setProjectGuard('missing');
+      }
+    })();
+  }, [projectId, getProjectById]);
+
+  // Load active project metadata for display
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!projectId) {
+        setActiveProjectMeta(null);
+        return;
+      }
+      const rec = await getProjectById(projectId);
+      if (!cancelled) {
+        setActiveProjectMeta(rec ? { name: rec.name, description: rec.description } : null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [projectId, getProjectById]);
+
+  // Handle project switches: reset state, load DB/template into WebContainer, then start syncing
+  useEffect(() => {
+    if (!projectId || !webcontainer || !isReady || projectGuard !== 'valid') return;
+    let cancelled = false;
+    (async () => {
+      setIsBootstrapping(true);
+      try {
+        // Reset UI state
+        setFiles([]);
+        setDiscoveredDirectories(new Set());
+        setPendingCode(null);
+        setPendingFileUpdates([]);
+        setPendingInlineCode(null);
+        setDiffBaseContent(null);
+        setChatHistory([]);
+        setCheckpoints([]);
+        setSuggestedCommands([]);
+        setResponse("");
+        clearTerminalOutput();
+
+        // Load project files from DB
+        const dbFiles = await loadProjectFiles(projectId);
+        // Logging: show DB snapshot on load
+        try {
+          console.log("📦 DB snapshot on load:", {
+            projectId,
+            count: dbFiles.length,
+            files: dbFiles.map(f => ({ path: f.path, size: f.content?.length ?? 0 })).slice(0, 50),
+          });
+        } catch { }
+        // Filter ignored paths (e.g., node_modules) defensively
+        const filesToWrite = filterOutIgnoredPaths(
+          dbFiles.filter(f => !isIgnoredPath(f.path)).map(f => ({ path: f.path, content: f.content }))
+        );
+        const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
+
+        if (cancelled) return;
+        await replaceFileSystemWith(seedFiles);
+
+        // Logging after replacing FS
+        try {
+          console.log("🔁 WebContainer replaced from DB:", {
+            projectId,
+            wrote: seedFiles.map(f => f.path).slice(0, 50),
+            wroteCount: seedFiles.length,
+          });
+        } catch { }
+
+        if (cancelled) return;
+        // Trigger an initial sync into UI
+        await new Promise(res => setTimeout(res, 300));
+        await syncFromWebContainer();
+      } finally {
+        if (!cancelled) setIsBootstrapping(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, webcontainer, isReady, projectGuard]);
 
   // Load checkpoints from localStorage on mount and create initial checkpoint
   useEffect(() => {
@@ -1022,7 +1184,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           title: "Command Failed",
           description: `Command failed (step ${result.failedIndex + 1}):`,
           command: failedCommand,
-          output: commandOutput
+          output: stripAnsi(commandOutput)
         });
       }
     } catch (err) {
@@ -1081,6 +1243,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
+
+    // Default-skip any pending commands when a new instruction is submitted
+    setChatHistory((prev) => prev.map(msg =>
+      msg.assistantType === 'activity' && msg.activities
+        ? {
+          ...msg,
+          activities: msg.activities.map(a =>
+            a.type === 'commands' && a.data?.status === 'pending'
+              ? { ...a, data: { ...a.data, status: 'rejected' } }
+              : a
+          )
+        }
+        : msg
+    ));
+    setSuggestedCommands([]);
+    setCommandStatuses([]);
+    setCanShowCommands(false);
+    setQueuedSingleCommandIndex(null);
+    setIsExecutingCommands(false);
 
     // Get source code (can be empty for new code generation)
     const sourceCodeToSend = pendingCode || activeFile?.content || "";
@@ -1233,16 +1414,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     setChatHistory((prev) => [...prev, activityMessage]);
                   }
                 }
-                // Store commands only for generation
-                setSuggestedCommands(type === "generation" ? (commands || []) : []);
+                // Store commands for generation and execution
+                setSuggestedCommands((type === "generation" || type === "execution") ? (commands || []) : []);
 
-                // For generation, keep summary to show after commands; for explanation, summary already shown
-                if (type === "generation" && explanation) {
+                // For generation, keep summary to show after commands; for explanation already shown; for execution, explanation optional
+                if ((type === "generation" || type === "execution") && explanation) {
                   setPendingSummary(explanation);
                 }
 
-                // Show commands only for generation
-                if (type === "generation" && commands && commands.length > 0) {
+                // Show commands for generation and execution
+                if ((type === "generation" || type === "execution") && commands && commands.length > 0) {
                   const commandsActivity: AgentActivity = {
                     id: `commands-${Date.now()}`,
                     type: 'commands',
@@ -1635,28 +1816,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // File management functions
   const createNewFile = async (folderPath?: string, providedName?: string) => {
-    const fileName = providedName ?? prompt("Enter file name:", "untitled.js");
+    const fileName = providedName ?? prompt('Enter file name:', 'untitled.js');
     if (!fileName) return;
-
+    const language = getLanguageFromFileName(fileName);
+    const defaultContent = `// ${fileName}\n`;
+    const fullPath = (folderPath && folderPath !== '/') ? `${folderPath.replace(/\/$/, '')}/${fileName}` : `/${fileName}`;
     try {
-      const language = getLanguageFromFileName(fileName);
-      const defaultContent = `// ${fileName}\n`;
-
-      // Build full path - either in specified folder or root
-      let fullPath: string;
-      if (folderPath && folderPath !== '/') {
-        fullPath = `${folderPath.replace(/\/$/, '')}/${fileName}`;
-      } else {
-        fullPath = `/${fileName}`;
-      }
-
-      // Create in WebContainer filesystem first
       if (webcontainer && isReady) {
-        await writeFile(fullPath, defaultContent);
+        await runCommandAndWait(`bash -lc "printf %s ${JSON.stringify(defaultContent)} > ${JSON.stringify(fullPath)}"`);
       }
-
+      if (projectId) {
+        try { await saveFile(projectId, fullPath, defaultContent); } catch { }
+      }
       const newFile: File = {
-        id: Date.now().toString(),
+        id: fullPath,
         name: fileName,
         content: defaultContent,
         language,
@@ -1664,36 +1837,45 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         timestamp: new Date(),
         path: fullPath,
       };
-
       setFiles((prev) => {
         const updated = prev.map((f) => ({ ...f, isActive: false }));
         return [...updated, { ...newFile, isActive: true }];
       });
-
-      // Expand parent folder if file was created in a folder
       if (folderPath && folderPath !== '/') {
         setExpandedFolders(prev => new Set([...prev, folderPath]));
       }
     } catch (err) {
-      console.error("Failed to create file:", err);
-      alert("Failed to create file in filesystem");
+      console.error('Failed to create file:', err);
+      toast.error('Failed to create file');
     }
   };
 
-  const deleteFile = async (fileId: string) => {
-    if (files.length === 1) {
-      alert("Cannot delete the last file");
+  const deleteFile = async (filePathOrId: string) => {
+    console.log('deleteFile', filePathOrId);
+    const willDelete = files.some(f => f.id === filePathOrId || f.path === filePathOrId);
+    const remaining = willDelete ? files.length - 1 : files.length;
+    if (remaining < 1) {
+      toast.error("Cannot delete the last file");
       return;
     }
-    const fileToDelete = files.find((f) => f.id === fileId);
+
+    console.log('files', files);
+    const fileToDelete = files.find((f) => f.id === filePathOrId || f.path === filePathOrId);
+    console.log('fileToDelete', fileToDelete);
     if (!fileToDelete) return;
     openConfirm(`Delete ${fileToDelete.path}?`, 'This action cannot be undone.', async () => {
       try {
         if (webcontainer && isReady) {
-          await deleteFileFromWebContainer(fileToDelete.path);
+          await runCommandAndWait(`rm ${JSON.stringify(fileToDelete.path)}`);
+        }
+        if (projectId) {
+          try { await deleteFileInProject(projectId, fileToDelete.path); } catch (err) {
+            console.error("Failed to delete file in project:", err);
+            toast.error("Failed to delete file in project");
+          }
         }
         setFiles((prev) => {
-          const filtered = prev.filter((f) => f.id !== fileId);
+          const filtered = prev.filter((f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path);
           if (fileToDelete.isActive && filtered.length > 0) {
             filtered[0].isActive = true;
           }
@@ -1701,7 +1883,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         });
       } catch (err) {
         console.error("Failed to delete file:", err);
-        alert("Failed to delete file from filesystem");
+        toast.error("Failed to delete file from filesystem");
       }
     });
   };
@@ -1713,7 +1895,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       openConfirm(`Delete empty folder ${folderPath}?`, '', async () => {
         try {
           if (webcontainer && isReady) {
-            await deleteFileFromWebContainer(folderPath);
+            await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
+          }
+          if (projectId) {
+            try {
+              const folderPrefix = folderPath.endsWith('/') ? folderPath : `${folderPath}/`;
+              await Promise.all(files
+                .filter(f => f.path.startsWith(folderPrefix) || f.path === folderPath)
+                .map(f => deleteFileInProject(projectId, f.path))
+              );
+            } catch (err) {
+              console.error("Failed to delete files in folder:", err);
+              toast.error("Failed to delete files in folder");
+            }
           }
           setExpandedFolders(prev => {
             const newSet = new Set(prev);
@@ -1722,14 +1916,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           });
         } catch (err) {
           console.error("Failed to delete folder:", err);
-          alert("Failed to delete folder");
+          toast.error("Failed to delete folder");
         }
       });
     } else {
       openConfirm(`Delete folder ${folderPath}?`, `This will delete ${filesInFolder.length} file(s) inside.`, async () => {
         try {
           if (webcontainer && isReady) {
-            await deleteFileFromWebContainer(folderPath);
+            await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
+          }
+          if (projectId) {
+            try { await Promise.all(filesInFolder.map(f => deleteFileInProject(projectId, f.path))); } catch { }
           }
           setFiles((prev) => {
             const filtered = prev.filter(f => !f.path.startsWith(folderPath + '/') && f.path !== folderPath);
@@ -1746,14 +1943,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           });
         } catch (err) {
           console.error("Failed to delete folder:", err);
-          alert("Failed to delete folder");
+          toast.error("Failed to delete folder");
         }
       });
     }
   };
 
-  const selectFile = (fileId: string) => {
-    console.log('🎯 User selecting file:', fileId);
+  const selectFile = (filePathOrId: string) => {
+    console.log('🎯 User selecting file:', filePathOrId);
 
     // Mark user interaction to prevent sync interference
     userInteractionRef.current = Date.now();
@@ -1761,13 +1958,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Log for debugging
     console.log('🛡️ User interaction timestamp set:', userInteractionRef.current);
 
-    setFiles((prev) => prev.map((f) => ({ ...f, isActive: f.id === fileId })));
+    setFiles((prev) => prev.map((f) => ({ ...f, isActive: f.id === filePathOrId || f.path === filePathOrId })));
     setPendingCode(null);
     setPendingInlineCode(null);
   };
 
-  const renameFile = (fileId: string) => {
-    const file = files.find((f) => f.id === fileId);
+  const renameFile = (filePathOrId: string) => {
+    const file = files.find((f) => f.id === filePathOrId || f.path === filePathOrId);
     if (!file) return;
 
     const newName = prompt("Enter new name:", file.name);
@@ -1775,7 +1972,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     const language = getLanguageFromFileName(newName);
     setFiles((prev) =>
-      prev.map((f) => (f.id === fileId ? { ...f, name: newName, language } : f))
+      prev.map((f) => (f.id === filePathOrId || f.path === filePathOrId ? { ...f, name: newName, language } : f))
     );
   };
 
@@ -1813,22 +2010,41 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const samplePrompts = [
-    "Add error handling to this function",
-    "Convert this to TypeScript",
-    "Add input validation",
-    "Explain this code",
     "Create a new React component",
-    "Add TypeScript types",
-    "Create a web server with Express",
-    "Write a function to fetch data from API",
+    "Create a web server with Express and HTML",
+    "Write a function to fetch data from GitHub API",
+    "Explain this code",
   ];
 
 
 
   return (
-    <div className="h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
+    <div className="relative h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
+      {(isBootstrapping || projectGuard !== 'valid') && (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center" style={{ backgroundColor: 'var(--background)', color: 'var(--foreground)' }}>
+          {(() => {
+            const phrases = [
+              'Feeding the baby containers…',
+              'Teaching tiny terminals to babble…',
+              'Gathering crayons for your code…',
+            ];
+            const phrase = phrases[Math.floor(Date.now() / 3000) % phrases.length];
+            return (
+              <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-md border bg-background shadow-sm">
+                <Image src="/icon.svg" alt="Baby Cursor" width={40} height={40} priority />
+                <div className="text-sm font-medium">Setting up your project…</div>
+                <div className="text-xs opacity-70">{phrase}</div>
+                <div className="flex items-center gap-2 text-xs opacity-60">
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                  <span>Booting environment</span>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
       {/* File Explorer */}
-      {showFileExplorer && (
+      {projectGuard === 'valid' && showFileExplorer && (
         <div
           ref={leftSidebarRef}
           className="h-full border-r flex flex-col relative"
@@ -1906,7 +2122,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 h-full flex flex-col overflow-hidden min-w-0">
+      <div className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0">
         {/* Editor Section */}
         <div
           className={`flex flex-col overflow-hidden ${showTerminal ? "flex-1" : "h-full"}`}
@@ -1922,28 +2138,34 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
-            <div className="flex items-center gap-2">
-              {/* Explorer moved to layout sidebar */}
-              <div
-                className="text-sm font-medium"
-                style={{ color: "var(--sidebar-text)" }}
-              >
-                {activeFile?.name || "No file selected"}
+            <div className="flex items-start gap-4 min-w-0">
+              {/* File and project meta */}
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="text-sm font-semibold truncate" style={{ color: "var(--sidebar-text)" }}>
+                    {activeFile?.name || "No file selected"}
+                  </div>
+                  {files.length > 1 && (
+                    <span className="px-2 py-0.5 rounded-full text-xs" style={{ backgroundColor: "var(--sidebar-pill-bg)", color: "var(--sidebar-pill-text)", border: `1px solid var(--sidebar-pill-border)` }}>
+                      {files.findIndex((f) => f.isActive) + 1} of {files.length}
+                    </span>
+                  )}
+                  {syncingFromWebContainer.current && (
+                    <span className="flex items-center gap-1 text-xs" style={{ color: "var(--sidebar-text-secondary)" }}>
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                      Syncing
+                    </span>
+                  )}
+                </div>
+                {activeProjectMeta && (
+                  <div className="flex items-center gap-2 mt-0.5 min-w-0">
+                    <div className="text-xs font-medium truncate" style={{ color: "var(--sidebar-text)" }}>{activeProjectMeta.name}</div>
+                    {activeProjectMeta.description && (
+                      <div className="text-xs opacity-70 truncate" style={{ color: "var(--sidebar-text)" }}>{activeProjectMeta.description}</div>
+                    )}
+                  </div>
+                )}
               </div>
-              {files.length > 1 && (
-                <div
-                  className="text-xs"
-                  style={{ color: "var(--sidebar-text-secondary)" }}
-                >
-                  ({files.findIndex((f) => f.isActive) + 1} of {files.length})
-                </div>
-              )}
-              {syncingFromWebContainer.current && (
-                <div className="flex items-center gap-1 text-xs" style={{ color: "var(--sidebar-text-secondary)" }}>
-                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                  <span>Syncing...</span>
-                </div>
-              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -1992,7 +2214,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 className="flex items-center gap-1"
               >
                 <TerminalIcon className="size-4" />
-                Terminal
+                <span className="text-xs">Terminal</span>
               </Button>
 
 
@@ -2011,7 +2233,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 onChange={updateFileContent}
                 value={activeFile.content}
                 pendingCode={pendingCode}
-                showDiff={!!pendingCode && responseType === "generation"}
+                showDiff={!!pendingCode && (responseType === "generation")}
                 diffBase={diffBaseContent}
                 onInlineEdit={handleInlineEdit}
                 pendingInlineCode={pendingInlineCode}
@@ -2039,6 +2261,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           bottomPadding={40}
         />
       </div>
+
+      <ProjectsDialog open={projectsDialogOpen} onClose={() => setProjectsDialogOpen(false)} disableClose={projectGuard !== 'valid'} />
 
       {/* Chat Sidebar */}
       <div
@@ -2084,7 +2308,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
           <div className="flex items-center gap-2">
             <ThemeSwitcher />
-            <Button onClick={handleNewChat} className="text-xs" variant="default">
+            <Button onClick={() => setProjectsDialogOpen(true)} className="text-xs" size="sm" variant="outline">
+              Manage Projects
+            </Button>
+            <Button onClick={handleNewChat} className="text-xs" size="sm" variant="default">
               New Chat
             </Button>
           </div>
@@ -2458,10 +2685,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       </Mention.Portal>
                     </Mention.Root>
                   </div>
-                  {(pendingCode || pendingFileUpdates.length > 0) && responseType === "generation" && (
+                  {(pendingCode || pendingFileUpdates.length > 0) && (responseType === "generation") && (
                     <div className="flex items-center gap-1.5">
                       <Button size="sm" onClick={handleAcceptCode} className="h-6 px-2 text-xs">Accept</Button>
-                      <Button size="sm" variant="outline" onClick={handleUndoCode} className="h-6 px-2 text-xs">Reject</Button>
+                      <Button size="sm" variant="destructive" onClick={handleUndoCode} className="h-6 px-2 text-xs">Reject</Button>
                     </div>
                   )}
                 </div>
@@ -2544,7 +2771,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     /* Normal interface */
                     <div className="flex items-center gap-2">
                       <Button onClick={() => handleSubmit()} disabled={!instruction.trim() || isLoading} size="sm">
-                        {isLoading ? "Generating..." : "Apply (⌘↵)"}
+                        {isLoading ? (
+                          <>
+                            <LoaderCircle className="h-3 w-3 animate-spin mr-1" />
+                            Generating...
+                          </>
+                        ) : (
+                          <span className="text-xs">
+                            Apply (⌘↵)
+                          </span>
+                        )}
                       </Button>
 
                       {speechSupported ? (
@@ -2559,7 +2795,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           title={`Click to record or hold ${keyboardShortcut}`}
                         >
                           <Mic className="h-3 w-3" />
-                          <span>Record</span>
                           <span className="text-gray-400 text-[10px]">({keyboardShortcut})</span>
                         </Button>
                       ) : (
@@ -2583,7 +2818,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           Model:
                         </span>
                         <Select value={selectedModel} onValueChange={(v) => setSelectedModel(v)}>
-                          <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]">
+                          <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]" size="sm">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>

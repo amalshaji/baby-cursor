@@ -3,7 +3,7 @@ alwaysApply: true
 ---
 
 - This is a nextjs project
-- The project uses bun for package management
+- The project uses pnpm for package management
 - Do not add unnecessary comments
 - Use geist mono font for code blocks
 - Use geist sans for anything else

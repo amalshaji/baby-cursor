@@ -10,7 +10,7 @@ export default function ThemeSwitcher() {
     <Button
       onClick={toggleTheme}
       variant="outline"
-      size="icon"
+      size="sm"
       title={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
       aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
     >

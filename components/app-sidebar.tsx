@@ -107,11 +107,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </AlertDialog>
             <Button size="sm" onClick={() => setCreateState({ type: 'file', basePath: '/' })}>
               <Plus className="size-4" />
-              File
+              <span className="text-xs">File</span>
             </Button>
             <Button size="sm" variant="outline" onClick={() => setCreateState({ type: 'folder', basePath: '/' })}>
               <Plus className="size-4" />
-              Folder
+              <span className="text-xs">Folder</span>
             </Button>
           </div>
         </SidebarHeader>

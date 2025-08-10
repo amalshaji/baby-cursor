@@ -2,6 +2,8 @@
 
 import { Editor, DiffEditor } from "@monaco-editor/react";
 import React, { useState, useRef, useCallback, forwardRef, useImperativeHandle, useEffect } from "react";
+import { Button } from "@/components/ui/button";
+import { Check, X } from "lucide-react";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore - Monaco editor types not available in production build environment
 import type { editor } from "monaco-editor";
@@ -100,6 +102,9 @@ function CodeEditorInternal({
     dialogPosition: { x: 0, y: 0 },
     width: 400,
   });
+  const inlineEditRef = useRef(inlineEdit);
+  useEffect(() => { inlineEditRef.current = inlineEdit; }, [inlineEdit]);
+  const editorDisposablesRef = useRef<Array<{ dispose: () => void }>>([]);
   const [instruction, setInstruction] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -154,7 +159,7 @@ function CodeEditorInternal({
 
     // Set initial theme
     monaco.editor.setTheme(currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light');
-  }, []);
+  }, [currentTheme]);
 
   // Update Monaco editor theme when currentTheme changes
   useEffect(() => {
@@ -205,59 +210,91 @@ function CodeEditorInternal({
       }
     });
 
-    // Add Cmd+K keyboard shortcut
+    // Helper to compute and update dialog position based on current selection or cursor
+    const updateDialogPosition = () => {
+      const model = editor.getModel();
+      const selection = editor.getSelection();
+      if (!model || !selection) return;
+      const hasSelection = !selection.isEmpty();
+      const start = hasSelection ? selection.getStartPosition() : selection.getPosition();
+      const end = hasSelection ? selection.getEndPosition() : selection.getPosition();
+
+      const startPosition = editor.getScrolledVisiblePosition(start);
+      const endPosition = editor.getScrolledVisiblePosition(end);
+      const editorElement = editor.getDomNode();
+      const editorBounds = editorElement?.getBoundingClientRect();
+      if (!startPosition || !endPosition || !editorBounds) return;
+
+      const dialogHeight = 200;
+      const spaceAbove = (editorBounds.top || 0) + (startPosition.top || 0);
+      const spaceBelow = window.innerHeight - (editorBounds.top + endPosition.top + 20);
+      const useAbove = spaceBelow < dialogHeight && spaceAbove > dialogHeight;
+      const dialogY = useAbove
+        ? editorBounds.top + startPosition.top - dialogHeight - 10
+        : editorBounds.top + endPosition.top + 30;
+      const editorWidth = editorBounds.width || 800;
+      const dialogWidth = Math.max(360, Math.min(560, editorWidth / 2));
+
+      setInlineEdit(prev => ({
+        ...prev,
+        dialogPosition: { x: editorBounds.left + startPosition.left, y: dialogY },
+        width: dialogWidth,
+      }));
+    };
+
+    // Add Cmd+K keyboard shortcut (works with or without selection)
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
       const selection = editor.getSelection();
       const model = editor.getModel();
+      if (!selection || !model) return;
 
-      if (selection && model && !selection.isEmpty()) {
-        const selectedText = model.getValueInRange(selection);
-        const startPos = model.getOffsetAt(selection.getStartPosition());
-        const endPos = model.getOffsetAt(selection.getEndPosition());
+      const hasSelection = !selection.isEmpty();
+      const selectedText = hasSelection ? model.getValueInRange(selection) : "";
+      const anchor = hasSelection ? selection.getStartPosition() : selection.getPosition();
+      const startPos = model.getOffsetAt(anchor);
+      const endPos = hasSelection ? model.getOffsetAt(selection.getEndPosition()) : startPos;
 
-        // Get selection position for dialog placement
-        const startPosition = editor.getScrolledVisiblePosition(
-          selection.getStartPosition()
-        );
-        const endPosition = editor.getScrolledVisiblePosition(
-          selection.getEndPosition()
-        );
-        const editorElement = editor.getDomNode();
-        const editorBounds = editorElement?.getBoundingClientRect();
-
-        // Position dialog above or below selection based on available space
-        const dialogHeight = 200; // Approximate dialog height
-        const spaceAbove = (editorBounds?.top || 0) + (startPosition?.top || 0);
-        const spaceBelow =
-          window.innerHeight -
-          ((editorBounds?.top || 0) + (endPosition?.top || 0) + 20);
-
-        const useAbove = spaceBelow < dialogHeight && spaceAbove > dialogHeight;
-        const dialogY = useAbove
-          ? (editorBounds?.top || 0) +
-          (startPosition?.top || 0) -
-          dialogHeight -
-          10
-          : (editorBounds?.top || 0) + (endPosition?.top || 0) + 30;
-
-        // Calculate dialog width as half of editor width
-        const editorWidth = editorBounds?.width || 800;
-        const dialogWidth = Math.max(400, editorWidth / 2);
-
-        setInlineEdit({
-          isOpen: true,
-          selectedText,
-          startPos,
-          endPos,
-          dialogPosition: {
-            x: (editorBounds?.left || 0) + (startPosition?.left || 0),
-            y: dialogY,
-          },
-          width: dialogWidth,
-        });
-        setInstruction("");
-      }
+      // Initialize position then open
+      updateDialogPosition();
+      setInlineEdit({
+        isOpen: true,
+        selectedText,
+        startPos,
+        endPos,
+        dialogPosition: { x: 0, y: 0 }, // will be immediately updated by updateDialogPosition
+        width: 400,
+      });
+      setInstruction("");
+      // Ensure position is set after state flush
+      setTimeout(updateDialogPosition, 0);
     });
+
+    // Keep dialog anchored while scrolling, cursor changes, or resizing
+    editorDisposablesRef.current.forEach(d => d.dispose());
+    editorDisposablesRef.current = [];
+    const d1 = editor.onDidScrollChange(() => {
+      if (inlineEditRef.current.isOpen) updateDialogPosition();
+    });
+    const d2 = editor.onDidChangeCursorSelection(() => {
+      if (inlineEditRef.current.isOpen) updateDialogPosition();
+    });
+    const onResize = () => {
+      if (inlineEditRef.current.isOpen) updateDialogPosition();
+    };
+    window.addEventListener('resize', onResize);
+    editorDisposablesRef.current.push(d1 as unknown as { dispose: () => void });
+    editorDisposablesRef.current.push(d2 as unknown as { dispose: () => void });
+    editorDisposablesRef.current.push({ dispose: () => window.removeEventListener('resize', onResize) });
+  }, []);
+
+  // Cleanup editor disposables on unmount
+  useEffect(() => {
+    return () => {
+      editorDisposablesRef.current.forEach(d => {
+        try { d.dispose(); } catch { }
+      });
+      editorDisposablesRef.current = [];
+    };
   }, []);
 
   useImperativeHandle(ref, () => ({
@@ -416,7 +453,7 @@ function CodeEditorInternal({
           }
         }
 
-        // Keep dialog open to show diff in main editor
+        // Keep dialog open to allow Accept/Reject explicitly
       } catch (error) {
         console.error("Inline edit failed:", error);
       } finally {
@@ -468,124 +505,32 @@ function CodeEditorInternal({
         {/* Accept/Reject buttons for inline edits */}
         {pendingInlineCode && (
           <div className="absolute top-4 right-4 flex items-center gap-2 z-10">
-            <button
+            <Button
+              variant="destructive"
+              size="sm"
               onClick={() => {
                 onRejectInlineEdit?.();
                 setInlineEdit((prev) => ({ ...prev, isOpen: false }));
                 setInstruction("");
               }}
-              className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
             >
-              <span className="text-red-500">✗</span>
-              Reject
-            </button>
-            <button
+              <X className="h-3.5 w-3.5 mr-1" /> Reject
+            </Button>
+            <Button
+              variant="default"
+              size="sm"
               onClick={() => {
                 onAcceptInlineEdit?.();
                 setInlineEdit((prev) => ({ ...prev, isOpen: false }));
                 setInstruction("");
               }}
-              className="px-3 py-1 text-xs bg-[#3e3e3e] text-[#cccccc] rounded hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
             >
-              <span className="text-green-500">✓</span>
-              Accept
-            </button>
+              <Check className="h-3.5 w-3.5 mr-1" /> Accept
+            </Button>
           </div>
         )}
 
-        {/* Inline Edit Dialog */}
-        {inlineEdit.isOpen && (
-          <div
-            className="absolute z-50 bg-white dark:bg-[#252526] border border-gray-300 dark:border-[#3e3e3e] rounded-lg shadow-lg p-4"
-            style={{
-              left: inlineEdit.dialogPosition.x,
-              top: inlineEdit.dialogPosition.y,
-              width: inlineEdit.width,
-            }}
-          >
-            <div className="mb-3">
-              <div className="text-xs text-gray-900 dark:text-[#cccccc] font-medium mb-2">
-                Inline Edit
-              </div>
-            </div>
-
-            <textarea
-              value={instruction}
-              onChange={(e) => setInstruction(e.target.value)}
-              placeholder="Describe the changes you want..."
-              className="w-full h-20 bg-gray-100 dark:bg-[#1e1e1e] text-gray-900 dark:text-[#cccccc] text-sm resize-none border border-gray-300 dark:border-[#3e3e3e] rounded p-2 outline-none focus:border-blue-500 dark:focus:border-[#007acc]"
-              autoFocus
-              onKeyDown={(e) => {
-                if (e.metaKey && e.key === "Enter" && !isProcessing) {
-                  e.preventDefault();
-                  handleInlineEditSubmit();
-                } else if (e.key === "Escape" && !isProcessing) {
-                  e.preventDefault();
-                  handleInlineEditCancel();
-                }
-              }}
-              disabled={isProcessing}
-            />
-
-            <div className="flex items-center justify-between mt-3">
-              <div className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                {isProcessing
-                  ? "Processing..."
-                  : pendingInlineCode
-                    ? "Review diff in editor"
-                    : "⌘↵ to apply • Esc to close"}
-              </div>
-              <div className="flex items-center gap-2">
-                {pendingInlineCode ? (
-                  <>
-                    <button
-                      onClick={() => {
-                        onRejectInlineEdit?.();
-                        setInlineEdit((prev) => ({ ...prev, isOpen: false }));
-                        setInstruction("");
-                      }}
-                      className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
-                    >
-                      <span className="text-red-500">✗</span>
-                      Reject
-                    </button>
-                    <button
-                      onClick={() => {
-                        onAcceptInlineEdit?.();
-                        setInlineEdit((prev) => ({ ...prev, isOpen: false }));
-                        setInstruction("");
-                      }}
-                      className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
-                    >
-                      <span className="text-green-500">✓</span>
-                      Accept
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={handleInlineEditCancel}
-                      disabled={isProcessing}
-                      className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors disabled:bg-gray-100 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
-                    >
-                      Close
-                    </button>
-                    <button
-                      onClick={handleInlineEditSubmit}
-                      disabled={!instruction.trim() || isProcessing}
-                      className="px-3 py-1 text-xs bg-blue-600 dark:bg-[#0e639c] text-white rounded hover:bg-blue-700 dark:hover:bg-[#1177bb] transition-colors disabled:bg-gray-200 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed flex items-center gap-1"
-                    >
-                      {isProcessing && (
-                        <div className="w-3 h-3 border border-[#6a6a6a] border-t-white rounded-full animate-spin"></div>
-                      )}
-                      {isProcessing ? "Applying..." : "Apply"}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Inline Edit Dialog hidden during diff to avoid layout clash */}
       </div>
     );
   }
@@ -657,40 +602,21 @@ function CodeEditorInternal({
             <div className="flex items-center gap-2">
               {pendingInlineCode ? (
                 <>
-                  <button
-                    onClick={onRejectInlineEdit}
-                    className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-red-700 hover:border-red-600"
-                  >
-                    <span className="text-red-500">✗</span>
-                    Reject
-                  </button>
-                  <button
-                    onClick={onAcceptInlineEdit}
-                    className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors flex items-center gap-1 border border-green-700 hover:border-green-600"
-                  >
-                    <span className="text-green-500">✓</span>
-                    Accept
-                  </button>
+                  <Button variant="destructive" size="sm" onClick={onRejectInlineEdit}>
+                    <X className="h-3.5 w-3.5 mr-1" /> Reject
+                  </Button>
+                  <Button variant="default" size="sm" onClick={onAcceptInlineEdit}>
+                    <Check className="h-3.5 w-3.5 mr-1" /> Accept
+                  </Button>
                 </>
               ) : (
                 <>
-                  <button
-                    onClick={handleInlineEditCancel}
-                    disabled={isProcessing}
-                    className="px-3 py-1 text-xs bg-gray-200 dark:bg-[#3e3e3e] text-gray-700 dark:text-[#cccccc] rounded hover:bg-gray-300 dark:hover:bg-[#4e4e4e] transition-colors disabled:bg-gray-100 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed"
-                  >
+                  <Button variant="secondary" size="sm" onClick={handleInlineEditCancel} disabled={isProcessing}>
                     Close
-                  </button>
-                  <button
-                    onClick={handleInlineEditSubmit}
-                    disabled={!instruction.trim() || isProcessing}
-                    className="px-3 py-1 text-xs bg-blue-600 dark:bg-[#0e639c] text-white rounded hover:bg-blue-700 dark:hover:bg-[#1177bb] transition-colors disabled:bg-gray-200 dark:disabled:bg-[#2e2e2e] disabled:text-gray-400 dark:disabled:text-[#6a6a6a] disabled:cursor-not-allowed flex items-center gap-1"
-                  >
-                    {isProcessing && (
-                      <div className="w-3 h-3 border border-[#6a6a6a] border-t-white rounded-full animate-spin"></div>
-                    )}
+                  </Button>
+                  <Button variant="default" size="sm" onClick={handleInlineEditSubmit} disabled={!instruction.trim() || isProcessing}>
                     {isProcessing ? "Applying..." : "Apply"}
-                  </button>
+                  </Button>
                 </>
               )}
             </div>
