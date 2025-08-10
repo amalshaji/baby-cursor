@@ -2010,13 +2010,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const samplePrompts = [
-    "Add error handling to this function",
-    "Convert this to TypeScript",
-    "Add input validation",
-    "Explain this code",
     "Create a new React component",
-    "Create a web server with Express",
-    "Write a function to fetch data from API",
+    "Create a web server with Express and HTML",
+    "Write a function to fetch data from GitHub API",
+    "Explain this code",
   ];
 
 
