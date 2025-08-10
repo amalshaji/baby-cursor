@@ -64,7 +64,9 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
       foreground: theme === 'dark' ? '#cccccc' : '#24292e',
       cursor: theme === 'dark' ? '#cccccc' : '#24292e',
       cursorAccent: theme === 'dark' ? '#1a1a1a' : '#ffffff',
-      selection: theme === 'dark' ? '#3e3e3e' : '#d0d7de',
+      // Use xterm theme props for selection; 'selection' is not used by xterm
+      selectionBackground: theme === 'dark' ? 'rgba(255,255,255,0.15)' : 'rgba(0,120,212,0.25)',
+      selectionForeground: theme === 'dark' ? '#ffffff' : '#24292e',
       black: theme === 'dark' ? '#2d3748' : '#000000',
       red: theme === 'dark' ? '#f56565' : '#d73a49',
       green: theme === 'dark' ? '#68d391' : '#2da44e',
