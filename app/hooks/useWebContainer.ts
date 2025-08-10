@@ -443,16 +443,16 @@ export function useWebContainer(): UseWebContainerReturn {
         }
       }
 
-      return fileEntries.filter(entry =>
-        // Filter out common system/hidden files and directories
-        entry.name &&
-        !entry.name.startsWith('.') &&
-        !['__pycache__', '.git'].includes(entry.name) &&
-        // Filter out temporary files and common build artifacts
-        !entry.name.endsWith('.tmp') &&
-        !entry.name.endsWith('.temp') &&
-        entry.name.length > 0
-      );
+      return fileEntries.filter(entry => {
+        if (!entry.name || entry.name.length === 0) return false;
+        // Always include directories so they can appear in the sidebar, even if blacklisted
+        if (entry.type === 'directory') return true;
+        // For files, filter out hidden/system and temp files
+        if (entry.name.startsWith('.')) return false;
+        if (['__pycache__', '.git'].includes(entry.name)) return false;
+        if (entry.name.endsWith('.tmp') || entry.name.endsWith('.temp')) return false;
+        return true;
+      });
     } catch (err) {
       console.error('Failed to list directory:', err);
       throw err;
