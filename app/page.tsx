@@ -2691,7 +2691,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   {(pendingCode || pendingFileUpdates.length > 0) && (responseType === "generation") && (
                     <div className="flex items-center gap-1.5">
                       <Button size="sm" onClick={handleAcceptCode} className="h-6 px-2 text-xs">Accept</Button>
-                      <Button size="sm" variant="outline" onClick={handleUndoCode} className="h-6 px-2 text-xs">Reject</Button>
+                      <Button size="sm" variant="destructive" onClick={handleUndoCode} className="h-6 px-2 text-xs">Reject</Button>
                     </div>
                   )}
                 </div>
