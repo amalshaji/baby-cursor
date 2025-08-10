@@ -45,6 +45,7 @@ export function useProjects() {
     }, []);
 
     const deleteFileInProject = useCallback(async (id: string, path: string) => {
+        // Mark deleted (tombstone) so it doesn't re-appear on load
         await markFileDeleted(id, path);
     }, []);
 

@@ -799,15 +799,30 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!webcontainer || !isReady) return;
 
     // Initial sync shortly after ready
-    const initialTimeout = setTimeout(() => {
-      syncFromWebContainer();
+    const initialTimeout = setTimeout(async () => {
+      await syncFromWebContainer();
+      // Reconcile DB with current WC snapshot to remove any stale files (e.g., old /index.js)
+      try {
+        if (projectId) {
+          const currentPaths = new Set(filesRef.current.map(f => f.path));
+          const dbFiles = await loadProjectFiles(projectId);
+          const stale = dbFiles.filter(df => !currentPaths.has(df.path));
+          if (stale.length > 0) {
+            await Promise.all(stale.map(df => deleteFileInProject(projectId, df.path))).catch(() => undefined);
+          }
+        }
+      } catch (err) {
+        console.warn('DB reconcile failed:', err);
+      }
     }, 500);
 
     const debounceRef: { timer: NodeJS.Timeout | null } = { timer: null };
     const unsubscribe = watchFileSystem?.(async (event, filename) => {
-      if (isIgnoredPath(filename)) return;
+      // Normalize to absolute path
+      const absPath = filename.startsWith('/') ? filename : `/${filename}`;
+      if (isIgnoredPath(absPath)) return;
       if (projectId) {
-        wcChangedPathsRef.current.add(filename);
+        wcChangedPathsRef.current.add(absPath);
       }
       // Debounce bursty events
       if (debounceRef.timer) clearTimeout(debounceRef.timer);
@@ -830,7 +845,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         })();
       }, 300);
       // Optionally log
-      console.debug(`fs.watch: ${event} ${filename}`);
+      console.debug(`fs.watch: ${event} ${absPath}`);
     });
 
     return () => {
@@ -904,11 +919,28 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
       // Load project files from DB
       const dbFiles = await loadProjectFiles(projectId);
+      // Logging: show DB snapshot on load
+      try {
+        console.log("📦 DB snapshot on load:", {
+          projectId,
+          count: dbFiles.length,
+          files: dbFiles.map(f => ({ path: f.path, size: f.content?.length ?? 0 })).slice(0, 50),
+        });
+      } catch { }
       const filesToWrite = filterOutIgnoredPaths(dbFiles.map(f => ({ path: f.path, content: f.content })));
       const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
 
       if (cancelled) return;
       await replaceFileSystemWith(seedFiles);
+
+      // Logging after replacing FS
+      try {
+        console.log("🔁 WebContainer replaced from DB:", {
+          projectId,
+          wrote: seedFiles.map(f => f.path).slice(0, 50),
+          wroteCount: seedFiles.length,
+        });
+      } catch { }
 
       if (cancelled) return;
       // Trigger an initial sync into UI
@@ -1743,6 +1775,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         if (webcontainer && isReady) {
           await runCommandAndWait(`bash -lc "printf %s ${JSON.stringify(defaultContent)} > ${JSON.stringify(fullPath)}"`);
         }
+        if (projectId) {
+          try { await saveFile(projectId, fullPath, defaultContent); } catch { }
+        }
         const newFile: File = {
           id: fullPath,
           name: fileName,
@@ -1784,6 +1819,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         if (webcontainer && isReady) {
           await runCommandAndWait(`rm ${JSON.stringify(fileToDelete.path)}`);
         }
+        if (projectId) {
+          try { await deleteFileInProject(projectId, fileToDelete.path); } catch (err) {
+            console.error("Failed to delete file in project:", err);
+            toast.error("Failed to delete file in project");
+          }
+        }
         setFiles((prev) => {
           const filtered = prev.filter((f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path);
           if (fileToDelete.isActive && filtered.length > 0) {
@@ -1807,6 +1848,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           if (webcontainer && isReady) {
             await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
           }
+          if (projectId) {
+            try {
+              const folderPrefix = folderPath.endsWith('/') ? folderPath : `${folderPath}/`;
+              await Promise.all(files
+                .filter(f => f.path.startsWith(folderPrefix) || f.path === folderPath)
+                .map(f => deleteFileInProject(projectId, f.path))
+              );
+            } catch (err) {
+              console.error("Failed to delete files in folder:", err);
+              toast.error("Failed to delete files in folder");
+            }
+          }
           setExpandedFolders(prev => {
             const newSet = new Set(prev);
             newSet.delete(folderPath);
@@ -1822,6 +1875,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         try {
           if (webcontainer && isReady) {
             await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
+          }
+          if (projectId) {
+            try { await Promise.all(filesInFolder.map(f => deleteFileInProject(projectId, f.path))); } catch { }
           }
           setFiles((prev) => {
             const filtered = prev.filter(f => !f.path.startsWith(folderPath + '/') && f.path !== folderPath);
