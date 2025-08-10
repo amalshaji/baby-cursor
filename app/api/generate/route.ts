@@ -9,7 +9,7 @@ const cerebras = new Cerebras({
 
 export async function POST(request: NextRequest) {
   try {
-    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, iterationNumber, additionalFiles = [], currentDirectoryFiles = [], model } = await request.json();
+    const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, additionalFiles = [], currentDirectoryFiles = [], model } = await request.json();
 
     // Only instruction is required, source code can be empty for new file generation
     if (!instruction) {
@@ -28,10 +28,10 @@ export async function POST(request: NextRequest) {
 2. Follow the user's instructions precisely
 3. Determine if the request requires code generation, execution (if the user is asking to run a script or project), or is just asking for explanation
 4. If source code is empty, create new code based on the instructions
-5. Return the response in SIX distinct sections: TYPE, CODE (if applicable), EXPLANATION, COMMANDS, AGENT, and ITERATION. Always include the ITERATION section with a concise title for this response.
+5. Return the response in FIVE distinct sections: TYPE, CODE (if applicable), EXPLANATION, COMMANDS, and AGENT.
    - If TYPE is "explanation", do NOT include CODE or COMMANDS content that implies code changes are pending. Focus on a clear summary in EXPLANATION.
    - If TYPE is "generation", INCLUDE CODE (full file content) and, when applicable, COMMANDS.
-   - If TYPE is "execution", focus on returning only COMMANDS necessary to achieve the task. Keep CODE and EXPLANATION empty unless essential.
+   - If TYPE is "execution", focus on returning only COMMANDS necessary to achieve the task. Keep CODE and EXPLANATION empty unless essential. Choose exeution type if the user is asking to run a script or project.
 6. Ensure any generated code is syntactically correct and follows best practices
 7. If the instruction is unclear, ask for clarification
 
@@ -144,7 +144,6 @@ ITERATIVE FIXING POLICY:
 `;
 
     let userPrompt: string;
-    const currentIteration = typeof iterationNumber === 'number' && iterationNumber > 0 ? iterationNumber : 1;
     const directoryFilesContext = Array.isArray(currentDirectoryFiles) && currentDirectoryFiles.length > 0
       ? `\n\nCurrent Directory Files:\n${currentDirectoryFiles.map((f: { name?: string; path?: string }) => `- ${f.path || f.name || 'unknown'}`).join('\n')}`
       : '';
@@ -192,7 +191,7 @@ ${additionalFilesContext}
  Context:
  - Current file name: ${fileName || 'unknown'}
  - Current file path: ${filePath || 'unknown'}
-  - Iteration number: ${currentIteration}
+  
 
 Please provide the modified code based on these instructions.` : `Instructions: ${instruction}${directoryFilesContext}
 ${additionalFilesContext}
@@ -200,7 +199,7 @@ ${additionalFilesContext}
 Context:
 - Current file name: ${fileName || 'unknown'}
 - Current file path: ${filePath || 'unknown'}
- - Iteration number: ${currentIteration}
+  
 
 Please create new code based on these instructions. Since no source code was provided, create a complete implementation from scratch.`;
     }
