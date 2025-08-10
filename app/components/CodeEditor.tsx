@@ -154,7 +154,7 @@ function CodeEditorInternal({
 
     // Set initial theme
     monaco.editor.setTheme(currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light');
-  }, []);
+  }, [currentTheme]);
 
   // Update Monaco editor theme when currentTheme changes
   useEffect(() => {

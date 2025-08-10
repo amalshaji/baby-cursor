@@ -30,6 +30,7 @@ type XTermTerminal = {
   rows: number;
   options: Record<string, unknown>;
   scrollToBottom?: () => void;
+  getSelection?: () => string;
 };
 
 // Component that safely uses XTerm hooks (only renders when library is loaded)
@@ -89,6 +90,12 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
     macOptionIsMeta: true,
     windowsMode: false,
   }), [theme]);
+
+  // Utility to strip ANSI escape codes so copied text is clean
+  const stripAnsi = (value: string): string => {
+    const ansiRegex = /\u001B\[[0-9;]*[A-Za-z]/g;
+    return value.replace(ansiRegex, "");
+  };
 
   // Handle terminal data input
   const handleData = useCallback(async (data: string) => {
@@ -255,6 +262,25 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
           }}>
             {isReady ? 'Ready' : 'Starting...'}
           </span>
+          {/* Copy clean text button */}
+          <button
+            type="button"
+            className="text-xs px-2 py-1 border rounded-md hover:bg-accent hover:text-accent-foreground"
+            onClick={async (e) => {
+              e.stopPropagation();
+              try {
+                const selection = terminal?.getSelection?.() || '';
+                const source = selection || output || '';
+                await navigator.clipboard.writeText(stripAnsi(source));
+              } catch {
+                // noop
+              }
+            }}
+            title="Copy plain text"
+            style={{ color: theme === 'dark' ? '#888888' : '#666666', borderColor: theme === 'dark' ? '#3e3e3e' : '#e1e4e8' }}
+          >
+            Copy
+          </button>
           {onToggle && (
             <span className="text-xs ml-2 opacity-60" style={{
               color: theme === 'dark' ? '#888888' : '#666666'

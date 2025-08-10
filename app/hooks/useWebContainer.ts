@@ -20,6 +20,10 @@ interface UseWebContainerReturn {
     input: WritableStreamDefaultWriter<string> | null;
     output: string;
   };
+  clearTerminalOutput: () => void;
+  resetFileSystem: () => Promise<void>;
+  writeFilesBulk: (files: { path: string; content: string }[]) => Promise<void>;
+  replaceFileSystemWith: (files: { path: string; content: string }[]) => Promise<void>;
   runCommandAndWait: (command: string, options?: { onChunk?: (data: string) => void }) => Promise<number>;
   runCommandsSequentially: (
     commands: string[],
@@ -320,6 +324,11 @@ export function useWebContainer(): UseWebContainerReturn {
     globalOutputCallback = callback;
   };
 
+  const clearTerminalOutput = () => {
+    globalTerminalOutput = '';
+    notifyListeners();
+  };
+
   const writeFile = async (path: string, content: string): Promise<void> => {
     if (!globalWebContainer || !globalIsReady) {
       throw new Error('WebContainer not ready');
@@ -353,6 +362,53 @@ export function useWebContainer(): UseWebContainerReturn {
       console.error('Failed to read file:', err);
       throw err;
     }
+  };
+
+  const ensureDirForPath = async (path: string) => {
+    const parts = path.split('/');
+    if (parts.length <= 2) return;
+    const dirPath = parts.slice(0, -1).join('/');
+    try {
+      await globalWebContainer!.fs.mkdir(dirPath, { recursive: true });
+    } catch {
+      // ignore
+    }
+  };
+
+  const writeFilesBulk = async (files: { path: string; content: string }[]): Promise<void> => {
+    if (!globalWebContainer || !globalIsReady) {
+      throw new Error('WebContainer not ready');
+    }
+    for (const f of files) {
+      await ensureDirForPath(f.path);
+      await globalWebContainer.fs.writeFile(f.path, f.content);
+    }
+    if (globalFileSystemCallback) {
+      for (const f of files) {
+        try { globalFileSystemCallback('change', f.path); } catch { }
+      }
+    }
+  };
+
+  const resetFileSystem = async (): Promise<void> => {
+    if (!globalWebContainer || !globalIsReady) {
+      throw new Error('WebContainer not ready');
+    }
+    try {
+      const entries = await globalWebContainer.fs.readdir('/', { withFileTypes: true });
+      for (const entry of entries) {
+        const fullPath = `/${entry.name}`;
+        await globalWebContainer.fs.rm(fullPath, { recursive: true });
+      }
+    } catch (err) {
+      console.error('Failed to reset filesystem:', err);
+      throw err;
+    }
+  };
+
+  const replaceFileSystemWith = async (files: { path: string; content: string }[]): Promise<void> => {
+    await resetFileSystem();
+    await writeFilesBulk(files);
   };
 
   const listDirectory = async (path: string = '/'): Promise<FileSystemEntry[]> => {
@@ -523,6 +579,10 @@ export function useWebContainer(): UseWebContainerReturn {
       input: globalTerminalInput,
       output: globalTerminalOutput
     },
+    clearTerminalOutput,
+    resetFileSystem,
+    writeFilesBulk,
+    replaceFileSystemWith,
     runCommandAndWait,
     runCommandsSequentially,
     executeCommand,

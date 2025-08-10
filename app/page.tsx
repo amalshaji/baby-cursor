@@ -26,6 +26,10 @@ import { useWebContainer } from "./hooks/useWebContainer";
 import ActivityPill from "./components/ActivityPill";
 import FolderTree from "./components/FolderTree";
 import ConfirmDialog, { type ConfirmState } from "./components/dialogs/ConfirmDialog";
+import ProjectsDialog from "./components/dialogs/ProjectsDialog";
+import { useProjects } from "./hooks/useProjects";
+import { scratchTemplateFiles } from "./lib/project-templates";
+import { filterOutIgnoredPaths, isIgnoredPath } from "./lib/path-filters";
 import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
 import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
@@ -191,7 +195,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     deleteFile: deleteFileFromWebContainer,
     createDirectory,
     watchFileSystem,
+    clearTerminalOutput,
+    replaceFileSystemWith,
   } = useWebContainer();
+
+  // Project routing & state
+  const { projectId, loadProjectFiles, saveFile, deleteFileInProject } = useProjects();
+  const [projectsDialogOpen, setProjectsDialogOpen] = useState(false);
 
   // Utility function to build folder tree from files and discovered directories
   const buildFolderTree = (fileList: File[], directories: Set<string>): FolderTreeItem[] => {
@@ -524,6 +534,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const syncToWebContainerTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const userInteractionRef = useRef<number>(0);
   const filesRef = useRef<File[]>([]);
+  const wcChangedPathsRef = useRef<Set<string>>(new Set());
 
   // Keep a ref to the latest files to avoid stale closures in intervals/timeouts
   useEffect(() => {
@@ -599,6 +610,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
       for (const entry of entries) {
         const fullPath = dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
+
+        if (isIgnoredPath(fullPath)) continue;
 
         if (entry.type === 'file') {
           try {
@@ -783,12 +796,30 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }, 500);
 
     const debounceRef: { timer: NodeJS.Timeout | null } = { timer: null };
-    const unsubscribe = watchFileSystem?.((event, filename) => {
+    const unsubscribe = watchFileSystem?.(async (event, filename) => {
+      if (isIgnoredPath(filename)) return;
+      if (projectId) {
+        wcChangedPathsRef.current.add(filename);
+      }
       // Debounce bursty events
       if (debounceRef.timer) clearTimeout(debounceRef.timer);
       debounceRef.timer = setTimeout(() => {
         // Skip syncing if the user just typed to avoid flicker
         syncFromWebContainer();
+        // Flush DB writes for changed paths
+        (async () => {
+          const paths = Array.from(wcChangedPathsRef.current);
+          wcChangedPathsRef.current.clear();
+          if (!projectId) return;
+          for (const p of paths) {
+            try {
+              const content = await readFile(p);
+              await saveFile(projectId, p, content);
+            } catch {
+              await deleteFileInProject(projectId, p);
+            }
+          }
+        })();
       }, 300);
       // Optionally log
       console.debug(`fs.watch: ${event} ${filename}`);
@@ -800,7 +831,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (typeof unsubscribe === 'function') unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [webcontainer, isReady]);
+  }, [webcontainer, isReady, projectId]);
 
   // Auto-switch to preview tab when server becomes available (but allow manual override)
   useEffect(() => {
@@ -820,6 +851,49 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       iframe.src = iframe.src;
     }
   }, [serverReadyCount, serverUrl]);
+
+  // On first load, if no project is selected, prompt to create/select
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!projectId) {
+      setProjectsDialogOpen(true);
+    }
+  }, [projectId]);
+
+  // Handle project switches: reset state, load DB/template into WebContainer, then start syncing
+  useEffect(() => {
+    if (!projectId || !webcontainer || !isReady) return;
+    let cancelled = false;
+    (async () => {
+      // Reset UI state
+      setFiles([]);
+      setDiscoveredDirectories(new Set());
+      setPendingCode(null);
+      setPendingFileUpdates([]);
+      setPendingInlineCode(null);
+      setDiffBaseContent(null);
+      setChatHistory([]);
+      setCheckpoints([]);
+      setSuggestedCommands([]);
+      setResponse("");
+      clearTerminalOutput();
+
+      // Load project files from DB
+      const dbFiles = await loadProjectFiles(projectId);
+      const filesToWrite = filterOutIgnoredPaths(dbFiles.map(f => ({ path: f.path, content: f.content })));
+      const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
+
+      if (cancelled) return;
+      await replaceFileSystemWith(seedFiles);
+
+      if (cancelled) return;
+      // Trigger an initial sync into UI
+      await new Promise(res => setTimeout(res, 300));
+      await syncFromWebContainer();
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, webcontainer, isReady]);
 
   // Load checkpoints from localStorage on mount and create initial checkpoint
   useEffect(() => {
@@ -2040,6 +2114,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         />
       </div>
 
+      <ProjectsDialog open={projectsDialogOpen} onClose={() => setProjectsDialogOpen(false)} />
+
       {/* Chat Sidebar */}
       <div
         ref={sidebarRef}
@@ -2084,6 +2160,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
           <div className="flex items-center gap-2">
             <ThemeSwitcher />
+            <Button onClick={() => setProjectsDialogOpen(true)} className="text-xs" variant="outline">
+              Manage Projects
+            </Button>
             <Button onClick={handleNewChat} className="text-xs" variant="default">
               New Chat
             </Button>
@@ -2559,7 +2638,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           title={`Click to record or hold ${keyboardShortcut}`}
                         >
                           <Mic className="h-3 w-3" />
-                          <span>Record</span>
                           <span className="text-gray-400 text-[10px]">({keyboardShortcut})</span>
                         </Button>
                       ) : (
