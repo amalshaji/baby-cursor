@@ -36,11 +36,15 @@ export function isIgnoredPath(fullPath: string): boolean {
 
   if (segments.length === 0) return false;
 
-  // Check all but last segment (directories)
+  // If any segment matches well-known ignored dirs, ignore (even if it's the last segment)
+  for (const segment of segments) {
+    if (WELL_KNOWN_IGNORED_DIRS.has(segment)) return true;
+  }
+
+  // Dot-directories: ignore only when they are folder segments (exclude the final leaf to allow dotfiles like .env)
   for (let i = 0; i < Math.max(0, segments.length - 1); i += 1) {
     const segment = segments[i];
     if (segment.startsWith(IGNORED_DIRECTORY_PREFIX)) return true;
-    if (WELL_KNOWN_IGNORED_DIRS.has(segment)) return true;
   }
 
   const last = segments[segments.length - 1];

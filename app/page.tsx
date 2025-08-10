@@ -927,7 +927,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           files: dbFiles.map(f => ({ path: f.path, size: f.content?.length ?? 0 })).slice(0, 50),
         });
       } catch { }
-      const filesToWrite = filterOutIgnoredPaths(dbFiles.map(f => ({ path: f.path, content: f.content })));
+      // Filter ignored paths (e.g., node_modules) defensively
+      const filesToWrite = filterOutIgnoredPaths(
+        dbFiles.filter(f => !isIgnoredPath(f.path)).map(f => ({ path: f.path, content: f.content }))
+      );
       const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
 
       if (cancelled) return;
