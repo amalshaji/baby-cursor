@@ -119,6 +119,7 @@ COMMANDS SECTION RULES:
  - If package.json was modified in FILES, include an explicit 'pnpm install' (not 'pnpm add <pkg>') so changes are applied via commands.
 - ALWAYS try to include a command to run or test the generated code when possible (e.g., 'node filename.js', 'pnpm run dev', 'pnpm start', etc.). This helps users immediately see their code in action.
 - For scripts and executables, provide the appropriate run command even if no package.json scripts exist (e.g., 'node script.js', 'node server.js').
+- For TypeScript scripts, prefer using 'pnpx tsx <filename.ts>' to execute them directly (instead of ts-node or transpiling first).
 - Ensure each command is non-interactive and safe to run in a CI-like environment.
 - Group related steps into separate commands (e.g., one for install, one for start/test).
 - For TYPE "execution", prioritize concise, correct commands and avoid code unless necessary.
