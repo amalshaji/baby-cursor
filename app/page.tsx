@@ -2217,7 +2217,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 className="flex items-center gap-1"
               >
                 <TerminalIcon className="size-4" />
-                Terminal
+                <span className="text-xs">Terminal</span>
               </Button>
 
 
@@ -2311,10 +2311,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
           <div className="flex items-center gap-2">
             <ThemeSwitcher />
-            <Button onClick={() => setProjectsDialogOpen(true)} className="text-xs" variant="outline">
+            <Button onClick={() => setProjectsDialogOpen(true)} className="text-xs" size="sm" variant="outline">
               Manage Projects
             </Button>
-            <Button onClick={handleNewChat} className="text-xs" variant="default">
+            <Button onClick={handleNewChat} className="text-xs" size="sm" variant="default">
               New Chat
             </Button>
           </div>
@@ -2774,7 +2774,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     /* Normal interface */
                     <div className="flex items-center gap-2">
                       <Button onClick={() => handleSubmit()} disabled={!instruction.trim() || isLoading} size="sm">
-                        {isLoading ? "Generating..." : "Apply (⌘↵)"}
+                        {isLoading ? (
+                          <>
+                            <LoaderCircle className="h-3 w-3 animate-spin mr-1" />
+                            Generating...
+                          </>
+                        ) : (
+                          <span className="text-xs">
+                            Apply (⌘↵)
+                          </span>
+                        )}
                       </Button>
 
                       {speechSupported ? (
@@ -2812,7 +2821,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           Model:
                         </span>
                         <Select value={selectedModel} onValueChange={(v) => setSelectedModel(v)}>
-                          <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]">
+                          <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]" size="sm">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
