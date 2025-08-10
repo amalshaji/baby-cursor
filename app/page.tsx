@@ -622,8 +622,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       for (const entry of entries) {
         const fullPath = dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
 
-        if (isIgnoredPath(fullPath)) continue;
-
         if (entry.type === 'file') {
           try {
             const content = await readFile(fullPath);
@@ -673,9 +671,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             }
           }
         } else if (entry.type === 'directory') {
-          // Track discovered directories
+          // Track discovered directories so they appear in the sidebar
           directories.add(fullPath);
-
           // Recursively scan subdirectories
           await scanDirectoryRecursively(fullPath, files, existingFiles, directories);
         }
@@ -823,8 +820,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const unsubscribe = watchFileSystem?.(async (event, filename) => {
       // Normalize to absolute path
       const absPath = filename.startsWith('/') ? filename : `/${filename}`;
-      if (isIgnoredPath(absPath)) return;
-      if (projectId) {
+      const ignored = isIgnoredPath(absPath);
+      // Track for DB flush only if not ignored
+      if (!ignored && projectId) {
         wcChangedPathsRef.current.add(absPath);
       }
       // Debounce bursty events
