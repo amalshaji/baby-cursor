@@ -32,14 +32,14 @@ export default function ErrorDialog({ state, onClose, onFix }: { state: ErrorSta
                 <div className="space-y-4">
                     <div>
                         <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">Command:</p>
-                        <code className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded block font-mono whitespace-pre-wrap break-words">
+                        <code className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded block font-mono whitespace-pre-wrap break-all overflow-x-hidden w-full">
                             {state?.command}
                         </code>
                     </div>
                     {state?.output && (
                         <div>
                             <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">Output:</p>
-                            <pre className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded max-h-32 overflow-auto font-mono whitespace-pre-wrap break-words">
+                            <pre className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded max-h-40 overflow-y-auto overflow-x-hidden font-mono whitespace-pre-wrap break-all w-full">
                                 {state.output}
                             </pre>
                         </div>

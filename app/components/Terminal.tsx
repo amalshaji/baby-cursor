@@ -45,6 +45,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   bottomPadding = 64
 }, ref) => {
   const lastOutputRef = useRef('');
+  const termInstanceRef = useRef<XTermTerminal | null>(null);
 
   // Always import and use the hook since this component only renders when available
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -93,10 +94,13 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
     windowsMode: false,
   }), [theme]);
 
-  // Utility to strip ANSI escape codes so copied text is clean
+  // Utility to strip ANSI escape codes (ESC-prefixed) and stray bracket color codes like "[41m"
   const stripAnsi = (value: string): string => {
-    const ansiRegex = /\u001B\[[0-9;]*[A-Za-z]/g;
-    return value.replace(ansiRegex, "");
+    // ESC or C1 control codes
+    const escSeq = /[\u001B\u009B][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+    // Stray SGR bracket codes that sometimes leak
+    const bracketSGR = /\[[0-9;]*m/g;
+    return value.replace(escSeq, "").replace(bracketSGR, "");
   };
 
   // Handle terminal data input
@@ -128,17 +132,22 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
   }, [isReady, onSendInput, onSendControlKey]);
 
   const handleCustomKeyEvent = useCallback((event: KeyboardEvent): boolean => {
-    // Allow copy/paste when there's a selection
     if (event.ctrlKey || event.metaKey) {
-      if (event.key === 'c' && window.getSelection()?.toString()) {
-        return false; // Allow browser copy only when text is selected
+      if (event.key.toLowerCase() === 'c') {
+        const termSel = (termInstanceRef.current && typeof termInstanceRef.current.getSelection === 'function') ? termInstanceRef.current.getSelection() : '';
+        const domSel = window.getSelection()?.toString() || '';
+        const selection = termSel || domSel;
+        if (selection) {
+          try { void navigator.clipboard.writeText(stripAnsi(selection)); } catch { }
+          return false; // prevent default so we copy our cleaned text
+        }
+        return true;
       }
-      if (event.key === 'v') {
+      if (event.key.toLowerCase() === 'v') {
         return false; // Allow browser paste
       }
     }
-    // Allow all other keys to be processed by xterm
-    return true;
+    return true; // let xterm handle the rest
   }, []);
 
   const listeners = useMemo(() => ({
@@ -154,6 +163,10 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
 
   const xtermRef = xtermResult.ref;
   const terminal = xtermResult.instance as XTermTerminal | null;
+
+  useEffect(() => {
+    termInstanceRef.current = terminal;
+  }, [terminal]);
 
   // Expose methods to parent component
   useImperativeHandle(ref, () => ({
@@ -264,25 +277,6 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
           }}>
             {isReady ? 'Ready' : 'Starting...'}
           </span>
-          {/* Copy clean text button */}
-          <button
-            type="button"
-            className="text-xs px-2 py-1 border rounded-md hover:bg-accent hover:text-accent-foreground"
-            onClick={async (e) => {
-              e.stopPropagation();
-              try {
-                const selection = terminal?.getSelection?.() || '';
-                const source = selection || output || '';
-                await navigator.clipboard.writeText(stripAnsi(source));
-              } catch {
-                // noop
-              }
-            }}
-            title="Copy plain text"
-            style={{ color: theme === 'dark' ? '#888888' : '#666666', borderColor: theme === 'dark' ? '#3e3e3e' : '#e1e4e8' }}
-          >
-            Copy
-          </button>
           {onToggle && (
             <span className="text-xs ml-2 opacity-60" style={{
               color: theme === 'dark' ? '#888888' : '#666666'

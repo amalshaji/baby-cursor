@@ -38,6 +38,7 @@ import WaveformVisualizer from "./components/WaveformVisualizer";
 import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
 import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
 import { parseResponse } from "./lib/parse-response";
+import { stripAnsi } from "./lib/ansi";
 
 // moved to ./lib/editor-utils
 
@@ -1183,7 +1184,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           title: "Command Failed",
           description: `Command failed (step ${result.failedIndex + 1}):`,
           command: failedCommand,
-          output: commandOutput
+          output: stripAnsi(commandOutput)
         });
       }
     } catch (err) {
