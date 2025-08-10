@@ -2025,10 +2025,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     <div className="relative h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
       {(isBootstrapping || projectGuard !== 'valid') && (
         <div className="fixed inset-0 z-[1000] flex items-center justify-center" style={{ backgroundColor: 'var(--background)', color: 'var(--foreground)' }}>
-          <div className="flex items-center gap-3 px-4 py-2 rounded-md border bg-background">
-            <LoaderCircle className="h-4 w-4 animate-spin" />
-            <span className="text-sm">Loading project…</span>
-          </div>
+          {(() => {
+            const phrases = [
+              'Feeding the baby containers…',
+              'Teaching tiny terminals to babble…',
+              'Gathering crayons for your code…',
+            ];
+            const phrase = phrases[Math.floor(Date.now() / 3000) % phrases.length];
+            return (
+              <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-md border bg-background shadow-sm">
+                <Image src="/icon.svg" alt="Baby Cursor" width={40} height={40} priority />
+                <div className="text-sm font-medium">Setting up your project…</div>
+                <div className="text-xs opacity-70">{phrase}</div>
+                <div className="flex items-center gap-2 text-xs opacity-60">
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                  <span>Booting environment</span>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
       {/* File Explorer */}
