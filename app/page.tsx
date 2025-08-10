@@ -200,7 +200,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   } = useWebContainer();
 
   // Project routing & state
-  const { projectId, loadProjectFiles, saveFile, deleteFileInProject } = useProjects();
+  const { projectId, loadProjectFiles, saveFile, deleteFileInProject, getProjectById } = useProjects();
+  const [activeProjectMeta, setActiveProjectMeta] = useState<{ name: string; description?: string } | null>(null);
   const [projectsDialogOpen, setProjectsDialogOpen] = useState(false);
 
   // Utility function to build folder tree from files and discovered directories
@@ -860,6 +861,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   }, [projectId]);
 
+  // Load active project metadata for display
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!projectId) {
+        setActiveProjectMeta(null);
+        return;
+      }
+      const rec = await getProjectById(projectId);
+      if (!cancelled) {
+        setActiveProjectMeta(rec ? { name: rec.name, description: rec.description } : null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [projectId, getProjectById]);
+
   // Handle project switches: reset state, load DB/template into WebContainer, then start syncing
   useEffect(() => {
     if (!projectId || !webcontainer || !isReady) return;
@@ -1307,16 +1324,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     setChatHistory((prev) => [...prev, activityMessage]);
                   }
                 }
-                // Store commands only for generation
-                setSuggestedCommands(type === "generation" ? (commands || []) : []);
+                // Store commands for generation and execution
+                setSuggestedCommands((type === "generation" || type === "execution") ? (commands || []) : []);
 
-                // For generation, keep summary to show after commands; for explanation, summary already shown
-                if (type === "generation" && explanation) {
+                // For generation, keep summary to show after commands; for explanation already shown; for execution, explanation optional
+                if ((type === "generation" || type === "execution") && explanation) {
                   setPendingSummary(explanation);
                 }
 
-                // Show commands only for generation
-                if (type === "generation" && commands && commands.length > 0) {
+                // Show commands for generation and execution
+                if ((type === "generation" || type === "execution") && commands && commands.length > 0) {
                   const commandsActivity: AgentActivity = {
                     id: `commands-${Date.now()}`,
                     type: 'commands',
@@ -1996,28 +2013,34 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
-            <div className="flex items-center gap-2">
-              {/* Explorer moved to layout sidebar */}
-              <div
-                className="text-sm font-medium"
-                style={{ color: "var(--sidebar-text)" }}
-              >
-                {activeFile?.name || "No file selected"}
+            <div className="flex items-start gap-4 min-w-0">
+              {/* File and project meta */}
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="text-sm font-semibold truncate" style={{ color: "var(--sidebar-text)" }}>
+                    {activeFile?.name || "No file selected"}
+                  </div>
+                  {files.length > 1 && (
+                    <span className="px-2 py-0.5 rounded-full text-xs" style={{ backgroundColor: "var(--sidebar-pill-bg)", color: "var(--sidebar-pill-text)", border: `1px solid var(--sidebar-pill-border)` }}>
+                      {files.findIndex((f) => f.isActive) + 1} of {files.length}
+                    </span>
+                  )}
+                  {syncingFromWebContainer.current && (
+                    <span className="flex items-center gap-1 text-xs" style={{ color: "var(--sidebar-text-secondary)" }}>
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                      Syncing
+                    </span>
+                  )}
+                </div>
+                {activeProjectMeta && (
+                  <div className="flex items-center gap-2 mt-0.5 min-w-0">
+                    <div className="text-xs font-medium truncate" style={{ color: "var(--sidebar-text)" }}>{activeProjectMeta.name}</div>
+                    {activeProjectMeta.description && (
+                      <div className="text-xs opacity-70 truncate" style={{ color: "var(--sidebar-text)" }}>{activeProjectMeta.description}</div>
+                    )}
+                  </div>
+                )}
               </div>
-              {files.length > 1 && (
-                <div
-                  className="text-xs"
-                  style={{ color: "var(--sidebar-text-secondary)" }}
-                >
-                  ({files.findIndex((f) => f.isActive) + 1} of {files.length})
-                </div>
-              )}
-              {syncingFromWebContainer.current && (
-                <div className="flex items-center gap-1 text-xs" style={{ color: "var(--sidebar-text-secondary)" }}>
-                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                  <span>Syncing...</span>
-                </div>
-              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -2085,7 +2108,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 onChange={updateFileContent}
                 value={activeFile.content}
                 pendingCode={pendingCode}
-                showDiff={!!pendingCode && responseType === "generation"}
+                showDiff={!!pendingCode && (responseType === "generation")}
                 diffBase={diffBaseContent}
                 onInlineEdit={handleInlineEdit}
                 pendingInlineCode={pendingInlineCode}
@@ -2537,7 +2560,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       </Mention.Portal>
                     </Mention.Root>
                   </div>
-                  {(pendingCode || pendingFileUpdates.length > 0) && responseType === "generation" && (
+                  {(pendingCode || pendingFileUpdates.length > 0) && (responseType === "generation") && (
                     <div className="flex items-center gap-1.5">
                       <Button size="sm" onClick={handleAcceptCode} className="h-6 px-2 text-xs">Accept</Button>
                       <Button size="sm" variant="outline" onClick={handleUndoCode} className="h-6 px-2 text-xs">Reject</Button>

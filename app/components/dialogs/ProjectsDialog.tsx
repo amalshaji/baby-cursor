@@ -70,6 +70,7 @@ export default function ProjectsDialog({ open, onClose }: ProjectsDialogProps) {
     const primaryDisabled = step === 'template' ? !selectedTemplate : step === 'details' ? name.trim().length === 0 || isCreating : false;
     const onPrimary = () => {
         if (step === 'list') {
+            // Always open template picker from Manage Projects; but do not persist 'details' on reopen
             setStep('template');
             return;
         }

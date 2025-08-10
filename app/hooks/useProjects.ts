@@ -5,6 +5,7 @@ import { nanoid } from 'nanoid';
 import { useCallback } from 'react';
 import {
     createProject,
+    getProject,
     deleteProject,
     getFilesForProject,
     listProjects,
@@ -51,6 +52,10 @@ export function useProjects() {
         await deleteProject(id);
     }, []);
 
+    const getProjectById = useCallback(async (id: string) => {
+        return getProject(id);
+    }, []);
+
     return {
         projectId,
         setProjectId: setActiveProject,
@@ -60,6 +65,7 @@ export function useProjects() {
         saveFile,
         deleteFileInProject,
         removeProject,
+        getProjectById,
     };
 }
 
