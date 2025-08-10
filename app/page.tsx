@@ -2177,8 +2177,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                             rollbackToCheckpoint(checkpoint.id);
                                           }
                                         }}
-                                        variant="outline"
+                                        variant="ghost"
                                         size="sm"
+                                        className="h-6 px-2"
                                       >
                                         <Undo2 className="h-3.5 w-3.5" />
                                       </Button>
@@ -2251,7 +2252,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                             }}
                                             disabled={isExecutingCommands || activity.data.status !== 'pending'}
                                             size="sm"
-                                            className="text-xs"
+                                            className="text-xs h-6 px-2"
                                           >
                                             {isExecutingCommands ? 'Running…' : (isReady ? 'Accept & Run' : 'Accept & Queue')}
                                           </Button>
@@ -2276,7 +2277,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                             disabled={activity.data.status !== 'pending'}
                                             variant="outline"
                                             size="sm"
-                                            className="text-xs"
+                                            className="text-xs h-6 px-2"
                                           >
                                             Skip
                                           </Button>
@@ -2336,7 +2337,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Suggested by baby cursor</span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Button variant="outline" size="sm" onClick={() => setSuggestedCommands([])}>
+                          <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => setSuggestedCommands([])}>
                             Reject
                           </Button>
                           <Button
@@ -2350,6 +2351,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             }}
                             disabled={isExecutingCommands}
                             size="sm"
+                            className="h-6 px-2 text-xs"
                           >
                             {isExecutingCommands ? 'Running…' : (isReady ? 'Accept & Run' : 'Accept & Queue')}
                           </Button>
