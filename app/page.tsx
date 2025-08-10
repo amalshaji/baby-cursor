@@ -1244,6 +1244,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
 
+    // Default-skip any pending commands when a new instruction is submitted
+    setChatHistory((prev) => prev.map(msg =>
+      msg.assistantType === 'activity' && msg.activities
+        ? {
+          ...msg,
+          activities: msg.activities.map(a =>
+            a.type === 'commands' && a.data?.status === 'pending'
+              ? { ...a, data: { ...a.data, status: 'rejected' } }
+              : a
+          )
+        }
+        : msg
+    ));
+    setSuggestedCommands([]);
+    setCommandStatuses([]);
+    setCanShowCommands(false);
+    setQueuedSingleCommandIndex(null);
+    setIsExecutingCommands(false);
+
     // Get source code (can be empty for new code generation)
     const sourceCodeToSend = pendingCode || activeFile?.content || "";
 
