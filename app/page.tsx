@@ -1770,35 +1770,33 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const language = getLanguageFromFileName(fileName);
     const defaultContent = `// ${fileName}\n`;
     const fullPath = (folderPath && folderPath !== '/') ? `${folderPath.replace(/\/$/, '')}/${fileName}` : `/${fileName}`;
-    openConfirm(`Create file ${fullPath}?`, '', async () => {
-      try {
-        if (webcontainer && isReady) {
-          await runCommandAndWait(`bash -lc "printf %s ${JSON.stringify(defaultContent)} > ${JSON.stringify(fullPath)}"`);
-        }
-        if (projectId) {
-          try { await saveFile(projectId, fullPath, defaultContent); } catch { }
-        }
-        const newFile: File = {
-          id: fullPath,
-          name: fileName,
-          content: defaultContent,
-          language,
-          isActive: false,
-          timestamp: new Date(),
-          path: fullPath,
-        };
-        setFiles((prev) => {
-          const updated = prev.map((f) => ({ ...f, isActive: false }));
-          return [...updated, { ...newFile, isActive: true }];
-        });
-        if (folderPath && folderPath !== '/') {
-          setExpandedFolders(prev => new Set([...prev, folderPath]));
-        }
-      } catch (err) {
-        console.error('Failed to create file:', err);
-        toast.error('Failed to create file');
+    try {
+      if (webcontainer && isReady) {
+        await runCommandAndWait(`bash -lc "printf %s ${JSON.stringify(defaultContent)} > ${JSON.stringify(fullPath)}"`);
       }
-    });
+      if (projectId) {
+        try { await saveFile(projectId, fullPath, defaultContent); } catch { }
+      }
+      const newFile: File = {
+        id: fullPath,
+        name: fileName,
+        content: defaultContent,
+        language,
+        isActive: false,
+        timestamp: new Date(),
+        path: fullPath,
+      };
+      setFiles((prev) => {
+        const updated = prev.map((f) => ({ ...f, isActive: false }));
+        return [...updated, { ...newFile, isActive: true }];
+      });
+      if (folderPath && folderPath !== '/') {
+        setExpandedFolders(prev => new Set([...prev, folderPath]));
+      }
+    } catch (err) {
+      console.error('Failed to create file:', err);
+      toast.error('Failed to create file');
+    }
   };
 
   const deleteFile = async (filePathOrId: string) => {
