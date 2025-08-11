@@ -153,6 +153,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [commandStatuses, setCommandStatuses] = useState<('pending' | 'running' | 'done' | 'error')[]>([]);
   const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<number | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+  // Gate chat persistence during project switches to avoid cross-project writes
+  const chatPersistProjectGateRef = React.useRef<string | null>(null);
   // Persist chatHistory in IndexedDB messages store
   const [isLoading, setIsLoading] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmState>(null);
@@ -980,30 +982,40 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, webcontainer, isReady, projectGuard]);
 
-  // Load chat messages from IndexedDB on mount and rehydrate commands panel
+  // Load chat messages from IndexedDB on mount and whenever project changes
   useEffect(() => {
     (async () => {
       try {
-        if (!projectId) return;
-        const msgs = await getMessagesSince(projectId, null);
-        if (msgs.length > 0) {
-          const normalized = msgs.map((m) => {
-            if (m.assistantType === 'activity' && Array.isArray(m.activities)) {
-              return {
-                ...m,
-                activities: m.activities.map((a) =>
-                  a.type === 'commands'
-                    ? { ...a, data: { ...(a.data as CommandsActivity), status: 'rejected' } }
-                    : a
-                ),
-              };
-            }
-            return m;
-          });
-          setChatHistory(normalized);
+        if (!projectId) {
+          setChatHistory([]);
           setSuggestedCommands([]);
           setCanShowCommands(false);
+          chatPersistProjectGateRef.current = null;
+          return;
         }
+        // Reset chat-related state before loading the new project's messages
+        setChatHistory([]);
+        setSuggestedCommands([]);
+        setCanShowCommands(false);
+        // Temporarily disable persistence while loading
+        chatPersistProjectGateRef.current = null;
+        const msgs = await getMessagesSince(projectId, null);
+        const normalized = msgs.map((m) => {
+          if (m.assistantType === 'activity' && Array.isArray(m.activities)) {
+            return {
+              ...m,
+              activities: m.activities.map((a) =>
+                a.type === 'commands'
+                  ? { ...a, data: { ...(a.data as CommandsActivity), status: 'rejected' } }
+                  : a
+              ),
+            };
+          }
+          return m;
+        });
+        setChatHistory(normalized);
+        // Re-enable persistence for this project after messages are loaded
+        chatPersistProjectGateRef.current = projectId;
       } catch (error) {
         console.error('Failed to load chat messages:', error);
       }
@@ -1014,6 +1026,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     (async () => {
       if (!projectId) return;
+      // Skip persisting if we're in the middle of a project switch or gate is not set
+      if (chatPersistProjectGateRef.current !== projectId) return;
       if (chatHistory.length === 0) return;
       try {
         await appendMessages(projectId, [chatHistory[chatHistory.length - 1]]);

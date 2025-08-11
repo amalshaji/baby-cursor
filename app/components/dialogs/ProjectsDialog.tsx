@@ -42,6 +42,12 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
 
     useEffect(() => {
         if (!open) return;
+        // Reset transient state on open so we never reopen into details post-create
+        setStep('list');
+        setSelectedTemplate(null);
+        setName("");
+        setDescription("");
+        setIsCreating(false);
         (async () => {
             const list = await listAllProjects();
             setProjects(list);
@@ -174,7 +180,6 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
                             </div>
                         </div>
                     )}
-
                     {step === 'details' && (
                         <div className="grid gap-2">
                             <Input
