@@ -35,10 +35,11 @@ import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
 import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
 import WaveformVisualizer from "./components/WaveformVisualizer";
-import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
+import type { AgentActivity, ChatMessage, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
 import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
 // Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
+import { appendMessages, getMessagesSince, truncateMessagesAfter } from "./lib/projects-db";
 
 // moved to ./lib/editor-utils
 
@@ -152,7 +153,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [commandStatuses, setCommandStatuses] = useState<('pending' | 'running' | 'done' | 'error')[]>([]);
   const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<number | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
-  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
+  // Persist chatHistory in IndexedDB messages store
   const [isLoading, setIsLoading] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmState>(null);
   const [errorDialog, setErrorDialog] = useState<ErrorState>(null);
@@ -935,8 +936,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setPendingFileUpdates([]);
         setPendingInlineCode(null);
         setDiffBaseContent(null);
-        setChatHistory([]);
-        setCheckpoints([]);
         setSuggestedCommands([]);
         setResponse("");
         clearTerminalOutput();
@@ -981,85 +980,48 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, webcontainer, isReady, projectGuard]);
 
-  // Load checkpoints from localStorage on mount and create initial checkpoint
+  // Load chat messages from IndexedDB on mount and rehydrate commands panel
   useEffect(() => {
-    const savedCheckpoints = localStorage.getItem("baby-cursor-checkpoints");
-    if (savedCheckpoints) {
+    (async () => {
       try {
-        const parsed = JSON.parse(savedCheckpoints);
-        const checkpointsWithDates = parsed.map((cp: Checkpoint) => ({
-          ...cp,
-          timestamp: new Date(cp.timestamp),
-          chatHistory: cp.chatHistory.map((msg: ChatMessage) => ({
-            ...msg,
-            timestamp: new Date(msg.timestamp),
-          })),
-          files: (cp.files as unknown as (Omit<File, 'timestamp'> & { timestamp: string })[])?.map((file) => ({
-            ...file,
-            timestamp: new Date(file.timestamp),
-            path: file.path || `/${file.name}`, // Backward compatibility
-          })) || [
-              {
-                id: "1",
-                name: "calculator.js",
-                content: (cp as Checkpoint & { sourceCode?: string }).sourceCode || `// Simple Calculator
-function calculate(a, b, operation) {
-  switch (operation) {
-    case 'add': return a + b;
-    case 'subtract': return a - b;
-    case 'multiply': return a * b;
-    case 'divide': return b !== 0 ? a / b : 'Error: Division by zero';
-    default: return 'Error: Invalid operation';
-  }
-}
-
-// Usage examples
-console.log('Calculator Results:');
-console.log('10 + 5 =', calculate(10, 5, 'add'));
-console.log('10 - 5 =', calculate(10, 5, 'subtract'));
-console.log('10 * 5 =', calculate(10, 5, 'multiply'));
-console.log('10 / 5 =', calculate(10, 5, 'divide'));
-console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
-                language: "javascript",
-                isActive: true,
-                timestamp: new Date(),
-                path: "/calculator.js",
-              },
-            ],
-        }));
-        setCheckpoints(checkpointsWithDates);
-        // Load files from latest checkpoint if available
-        if (checkpointsWithDates[0]?.files) {
-          setFiles(checkpointsWithDates[0].files);
+        if (!projectId) return;
+        const msgs = await getMessagesSince(projectId, null);
+        if (msgs.length > 0) {
+          const normalized = msgs.map((m) => {
+            if (m.assistantType === 'activity' && Array.isArray(m.activities)) {
+              return {
+                ...m,
+                activities: m.activities.map((a) =>
+                  a.type === 'commands'
+                    ? { ...a, data: { ...(a.data as CommandsActivity), status: 'rejected' } }
+                    : a
+                ),
+              };
+            }
+            return m;
+          });
+          setChatHistory(normalized);
+          setSuggestedCommands([]);
+          setCanShowCommands(false);
         }
       } catch (error) {
-        console.error("Failed to load checkpoints:", error);
+        console.error('Failed to load chat messages:', error);
       }
-    } else {
-      // Create initial checkpoint if none exist
-      setTimeout(() => {
-        const initialCheckpoint: Checkpoint = {
-          id: Date.now().toString(),
-          files: files,
-          chatHistory: [],
-          timestamp: new Date(),
-          description: "Initial state",
-        };
-        setCheckpoints([initialCheckpoint]);
-      }, 100);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Only run on mount - files is captured in closure
+    })();
+  }, [projectId]);
 
-  // Save checkpoints to localStorage whenever they change
+  // Persist chat messages when they change
   useEffect(() => {
-    if (checkpoints.length > 0) {
-      localStorage.setItem(
-        "baby-cursor-checkpoints",
-        JSON.stringify(checkpoints)
-      );
-    }
-  }, [checkpoints]);
+    (async () => {
+      if (!projectId) return;
+      if (chatHistory.length === 0) return;
+      try {
+        await appendMessages(projectId, [chatHistory[chatHistory.length - 1]]);
+      } catch (e) {
+        console.error('Failed to persist chat message:', e);
+      }
+    })();
+  }, [chatHistory, projectId]);
 
   // Save sidebar width to localStorage
   useEffect(() => {
@@ -1071,65 +1033,30 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     localStorage.setItem("baby-cursor-left-sidebar-width", leftSidebarWidth.toString());
   }, [leftSidebarWidth]);
 
-  const createCheckpoint = (description: string, includeFileCount?: boolean) => {
-    // Include file count in description for multi-file operations
-    const finalDescription = includeFileCount && files.length > 1
-      ? `${description} (${files.length} files)`
-      : description;
+  // Removed: createCheckpoint
 
-    const checkpoint: Checkpoint = {
-      id: Date.now().toString(),
-      files: [...files], // Deep copy to preserve state
-      chatHistory: [...chatHistory],
-      timestamp: new Date(),
-      description: finalDescription,
-    };
-    setCheckpoints((prev) => [checkpoint, ...prev].slice(0, 20)); // Keep only last 20 checkpoints
-    return checkpoint.id;
-  };
-
-  const rollbackToCheckpoint = (checkpointId: string) => {
-    const checkpoint = checkpoints.find((cp) => cp.id === checkpointId);
-    if (!checkpoint) return;
-
-    const fileCount = checkpoint.files?.length || 0;
-    const affectedFiles = fileCount > 1 ? ` (affecting ${fileCount} files)` : '';
-
+  const rollbackToMessage = (messageId: string) => {
     openConfirm(
-      'Rollback to checkpoint?',
-      `This will restore the editor state and delete all messages sent after this point${affectedFiles}.`,
-      () => {
-        // Restore files to checkpoint state
-        if (checkpoint.files) {
-          setFiles(checkpoint.files.map(file => ({ ...file }))); // Deep copy
-
-          // Also sync to webcontainer if available
-          if (webcontainer && isReady) {
-            checkpoint.files.forEach(async (file) => {
-              try {
-                await writeFile(file.path, file.content);
-              } catch (e) {
-                console.error('Failed to restore file to webcontainer:', file.path, e);
-              }
-            });
-          }
+      'Restore to this point?',
+      'This will delete all messages after this point.',
+      async () => {
+        try {
+          if (!projectId) return;
+          await truncateMessagesAfter(projectId, messageId);
+          const msgs = await getMessagesSince(projectId, null);
+          setChatHistory(msgs);
+          setPendingCode(null);
+          setPendingFileUpdates([]);
+          setPendingSummary(null);
+          setResponse("");
+          setSuggestedCommands([]);
+          setCommandStatuses([]);
+          setCanShowCommands(false);
+          setQueuedSingleCommandIndex(null);
+          setIsExecutingCommands(false);
+        } catch (e) {
+          console.error('Failed to rollback messages:', e);
         }
-
-        setChatHistory([...checkpoint.chatHistory]);
-        setPendingCode(null);
-        setPendingFileUpdates([]);
-        setPendingSummary(null);
-        setResponse("");
-        setSuggestedCommands([]);
-        setCommandStatuses([]);
-        setCanShowCommands(false);
-        setQueuedSingleCommandIndex(null);
-        setIsExecutingCommands(false);
-        setCheckpoints((prev) =>
-          prev.filter(
-            (cp) => new Date(cp.timestamp) <= new Date(checkpoint.timestamp)
-          )
-        );
       }
     );
   };
@@ -1264,12 +1191,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Get source code (can be empty for new code generation)
     const sourceCodeToSend = pendingCode || activeFile?.content || "";
 
-    // Create checkpoint before submitting instruction
-    createCheckpoint(
-      `Before: "${currentInstruction.slice(0, 50)}${currentInstruction.length > 50 ? "..." : ""
-      }"`,
-      true // Include file count for multi-file contexts
-    );
+    // No checkpoints; messages are persisted incrementally
 
     // Add user message to chat history
     const userMessage: ChatMessage = {
@@ -1280,6 +1202,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     };
 
     setChatHistory((prev) => [...prev, userMessage]);
+    if (projectId) await appendMessages(projectId, [userMessage]);
     setInstruction("");
     // Reset the Mention component to clear its internal state
     setMentionResetKey(prev => prev + 1);
@@ -1355,6 +1278,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             assistantType: 'summary',
           };
           setChatHistory((prev) => [...prev, summaryMessage]);
+          if (projectId) await appendMessages(projectId, [summaryMessage]);
         }
       }
 
@@ -1392,6 +1316,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             activities: fileActivities,
           };
           setChatHistory((prev) => [...prev, activityMessage]);
+          if (projectId) await appendMessages(projectId, [activityMessage]);
         }
       }
 
@@ -1419,6 +1344,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           activities: [commandsActivity],
         };
         setChatHistory((prev) => [...prev, commandsMessage]);
+        if (projectId) await appendMessages(projectId, [commandsMessage]);
       }
       setCanShowCommands(type === 'generation');
     } catch (error) {
@@ -1430,6 +1356,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         timestamp: new Date(),
       };
       setChatHistory((prev) => [...prev, errorMessage]);
+      if (projectId) await appendMessages(projectId, [errorMessage]);
     } finally {
       setIsLoading(false);
     }
@@ -1437,7 +1364,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleAcceptCode = async () => {
     if (pendingCode && activeFile) {
-      createCheckpoint("Code accepted");
+      // No checkpoints; messages persisted separately
       // Promote current content to last accepted for reliable rollback
       setFiles((prev) =>
         prev.map((f) =>
@@ -1451,7 +1378,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     // Handle multi-file updates
     if (pendingFileUpdates.length > 0) {
-      createCheckpoint(`Multi-file changes accepted`, true);
+      // No checkpoints; messages persisted separately
 
       // Apply all pending file updates
       for (const fu of pendingFileUpdates) {
@@ -1554,7 +1481,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setResponseType("explanation");
   };
 
-  const handleNewChat = () => {
+  const handleNewChat = async () => {
     // Accept any pending merge/diff before clearing history
     if (pendingCode && activeFile) {
       setFiles((prev) =>
@@ -1566,7 +1493,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setPendingFileUpdates([]);
     setPendingSummary(null);
     setDiffBaseContent(null);
-    setChatHistory([]);
     setResponse("");
     setResponseType("explanation");
     setSuggestedCommands([]);
@@ -1574,6 +1500,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setCanShowCommands(false);
     setQueuedSingleCommandIndex(null);
     setIsExecutingCommands(false);
+    // Also clear persisted messages for new chat
+    try {
+      if (projectId) {
+        await truncateMessagesAfter(projectId, null);
+      }
+    } catch (e) {
+      console.error('Failed clearing messages for new chat:', e);
+    }
   };
 
   const handleSamplePrompt = (prompt: string) => {
@@ -2329,16 +2263,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button
-                                        onClick={() => {
-                                          const checkpoint = checkpoints.find((cp) =>
-                                            cp.description.includes(
-                                              message.content.slice(0, 50)
-                                            )
-                                          );
-                                          if (checkpoint) {
-                                            rollbackToCheckpoint(checkpoint.id);
-                                          }
-                                        }}
+                                        onClick={() => rollbackToMessage(message.id)}
                                         variant="ghost"
                                         size="sm"
                                         className="h-6 px-2"
@@ -2347,7 +2272,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                       </Button>
                                     </TooltipTrigger>
                                     <TooltipContent>
-                                      Restore checkpoint
+                                      Restore to here
                                     </TooltipContent>
                                   </Tooltip>
                                 </div>
