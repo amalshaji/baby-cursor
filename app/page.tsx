@@ -37,7 +37,7 @@ import { useSpeechRecording } from "./hooks/useSpeechRecording";
 import WaveformVisualizer from "./components/WaveformVisualizer";
 import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
 import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
-import { parseResponse } from "./lib/parse-response";
+// Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
 
 // moved to ./lib/editor-utils
@@ -1309,7 +1309,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
           fileName: activeFile?.name,
           filePath: activeFile?.path,
-          iterationNumber: 1,
+
           additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
           currentDirectoryFiles,
         }),
@@ -1320,146 +1320,107 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         throw new Error("Failed to generate response");
       }
 
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      let fullResponse = "";
+      const result = await res.json();
+      const { type, code, explanation, commands, files: filesUpdates } = result as {
+        type: 'generation' | 'explanation' | 'execution' | 'unsupported';
+        code: string | null;
+        explanation: string | null;
+        commands: SuggestedCommand[] | null;
+        files: FileUpdate[] | null;
+        agent: { agent_completed: boolean };
+      };
 
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+      setIsLoading(false);
 
-          const chunk = decoder.decode(value);
-          const lines = chunk.split("\n");
-
-          for (const line of lines) {
-            if (line.startsWith("data: ")) {
-              const data = line.slice(6);
-              if (data === "[DONE]") {
-                setIsLoading(false);
-
-                // Parse the complete response
-                const { type, code, explanation, commands, files: filesUpdates } = parseResponse(fullResponse);
-
-                const generatedThisResponse = type === "generation" && !!code;
-                if (generatedThisResponse && code) {
-                  setResponseType(type);
-                  setPendingCode(code);
-                  // Preserve current file content as diff base, but keep saved file updated separately
-                  if (activeFile) {
-                    setDiffBaseContent(activeFile.content);
-                    // Save the new content to the file immediately so runtime uses newest content
-                    setFiles((prev) =>
-                      prev.map((f) =>
-                        f.id === activeFile.id ? { ...f, content: code } : f
-                      )
-                    );
-                  }
-                } else if (type === "explanation" || type === "unsupported") {
-                  // Skip diff/commands and show summary immediately
-                  setPendingCode(null);
-                  setPendingFileUpdates([]);
-                  setSuggestedCommands([]);
-                  setCanShowCommands(false);
-                  setResponseType("explanation");
-                  if (explanation) {
-                    const summaryMessage: ChatMessage = {
-                      id: `summary-${Date.now()}`,
-                      type: "assistant",
-                      content: explanation,
-                      timestamp: new Date(),
-                      assistantType: 'summary',
-                    };
-                    setChatHistory((prev) => [...prev, summaryMessage]);
-                  }
-                }
-                if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
-                  // Store file updates as pending for user approval
-                  setPendingFileUpdates(filesUpdates);
-                  setResponseType("generation");
-
-                  // Create file edit activities with pending status
-                  const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
-                    const existingFile = files.find((f) => f.path === fu.path);
-                    const oldContent = existingFile?.content || '';
-                    const diffCount = calculateDiffCounts(oldContent, fu.content);
-                    const fileName = fu.path.split('/').pop() || 'untitled';
-
-                    return {
-                      id: `file-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                      type: 'file_edit' as const,
-                      timestamp: new Date(),
-                      data: {
-                        type: 'file_edit',
-                        filePath: fu.path,
-                        fileName,
-                        diffCount,
-                        status: 'pending'
-                      } as FileEditActivity
-                    };
-                  });
-
-                  // Create activity message with file activities (pending status)
-                  if (fileActivities.length > 0) {
-                    const activityMessage: ChatMessage = {
-                      id: `activity-${Date.now()}`,
-                      type: "assistant",
-                      content: "",
-                      timestamp: new Date(),
-                      assistantType: 'activity',
-                      activities: fileActivities,
-                    };
-                    setChatHistory((prev) => [...prev, activityMessage]);
-                  }
-                }
-                // Store commands for generation and execution
-                setSuggestedCommands((type === "generation" || type === "execution") ? (commands || []) : []);
-
-                // For generation, keep summary to show after commands; for explanation already shown; for execution, explanation optional
-                if ((type === "generation" || type === "execution") && explanation) {
-                  setPendingSummary(explanation);
-                }
-
-                // Show commands for generation and execution
-                if ((type === "generation" || type === "execution") && commands && commands.length > 0) {
-                  const commandsActivity: AgentActivity = {
-                    id: `commands-${Date.now()}`,
-                    type: 'commands',
-                    timestamp: new Date(),
-                    data: {
-                      type: 'commands',
-                      commands,
-                      status: 'pending'
-                    } as CommandsActivity
-                  };
-
-                  const commandsMessage: ChatMessage = {
-                    id: `commands-${Date.now()}`,
-                    type: "assistant",
-                    content: "",
-                    timestamp: new Date(),
-                    assistantType: 'activity',
-                    activities: [commandsActivity],
-                  };
-                  setChatHistory((prev) => [...prev, commandsMessage]);
-                }
-                setCanShowCommands(type === "generation");
-                return;
-              }
-              try {
-                const parsed = JSON.parse(data);
-                if (parsed.content) {
-                  fullResponse += parsed.content;
-                  // Don't update response during streaming to avoid partial markdown rendering
-                  // setResponse(fullResponse);
-                }
-              } catch {
-                // Skip invalid JSON
-              }
-            }
-          }
+      const generatedThisResponse = type === 'generation' && !!code;
+      if (generatedThisResponse && code) {
+        setResponseType(type);
+        setPendingCode(code);
+        if (activeFile) {
+          setDiffBaseContent(activeFile.content);
+          setFiles((prev) => prev.map((f) => (f.id === activeFile.id ? { ...f, content: code } : f)));
+        }
+      } else if (type === 'explanation' || type === 'unsupported') {
+        setPendingCode(null);
+        setPendingFileUpdates([]);
+        setSuggestedCommands([]);
+        setCanShowCommands(false);
+        setResponseType('explanation');
+        if (explanation) {
+          const summaryMessage: ChatMessage = {
+            id: `summary-${Date.now()}`,
+            type: 'assistant',
+            content: explanation,
+            timestamp: new Date(),
+            assistantType: 'summary',
+          };
+          setChatHistory((prev) => [...prev, summaryMessage]);
         }
       }
+
+      if (type === 'generation' && filesUpdates && filesUpdates.length > 0) {
+        setPendingFileUpdates(filesUpdates);
+        setResponseType('generation');
+
+        const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
+          const existingFile = files.find((f) => f.path === fu.path);
+          const oldContent = existingFile?.content || '';
+          const diffCount = calculateDiffCounts(oldContent, fu.content);
+          const fileName = fu.path.split('/').pop() || 'untitled';
+
+          return {
+            id: `file-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            type: 'file_edit' as const,
+            timestamp: new Date(),
+            data: {
+              type: 'file_edit',
+              filePath: fu.path,
+              fileName,
+              diffCount,
+              status: 'pending'
+            } as FileEditActivity
+          };
+        });
+
+        if (fileActivities.length > 0) {
+          const activityMessage: ChatMessage = {
+            id: `activity-${Date.now()}`,
+            type: 'assistant',
+            content: '',
+            timestamp: new Date(),
+            assistantType: 'activity',
+            activities: fileActivities,
+          };
+          setChatHistory((prev) => [...prev, activityMessage]);
+        }
+      }
+
+      setSuggestedCommands((type === 'generation' || type === 'execution') ? (commands || []) : []);
+      if ((type === 'generation' || type === 'execution') && explanation) {
+        setPendingSummary(explanation);
+      }
+      if ((type === 'generation' || type === 'execution') && commands && commands.length > 0) {
+        const commandsActivity: AgentActivity = {
+          id: `commands-${Date.now()}`,
+          type: 'commands',
+          timestamp: new Date(),
+          data: {
+            type: 'commands',
+            commands,
+            status: 'pending'
+          } as CommandsActivity
+        };
+        const commandsMessage: ChatMessage = {
+          id: `commands-${Date.now()}`,
+          type: 'assistant',
+          content: '',
+          timestamp: new Date(),
+          assistantType: 'activity',
+          activities: [commandsActivity],
+        };
+        setChatHistory((prev) => [...prev, commandsMessage]);
+      }
+      setCanShowCommands(type === 'generation');
     } catch (error) {
       console.error("Error:", error);
       const errorMessage: ChatMessage = {
@@ -1667,7 +1628,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           chatHistory: [], // Don't include chat history for inline edits
           fileName: activeFile?.name,
           filePath: activeFile?.path,
-          iterationNumber: 1,
+
           additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
           currentDirectoryFiles,
         }),
@@ -1677,78 +1638,54 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         throw new Error("Failed to generate inline edit");
       }
 
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      let fullResponse = "";
+      const result = await res.json();
+      const { type, code, files: filesUpdates } = result as {
+        type: 'generation' | 'explanation' | 'execution' | 'unsupported';
+        code: string | null;
+        files: FileUpdate[] | null;
+      };
 
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = decoder.decode(value);
-          const lines = chunk.split("\n");
-
-          for (const line of lines) {
-            if (line.startsWith("data: ")) {
-              const data = line.slice(6);
-              if (data === "[DONE]") {
-                // Parse the complete response
-                const { type, code, files: filesUpdates } = parseResponse(fullResponse);
-                if (type === "generation" && code) {
-                  setPendingInlineCode(code);
-                  return code;
-                }
-                if (filesUpdates && filesUpdates.length > 0) {
-                  for (const fu of filesUpdates) {
-                    try {
-                      const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
-                      if (dirParts.length > 0) {
-                        const dirPath = '/' + dirParts.join('/');
-                        if (webcontainer && isReady) {
-                          await createDirectory(dirPath);
-                        }
-                      }
-                      if (webcontainer && isReady) {
-                        await writeFile(fu.path, fu.content);
-                      }
-                      setFiles((prev) => {
-                        const existing = prev.find((f) => f.path === fu.path);
-                        if (existing) {
-                          return prev.map((f) => f.path === fu.path ? { ...f, content: fu.content, timestamp: new Date() } : f);
-                        }
-                        const name = fu.path.split('/').pop() || 'untitled';
-                        const language = getLanguageFromFileName(name);
-                        const newFile: File = {
-                          id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                          name,
-                          content: fu.content,
-                          language,
-                          isActive: false,
-                          timestamp: new Date(),
-                          path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
-                        };
-                        return [...prev, newFile];
-                      });
-                    } catch (e) {
-                      console.error('Failed to apply file update (inline)', fu.path, e);
-                    }
-                  }
-                }
-                return null;
-              }
-              try {
-                const parsed = JSON.parse(data);
-                if (parsed.content) {
-                  fullResponse += parsed.content;
-                }
-              } catch {
-                // Skip invalid JSON
+      if (type === 'generation' && code) {
+        setPendingInlineCode(code);
+        return code;
+      }
+      if (filesUpdates && filesUpdates.length > 0) {
+        for (const fu of filesUpdates) {
+          try {
+            const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
+            if (dirParts.length > 0) {
+              const dirPath = '/' + dirParts.join('/');
+              if (webcontainer && isReady) {
+                await createDirectory(dirPath);
               }
             }
+            if (webcontainer && isReady) {
+              await writeFile(fu.path, fu.content);
+            }
+            setFiles((prev) => {
+              const existing = prev.find((f) => f.path === fu.path);
+              if (existing) {
+                return prev.map((f) => f.path === fu.path ? { ...f, content: fu.content, timestamp: new Date() } : f);
+              }
+              const name = fu.path.split('/').pop() || 'untitled';
+              const language = getLanguageFromFileName(name);
+              const newFile: File = {
+                id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                name,
+                content: fu.content,
+                language,
+                isActive: false,
+                timestamp: new Date(),
+                path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
+              };
+              return [...prev, newFile];
+            });
+          } catch (e) {
+            console.error('Failed to apply file update (inline)', fu.path, e);
           }
         }
       }
+      return null;
     } catch (error) {
       console.error("Error with inline edit:", error);
       return null;
