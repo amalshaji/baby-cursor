@@ -174,11 +174,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setConfirmDialog({ open: true, title, description, onConfirm: once });
   };
 
-  // Update mention data when files change
+  // Update mention data when files change (use full paths for uniqueness and display)
   useEffect(() => {
-    const uniqueFiles = new Set<string>();
-    for (const f of files) uniqueFiles.add(f.name);
-    const data = Array.from(uniqueFiles).map(name => ({ id: name, name }));
+    const uniquePaths = new Set<string>();
+    for (const f of files) uniquePaths.add(f.path);
+    const data = Array.from(uniquePaths).map(path => ({ id: path, name: path }));
     setMentionData(data);
   }, [files]);
 
