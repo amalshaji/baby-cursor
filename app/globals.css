@@ -402,4 +402,13 @@ html.dark .prose td {
   body {
     @apply bg-background text-foreground;
   }
+  /* Ensure all actionable buttons show pointer on hover */
+  button:not(:disabled):hover,
+  [role="button"]:not([aria-disabled="true"]):hover,
+  [data-slot="button"]:not([disabled]):hover,
+  input[type="button"]:not(:disabled):hover,
+  input[type="submit"]:not(:disabled):hover,
+  input[type="reset"]:not(:disabled):hover {
+    cursor: pointer;
+  }
 }
