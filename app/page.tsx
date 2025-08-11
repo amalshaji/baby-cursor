@@ -35,10 +35,11 @@ import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
 import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
 import WaveformVisualizer from "./components/WaveformVisualizer";
-import type { AgentActivity, ChatMessage, Checkpoint, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
+import type { AgentActivity, ChatMessage, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
 import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
-import { parseResponse } from "./lib/parse-response";
+// Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
+import { appendMessages, getMessagesSince, truncateMessagesAfter } from "./lib/projects-db";
 
 // moved to ./lib/editor-utils
 
@@ -152,7 +153,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [commandStatuses, setCommandStatuses] = useState<('pending' | 'running' | 'done' | 'error')[]>([]);
   const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<number | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
-  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
+  // Gate chat persistence during project switches to avoid cross-project writes
+  const chatPersistProjectGateRef = React.useRef<string | null>(null);
+  // Persist chatHistory in IndexedDB messages store
   const [isLoading, setIsLoading] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmState>(null);
   const [errorDialog, setErrorDialog] = useState<ErrorState>(null);
@@ -171,11 +174,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setConfirmDialog({ open: true, title, description, onConfirm: once });
   };
 
-  // Update mention data when files change
+  // Update mention data when files change (use full paths for uniqueness and display)
   useEffect(() => {
-    const uniqueFiles = new Set<string>();
-    for (const f of files) uniqueFiles.add(f.name);
-    const data = Array.from(uniqueFiles).map(name => ({ id: name, name }));
+    const uniquePaths = new Set<string>();
+    for (const f of files) uniquePaths.add(f.path);
+    const data = Array.from(uniquePaths).map(path => ({ id: path, name: path }));
     setMentionData(data);
   }, [files]);
 
@@ -621,6 +624,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
       for (const entry of entries) {
         const fullPath = dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
+        // Skip ignored paths early to avoid heavy scans (e.g., node_modules, .next)
+        if (isIgnoredPath(fullPath)) continue;
 
         if (entry.type === 'file') {
           try {
@@ -802,13 +807,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const initialTimeout = setTimeout(async () => {
       await syncFromWebContainer();
       // Reconcile DB with current WC snapshot to remove any stale files (e.g., old /index.js)
+      // Safety: only delete when the parent directory actually exists in WC to avoid
+      // accidental removal caused by transient write/scan issues.
       try {
         if (projectId) {
           const currentPaths = new Set(filesRef.current.map(f => f.path));
           const dbFiles = await loadProjectFiles(projectId);
           const stale = dbFiles.filter(df => !currentPaths.has(df.path));
           if (stale.length > 0) {
-            await Promise.all(stale.map(df => deleteFileInProject(projectId, df.path))).catch(() => undefined);
+            // Build a fresh directory set from WC
+            const tmpFiles: File[] = [];
+            const tmpDirs = new Set<string>();
+            await scanDirectoryRecursively('/', tmpFiles, [], tmpDirs);
+            const toDelete = stale.filter(df => {
+              const parent = df.path.includes('/') ? df.path.substring(0, df.path.lastIndexOf('/')) || '/' : '/';
+              return tmpDirs.has(parent);
+            });
+            if (toDelete.length > 0) {
+              await Promise.all(toDelete.map(df => deleteFileInProject(projectId, df.path))).catch(() => undefined);
+            }
           }
         }
       } catch (err) {
@@ -935,8 +952,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setPendingFileUpdates([]);
         setPendingInlineCode(null);
         setDiffBaseContent(null);
-        setChatHistory([]);
-        setCheckpoints([]);
         setSuggestedCommands([]);
         setResponse("");
         clearTerminalOutput();
@@ -955,7 +970,37 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const filesToWrite = filterOutIgnoredPaths(
           dbFiles.filter(f => !isIgnoredPath(f.path)).map(f => ({ path: f.path, content: f.content }))
         );
-        const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
+        // Avoid writing any file whose path is a parent of other files (e.g., '/src' vs '/src/App.tsx').
+        // Additionally, coerce any folder marker files like '/src' (with empty content) into directories.
+        const pathSet = new Set(filesToWrite.map(f => f.path));
+        const directoryLikePaths = new Set<string>();
+        for (const p of pathSet) {
+          const prefix = p.endsWith('/') ? p : p + '/';
+          for (const q of pathSet) {
+            if (q !== p && q.startsWith(prefix)) {
+              directoryLikePaths.add(p);
+              break;
+            }
+          }
+        }
+        const seedFiles = (filesToWrite.length > 0
+          ? filesToWrite.filter(f => !directoryLikePaths.has(f.path))
+          : scratchTemplateFiles);
+
+        // Ensure directories exist for any parent folders before writing files, in case DB missed explicit folder creation
+        const parentDirs = new Set<string>();
+        for (const f of seedFiles) {
+          const parts = f.path.split('/').slice(0, -1);
+          let cur = '';
+          for (const part of parts) {
+            if (!part) continue;
+            cur = cur ? `${cur}/${part}` : `/${part}`;
+            parentDirs.add(cur);
+          }
+        }
+        for (const dir of parentDirs) {
+          try { await createDirectory(dir); } catch { /* ignore */ }
+        }
 
         if (cancelled) return;
         await replaceFileSystemWith(seedFiles);
@@ -981,85 +1026,60 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, webcontainer, isReady, projectGuard]);
 
-  // Load checkpoints from localStorage on mount and create initial checkpoint
+  // Load chat messages from IndexedDB on mount and whenever project changes
   useEffect(() => {
-    const savedCheckpoints = localStorage.getItem("baby-cursor-checkpoints");
-    if (savedCheckpoints) {
+    (async () => {
       try {
-        const parsed = JSON.parse(savedCheckpoints);
-        const checkpointsWithDates = parsed.map((cp: Checkpoint) => ({
-          ...cp,
-          timestamp: new Date(cp.timestamp),
-          chatHistory: cp.chatHistory.map((msg: ChatMessage) => ({
-            ...msg,
-            timestamp: new Date(msg.timestamp),
-          })),
-          files: (cp.files as unknown as (Omit<File, 'timestamp'> & { timestamp: string })[])?.map((file) => ({
-            ...file,
-            timestamp: new Date(file.timestamp),
-            path: file.path || `/${file.name}`, // Backward compatibility
-          })) || [
-              {
-                id: "1",
-                name: "calculator.js",
-                content: (cp as Checkpoint & { sourceCode?: string }).sourceCode || `// Simple Calculator
-function calculate(a, b, operation) {
-  switch (operation) {
-    case 'add': return a + b;
-    case 'subtract': return a - b;
-    case 'multiply': return a * b;
-    case 'divide': return b !== 0 ? a / b : 'Error: Division by zero';
-    default: return 'Error: Invalid operation';
-  }
-}
-
-// Usage examples
-console.log('Calculator Results:');
-console.log('10 + 5 =', calculate(10, 5, 'add'));
-console.log('10 - 5 =', calculate(10, 5, 'subtract'));
-console.log('10 * 5 =', calculate(10, 5, 'multiply'));
-console.log('10 / 5 =', calculate(10, 5, 'divide'));
-console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
-                language: "javascript",
-                isActive: true,
-                timestamp: new Date(),
-                path: "/calculator.js",
-              },
-            ],
-        }));
-        setCheckpoints(checkpointsWithDates);
-        // Load files from latest checkpoint if available
-        if (checkpointsWithDates[0]?.files) {
-          setFiles(checkpointsWithDates[0].files);
+        if (!projectId) {
+          setChatHistory([]);
+          setSuggestedCommands([]);
+          setCanShowCommands(false);
+          chatPersistProjectGateRef.current = null;
+          return;
         }
+        // Reset chat-related state before loading the new project's messages
+        setChatHistory([]);
+        setSuggestedCommands([]);
+        setCanShowCommands(false);
+        // Temporarily disable persistence while loading
+        chatPersistProjectGateRef.current = null;
+        const msgs = await getMessagesSince(projectId, null);
+        const normalized = msgs.map((m) => {
+          if (m.assistantType === 'activity' && Array.isArray(m.activities)) {
+            return {
+              ...m,
+              activities: m.activities.map((a) =>
+                a.type === 'commands'
+                  ? { ...a, data: { ...(a.data as CommandsActivity), status: 'rejected' } }
+                  : a
+              ),
+            };
+          }
+          return m;
+        });
+        setChatHistory(normalized);
+        // Re-enable persistence for this project after messages are loaded
+        chatPersistProjectGateRef.current = projectId;
       } catch (error) {
-        console.error("Failed to load checkpoints:", error);
+        console.error('Failed to load chat messages:', error);
       }
-    } else {
-      // Create initial checkpoint if none exist
-      setTimeout(() => {
-        const initialCheckpoint: Checkpoint = {
-          id: Date.now().toString(),
-          files: files,
-          chatHistory: [],
-          timestamp: new Date(),
-          description: "Initial state",
-        };
-        setCheckpoints([initialCheckpoint]);
-      }, 100);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Only run on mount - files is captured in closure
+    })();
+  }, [projectId]);
 
-  // Save checkpoints to localStorage whenever they change
+  // Persist chat messages when they change
   useEffect(() => {
-    if (checkpoints.length > 0) {
-      localStorage.setItem(
-        "baby-cursor-checkpoints",
-        JSON.stringify(checkpoints)
-      );
-    }
-  }, [checkpoints]);
+    (async () => {
+      if (!projectId) return;
+      // Skip persisting if we're in the middle of a project switch or gate is not set
+      if (chatPersistProjectGateRef.current !== projectId) return;
+      if (chatHistory.length === 0) return;
+      try {
+        await appendMessages(projectId, [chatHistory[chatHistory.length - 1]]);
+      } catch (e) {
+        console.error('Failed to persist chat message:', e);
+      }
+    })();
+  }, [chatHistory, projectId]);
 
   // Save sidebar width to localStorage
   useEffect(() => {
@@ -1071,65 +1091,30 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     localStorage.setItem("baby-cursor-left-sidebar-width", leftSidebarWidth.toString());
   }, [leftSidebarWidth]);
 
-  const createCheckpoint = (description: string, includeFileCount?: boolean) => {
-    // Include file count in description for multi-file operations
-    const finalDescription = includeFileCount && files.length > 1
-      ? `${description} (${files.length} files)`
-      : description;
+  // Removed: createCheckpoint
 
-    const checkpoint: Checkpoint = {
-      id: Date.now().toString(),
-      files: [...files], // Deep copy to preserve state
-      chatHistory: [...chatHistory],
-      timestamp: new Date(),
-      description: finalDescription,
-    };
-    setCheckpoints((prev) => [checkpoint, ...prev].slice(0, 20)); // Keep only last 20 checkpoints
-    return checkpoint.id;
-  };
-
-  const rollbackToCheckpoint = (checkpointId: string) => {
-    const checkpoint = checkpoints.find((cp) => cp.id === checkpointId);
-    if (!checkpoint) return;
-
-    const fileCount = checkpoint.files?.length || 0;
-    const affectedFiles = fileCount > 1 ? ` (affecting ${fileCount} files)` : '';
-
+  const rollbackToMessage = (messageId: string) => {
     openConfirm(
-      'Rollback to checkpoint?',
-      `This will restore the editor state and delete all messages sent after this point${affectedFiles}.`,
-      () => {
-        // Restore files to checkpoint state
-        if (checkpoint.files) {
-          setFiles(checkpoint.files.map(file => ({ ...file }))); // Deep copy
-
-          // Also sync to webcontainer if available
-          if (webcontainer && isReady) {
-            checkpoint.files.forEach(async (file) => {
-              try {
-                await writeFile(file.path, file.content);
-              } catch (e) {
-                console.error('Failed to restore file to webcontainer:', file.path, e);
-              }
-            });
-          }
+      'Restore to this point?',
+      'This will delete all messages after this point.',
+      async () => {
+        try {
+          if (!projectId) return;
+          await truncateMessagesAfter(projectId, messageId);
+          const msgs = await getMessagesSince(projectId, null);
+          setChatHistory(msgs);
+          setPendingCode(null);
+          setPendingFileUpdates([]);
+          setPendingSummary(null);
+          setResponse("");
+          setSuggestedCommands([]);
+          setCommandStatuses([]);
+          setCanShowCommands(false);
+          setQueuedSingleCommandIndex(null);
+          setIsExecutingCommands(false);
+        } catch (e) {
+          console.error('Failed to rollback messages:', e);
         }
-
-        setChatHistory([...checkpoint.chatHistory]);
-        setPendingCode(null);
-        setPendingFileUpdates([]);
-        setPendingSummary(null);
-        setResponse("");
-        setSuggestedCommands([]);
-        setCommandStatuses([]);
-        setCanShowCommands(false);
-        setQueuedSingleCommandIndex(null);
-        setIsExecutingCommands(false);
-        setCheckpoints((prev) =>
-          prev.filter(
-            (cp) => new Date(cp.timestamp) <= new Date(checkpoint.timestamp)
-          )
-        );
       }
     );
   };
@@ -1264,12 +1249,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Get source code (can be empty for new code generation)
     const sourceCodeToSend = pendingCode || activeFile?.content || "";
 
-    // Create checkpoint before submitting instruction
-    createCheckpoint(
-      `Before: "${currentInstruction.slice(0, 50)}${currentInstruction.length > 50 ? "..." : ""
-      }"`,
-      true // Include file count for multi-file contexts
-    );
+    // No checkpoints; messages are persisted incrementally
 
     // Add user message to chat history
     const userMessage: ChatMessage = {
@@ -1280,6 +1260,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     };
 
     setChatHistory((prev) => [...prev, userMessage]);
+    if (projectId) await appendMessages(projectId, [userMessage]);
     setInstruction("");
     // Reset the Mention component to clear its internal state
     setMentionResetKey(prev => prev + 1);
@@ -1309,7 +1290,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
           fileName: activeFile?.name,
           filePath: activeFile?.path,
-          iterationNumber: 1,
+
           additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
           currentDirectoryFiles,
         }),
@@ -1320,146 +1301,110 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         throw new Error("Failed to generate response");
       }
 
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      let fullResponse = "";
+      const result = await res.json();
+      const { type, code, explanation, commands, files: filesUpdates } = result as {
+        type: 'generation' | 'explanation' | 'execution' | 'unsupported';
+        code: string | null;
+        explanation: string | null;
+        commands: SuggestedCommand[] | null;
+        files: FileUpdate[] | null;
+        agent: { agent_completed: boolean };
+      };
 
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+      setIsLoading(false);
 
-          const chunk = decoder.decode(value);
-          const lines = chunk.split("\n");
-
-          for (const line of lines) {
-            if (line.startsWith("data: ")) {
-              const data = line.slice(6);
-              if (data === "[DONE]") {
-                setIsLoading(false);
-
-                // Parse the complete response
-                const { type, code, explanation, commands, files: filesUpdates } = parseResponse(fullResponse);
-
-                const generatedThisResponse = type === "generation" && !!code;
-                if (generatedThisResponse && code) {
-                  setResponseType(type);
-                  setPendingCode(code);
-                  // Preserve current file content as diff base, but keep saved file updated separately
-                  if (activeFile) {
-                    setDiffBaseContent(activeFile.content);
-                    // Save the new content to the file immediately so runtime uses newest content
-                    setFiles((prev) =>
-                      prev.map((f) =>
-                        f.id === activeFile.id ? { ...f, content: code } : f
-                      )
-                    );
-                  }
-                } else if (type === "explanation" || type === "unsupported") {
-                  // Skip diff/commands and show summary immediately
-                  setPendingCode(null);
-                  setPendingFileUpdates([]);
-                  setSuggestedCommands([]);
-                  setCanShowCommands(false);
-                  setResponseType("explanation");
-                  if (explanation) {
-                    const summaryMessage: ChatMessage = {
-                      id: `summary-${Date.now()}`,
-                      type: "assistant",
-                      content: explanation,
-                      timestamp: new Date(),
-                      assistantType: 'summary',
-                    };
-                    setChatHistory((prev) => [...prev, summaryMessage]);
-                  }
-                }
-                if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
-                  // Store file updates as pending for user approval
-                  setPendingFileUpdates(filesUpdates);
-                  setResponseType("generation");
-
-                  // Create file edit activities with pending status
-                  const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
-                    const existingFile = files.find((f) => f.path === fu.path);
-                    const oldContent = existingFile?.content || '';
-                    const diffCount = calculateDiffCounts(oldContent, fu.content);
-                    const fileName = fu.path.split('/').pop() || 'untitled';
-
-                    return {
-                      id: `file-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                      type: 'file_edit' as const,
-                      timestamp: new Date(),
-                      data: {
-                        type: 'file_edit',
-                        filePath: fu.path,
-                        fileName,
-                        diffCount,
-                        status: 'pending'
-                      } as FileEditActivity
-                    };
-                  });
-
-                  // Create activity message with file activities (pending status)
-                  if (fileActivities.length > 0) {
-                    const activityMessage: ChatMessage = {
-                      id: `activity-${Date.now()}`,
-                      type: "assistant",
-                      content: "",
-                      timestamp: new Date(),
-                      assistantType: 'activity',
-                      activities: fileActivities,
-                    };
-                    setChatHistory((prev) => [...prev, activityMessage]);
-                  }
-                }
-                // Store commands for generation and execution
-                setSuggestedCommands((type === "generation" || type === "execution") ? (commands || []) : []);
-
-                // For generation, keep summary to show after commands; for explanation already shown; for execution, explanation optional
-                if ((type === "generation" || type === "execution") && explanation) {
-                  setPendingSummary(explanation);
-                }
-
-                // Show commands for generation and execution
-                if ((type === "generation" || type === "execution") && commands && commands.length > 0) {
-                  const commandsActivity: AgentActivity = {
-                    id: `commands-${Date.now()}`,
-                    type: 'commands',
-                    timestamp: new Date(),
-                    data: {
-                      type: 'commands',
-                      commands,
-                      status: 'pending'
-                    } as CommandsActivity
-                  };
-
-                  const commandsMessage: ChatMessage = {
-                    id: `commands-${Date.now()}`,
-                    type: "assistant",
-                    content: "",
-                    timestamp: new Date(),
-                    assistantType: 'activity',
-                    activities: [commandsActivity],
-                  };
-                  setChatHistory((prev) => [...prev, commandsMessage]);
-                }
-                setCanShowCommands(type === "generation");
-                return;
-              }
-              try {
-                const parsed = JSON.parse(data);
-                if (parsed.content) {
-                  fullResponse += parsed.content;
-                  // Don't update response during streaming to avoid partial markdown rendering
-                  // setResponse(fullResponse);
-                }
-              } catch {
-                // Skip invalid JSON
-              }
-            }
-          }
+      const generatedThisResponse = type === 'generation' && !!code;
+      if (generatedThisResponse && code) {
+        setResponseType(type);
+        setPendingCode(code);
+        if (activeFile) {
+          setDiffBaseContent(activeFile.content);
+          setFiles((prev) => prev.map((f) => (f.id === activeFile.id ? { ...f, content: code } : f)));
+        }
+      } else if (type === 'explanation' || type === 'unsupported') {
+        setPendingCode(null);
+        setPendingFileUpdates([]);
+        setSuggestedCommands([]);
+        setCanShowCommands(false);
+        setResponseType('explanation');
+        if (explanation) {
+          const summaryMessage: ChatMessage = {
+            id: `summary-${Date.now()}`,
+            type: 'assistant',
+            content: explanation,
+            timestamp: new Date(),
+            assistantType: 'summary',
+          };
+          setChatHistory((prev) => [...prev, summaryMessage]);
+          if (projectId) await appendMessages(projectId, [summaryMessage]);
         }
       }
+
+      if (type === 'generation' && filesUpdates && filesUpdates.length > 0) {
+        setPendingFileUpdates(filesUpdates);
+        setResponseType('generation');
+
+        const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
+          const existingFile = files.find((f) => f.path === fu.path);
+          const oldContent = existingFile?.content || '';
+          const diffCount = calculateDiffCounts(oldContent, fu.content);
+          const fileName = fu.path.split('/').pop() || 'untitled';
+
+          return {
+            id: `file-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            type: 'file_edit' as const,
+            timestamp: new Date(),
+            data: {
+              type: 'file_edit',
+              filePath: fu.path,
+              fileName,
+              diffCount,
+              status: 'pending'
+            } as FileEditActivity
+          };
+        });
+
+        if (fileActivities.length > 0) {
+          const activityMessage: ChatMessage = {
+            id: `activity-${Date.now()}`,
+            type: 'assistant',
+            content: '',
+            timestamp: new Date(),
+            assistantType: 'activity',
+            activities: fileActivities,
+          };
+          setChatHistory((prev) => [...prev, activityMessage]);
+          if (projectId) await appendMessages(projectId, [activityMessage]);
+        }
+      }
+
+      setSuggestedCommands((type === 'generation' || type === 'execution') ? (commands || []) : []);
+      if ((type === 'generation' || type === 'execution') && explanation) {
+        setPendingSummary(explanation);
+      }
+      if ((type === 'generation' || type === 'execution') && commands && commands.length > 0) {
+        const commandsActivity: AgentActivity = {
+          id: `commands-${Date.now()}`,
+          type: 'commands',
+          timestamp: new Date(),
+          data: {
+            type: 'commands',
+            commands,
+            status: 'pending'
+          } as CommandsActivity
+        };
+        const commandsMessage: ChatMessage = {
+          id: `commands-${Date.now()}`,
+          type: 'assistant',
+          content: '',
+          timestamp: new Date(),
+          assistantType: 'activity',
+          activities: [commandsActivity],
+        };
+        setChatHistory((prev) => [...prev, commandsMessage]);
+        if (projectId) await appendMessages(projectId, [commandsMessage]);
+      }
+      setCanShowCommands(type === 'generation');
     } catch (error) {
       console.error("Error:", error);
       const errorMessage: ChatMessage = {
@@ -1469,6 +1414,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         timestamp: new Date(),
       };
       setChatHistory((prev) => [...prev, errorMessage]);
+      if (projectId) await appendMessages(projectId, [errorMessage]);
     } finally {
       setIsLoading(false);
     }
@@ -1476,7 +1422,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleAcceptCode = async () => {
     if (pendingCode && activeFile) {
-      createCheckpoint("Code accepted");
+      // No checkpoints; messages persisted separately
       // Promote current content to last accepted for reliable rollback
       setFiles((prev) =>
         prev.map((f) =>
@@ -1490,7 +1436,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     // Handle multi-file updates
     if (pendingFileUpdates.length > 0) {
-      createCheckpoint(`Multi-file changes accepted`, true);
+      // No checkpoints; messages persisted separately
 
       // Apply all pending file updates
       for (const fu of pendingFileUpdates) {
@@ -1593,7 +1539,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setResponseType("explanation");
   };
 
-  const handleNewChat = () => {
+  const handleNewChat = async () => {
     // Accept any pending merge/diff before clearing history
     if (pendingCode && activeFile) {
       setFiles((prev) =>
@@ -1605,7 +1551,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setPendingFileUpdates([]);
     setPendingSummary(null);
     setDiffBaseContent(null);
-    setChatHistory([]);
     setResponse("");
     setResponseType("explanation");
     setSuggestedCommands([]);
@@ -1613,6 +1558,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setCanShowCommands(false);
     setQueuedSingleCommandIndex(null);
     setIsExecutingCommands(false);
+    // Also clear persisted messages for new chat
+    try {
+      if (projectId) {
+        await truncateMessagesAfter(projectId, null);
+      }
+    } catch (e) {
+      console.error('Failed clearing messages for new chat:', e);
+    }
   };
 
   const handleSamplePrompt = (prompt: string) => {
@@ -1667,7 +1620,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           chatHistory: [], // Don't include chat history for inline edits
           fileName: activeFile?.name,
           filePath: activeFile?.path,
-          iterationNumber: 1,
+
           additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
           currentDirectoryFiles,
         }),
@@ -1677,78 +1630,54 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         throw new Error("Failed to generate inline edit");
       }
 
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      let fullResponse = "";
+      const result = await res.json();
+      const { type, code, files: filesUpdates } = result as {
+        type: 'generation' | 'explanation' | 'execution' | 'unsupported';
+        code: string | null;
+        files: FileUpdate[] | null;
+      };
 
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          const chunk = decoder.decode(value);
-          const lines = chunk.split("\n");
-
-          for (const line of lines) {
-            if (line.startsWith("data: ")) {
-              const data = line.slice(6);
-              if (data === "[DONE]") {
-                // Parse the complete response
-                const { type, code, files: filesUpdates } = parseResponse(fullResponse);
-                if (type === "generation" && code) {
-                  setPendingInlineCode(code);
-                  return code;
-                }
-                if (filesUpdates && filesUpdates.length > 0) {
-                  for (const fu of filesUpdates) {
-                    try {
-                      const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
-                      if (dirParts.length > 0) {
-                        const dirPath = '/' + dirParts.join('/');
-                        if (webcontainer && isReady) {
-                          await createDirectory(dirPath);
-                        }
-                      }
-                      if (webcontainer && isReady) {
-                        await writeFile(fu.path, fu.content);
-                      }
-                      setFiles((prev) => {
-                        const existing = prev.find((f) => f.path === fu.path);
-                        if (existing) {
-                          return prev.map((f) => f.path === fu.path ? { ...f, content: fu.content, timestamp: new Date() } : f);
-                        }
-                        const name = fu.path.split('/').pop() || 'untitled';
-                        const language = getLanguageFromFileName(name);
-                        const newFile: File = {
-                          id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                          name,
-                          content: fu.content,
-                          language,
-                          isActive: false,
-                          timestamp: new Date(),
-                          path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
-                        };
-                        return [...prev, newFile];
-                      });
-                    } catch (e) {
-                      console.error('Failed to apply file update (inline)', fu.path, e);
-                    }
-                  }
-                }
-                return null;
-              }
-              try {
-                const parsed = JSON.parse(data);
-                if (parsed.content) {
-                  fullResponse += parsed.content;
-                }
-              } catch {
-                // Skip invalid JSON
+      if (type === 'generation' && code) {
+        setPendingInlineCode(code);
+        return code;
+      }
+      if (filesUpdates && filesUpdates.length > 0) {
+        for (const fu of filesUpdates) {
+          try {
+            const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
+            if (dirParts.length > 0) {
+              const dirPath = '/' + dirParts.join('/');
+              if (webcontainer && isReady) {
+                await createDirectory(dirPath);
               }
             }
+            if (webcontainer && isReady) {
+              await writeFile(fu.path, fu.content);
+            }
+            setFiles((prev) => {
+              const existing = prev.find((f) => f.path === fu.path);
+              if (existing) {
+                return prev.map((f) => f.path === fu.path ? { ...f, content: fu.content, timestamp: new Date() } : f);
+              }
+              const name = fu.path.split('/').pop() || 'untitled';
+              const language = getLanguageFromFileName(name);
+              const newFile: File = {
+                id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                name,
+                content: fu.content,
+                language,
+                isActive: false,
+                timestamp: new Date(),
+                path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
+              };
+              return [...prev, newFile];
+            });
+          } catch (e) {
+            console.error('Failed to apply file update (inline)', fu.path, e);
           }
         }
       }
+      return null;
     } catch (error) {
       console.error("Error with inline edit:", error);
       return null;
@@ -2225,6 +2154,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               <CodeEditor
                 ref={codeEditorRef}
                 language={activeFile.language}
+                path={activeFile.path}
                 height="100%"
                 theme={theme === "light" ? "light" : "dark"}
                 bottomPadding={terminalHeight + 48}
@@ -2392,16 +2322,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button
-                                        onClick={() => {
-                                          const checkpoint = checkpoints.find((cp) =>
-                                            cp.description.includes(
-                                              message.content.slice(0, 50)
-                                            )
-                                          );
-                                          if (checkpoint) {
-                                            rollbackToCheckpoint(checkpoint.id);
-                                          }
-                                        }}
+                                        onClick={() => rollbackToMessage(message.id)}
                                         variant="ghost"
                                         size="sm"
                                         className="h-6 px-2"
@@ -2410,7 +2331,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                       </Button>
                                     </TooltipTrigger>
                                     <TooltipContent>
-                                      Restore checkpoint
+                                      Restore to here
                                     </TooltipContent>
                                   </Tooltip>
                                 </div>

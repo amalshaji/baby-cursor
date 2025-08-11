@@ -74,6 +74,7 @@ export interface Checkpoint {
     chatHistory: ChatMessage[];
     timestamp: Date;
     description: string;
+    messageId?: string | null; // ID of the last message included when this checkpoint was created
 }
 
 

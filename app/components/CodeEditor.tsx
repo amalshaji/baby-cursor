@@ -36,6 +36,7 @@ interface CodeEditorProps {
   defaultValue?: string;
   height?: string;
   theme?: "light" | "dark";
+  path?: string;
   onChange?: (value: string | undefined) => void;
   value?: string;
   pendingCode?: string | null;
@@ -80,6 +81,7 @@ function CodeEditorInternal({
   language = "typescript",
   defaultValue = '// Welcome to Monaco Editor\nconsole.log("Hello, World!");',
   height = "400px",
+  path,
   onChange,
   value: externalValue,
   pendingCode,
@@ -182,6 +184,20 @@ function CodeEditorInternal({
   const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
+
+    // Configure TS/JS defaults to support React JSX/TSX
+    try {
+      const tsns = monaco.languages.typescript;
+      tsns.typescriptDefaults.setCompilerOptions({
+        jsx: tsns.JsxEmit.React,
+      });
+      tsns.javascriptDefaults.setCompilerOptions({
+        // Enable JSX parsing in JS files too
+        jsx: tsns.JsxEmit.React,
+        allowJs: true,
+        checkJs: false,
+      });
+    } catch { }
 
     // Define custom themes for regular editor as well
     monaco.editor.defineTheme('subtle-dark', {
@@ -540,6 +556,7 @@ function CodeEditorInternal({
       <Editor
         key="main-editor" // Ensure stable key for main editor
         height={height}
+        path={path}
         language={language}
         value={currentValue}
         theme={currentTheme === "dark" ? "subtle-dark" : "subtle-light"}

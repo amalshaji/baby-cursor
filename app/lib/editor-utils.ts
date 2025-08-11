@@ -51,9 +51,9 @@ export function getLanguageFromFileName(fileName: string): string {
         case "ts":
             return "typescript";
         case "tsx":
-            return "typescript";
+            return "typescript"; // Monaco will treat TSX based on JSX compiler option
         case "jsx":
-            return "javascript";
+            return "javascript"; // Monaco will treat JSX based on JSX compiler option
         case "py":
             return "python";
         case "css":

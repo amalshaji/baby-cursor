@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { useProjects } from "@/app/hooks/useProjects";
-import { scratchTemplateFiles } from "@/app/lib/project-templates";
+import { scratchTemplateFiles, reactTemplateFiles, vueTemplateFiles, svelteTemplateFiles } from "@/app/lib/project-templates";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ReactLogo } from "@/app/components/icons/ReactLogo";
@@ -42,6 +42,12 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
 
     useEffect(() => {
         if (!open) return;
+        // Reset transient state on open so we never reopen into details post-create
+        setStep('list');
+        setSelectedTemplate(null);
+        setName("");
+        setDescription("");
+        setIsCreating(false);
         (async () => {
             const list = await listAllProjects();
             setProjects(list);
@@ -50,16 +56,25 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
 
     const templates = useMemo(() => ([
         { key: "scratch" as const, label: "Scratch", enabled: true as const, icon: <FilePlus2 className="size-10" /> },
-        { key: "react" as const, label: "React", enabled: false as const, icon: <ReactLogo className="size-10" /> },
-        { key: "vue" as const, label: "Vue", enabled: false as const, icon: <VueLogo className="size-10" /> },
-        { key: "svelte" as const, label: "Svelte", enabled: false as const, icon: <SvelteLogo className="size-10" />, },
+        { key: "react" as const, label: "React", enabled: true as const, icon: <ReactLogo className="size-10" /> },
+        { key: "vue" as const, label: "Vue", enabled: true as const, icon: <VueLogo className="size-10" /> },
+        { key: "svelte" as const, label: "Svelte", enabled: true as const, icon: <SvelteLogo className="size-10" />, },
     ]), []);
 
     const handleCreate = async () => {
         if (!selectedTemplate || name.trim().length === 0) return;
         setIsCreating(true);
         try {
-            const files = selectedTemplate === "scratch" ? scratchTemplateFiles : scratchTemplateFiles;
+            let files;
+            if (selectedTemplate === "react") {
+                files = reactTemplateFiles;
+            } else if (selectedTemplate === "vue") {
+                files = vueTemplateFiles;
+            } else if (selectedTemplate === "svelte") {
+                files = svelteTemplateFiles;
+            } else {
+                files = scratchTemplateFiles;
+            }
             await createNewProject(name.trim(), description.trim() || undefined, files);
             onClose();
         } finally {
@@ -174,7 +189,6 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
                             </div>
                         </div>
                     )}
-
                     {step === 'details' && (
                         <div className="grid gap-2">
                             <Input

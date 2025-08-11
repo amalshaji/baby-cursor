@@ -1,3 +1,4 @@
+import type { ChatMessage } from '@/app/types';
 import { openDB, type IDBPDatabase } from 'idb';
 import { filterOutIgnoredPaths, isIgnoredPath } from './path-filters';
 
@@ -21,9 +22,10 @@ export interface ProjectFileRecord {
 type ProjectsDB = IDBPDatabase<unknown>;
 
 const DB_NAME = 'baby-cursor-projects';
-const DB_VERSION = 1;
+const DB_VERSION = 4;
 const STORE_PROJECTS = 'projects';
 const STORE_FILES = 'files';
+const STORE_MESSAGES = 'messages';
 
 async function getDB(): Promise<ProjectsDB> {
   return openDB(DB_NAME, DB_VERSION, {
@@ -33,8 +35,16 @@ async function getDB(): Promise<ProjectsDB> {
       }
       if (!db.objectStoreNames.contains(STORE_FILES)) {
         const files = db.createObjectStore(STORE_FILES, { keyPath: ['projectId', 'path'] });
-        // Useful index to list files per project
         files.createIndex('byProject', 'projectId', { unique: false });
+      }
+      // Drop legacy checkpoints store if present
+      if (db.objectStoreNames.contains('checkpoints')) {
+        db.deleteObjectStore('checkpoints');
+      }
+      if (!db.objectStoreNames.contains(STORE_MESSAGES)) {
+        const msgs = db.createObjectStore(STORE_MESSAGES, { keyPath: ['projectId', 'id'] });
+        msgs.createIndex('byProject', 'projectId', { unique: false });
+        msgs.createIndex('byProjectTimestamp', ['projectId', 'timestamp'], { unique: false });
       }
     },
   });
@@ -146,6 +156,89 @@ export async function markFileDeleted(projectId: string, path: string): Promise<
   existing.isDeleted = true;
   existing.updatedAt = Date.now();
   await db.put(STORE_FILES, existing);
+}
+
+// Removed legacy checkpoint helpers
+
+// Messages store helpers
+interface ProjectMessageRecord {
+  projectId: string;
+  id: string;
+  timestamp: number;
+  serialized: string;
+}
+
+function serializeMessage(projectId: string, msg: ChatMessage): ProjectMessageRecord {
+  const safe: Omit<ChatMessage, 'timestamp'> & { timestamp: string } = {
+    ...msg,
+    timestamp: msg.timestamp.toISOString(),
+  };
+  return {
+    projectId,
+    id: msg.id,
+    timestamp: msg.timestamp.getTime(),
+    serialized: JSON.stringify(safe),
+  };
+}
+
+function deserializeMessage(rec: ProjectMessageRecord): ChatMessage {
+  const data = JSON.parse(rec.serialized) as Omit<ChatMessage, 'timestamp'> & { timestamp: string };
+  return { ...data, timestamp: new Date(data.timestamp) } as ChatMessage;
+}
+
+export async function appendMessages(projectId: string, messages: ChatMessage[]): Promise<void> {
+  if (messages.length === 0) return;
+  const db = await getDB();
+  const tx = db.transaction(STORE_MESSAGES, 'readwrite');
+  for (const m of messages) {
+    await tx.store.put(serializeMessage(projectId, m));
+  }
+  await tx.done;
+}
+
+export async function getMessagesSince(projectId: string, sinceMessageId?: string | null): Promise<ChatMessage[]> {
+  const db = await getDB();
+  const tx = db.transaction(STORE_MESSAGES);
+  const idx = tx.store.index('byProject');
+  const out: ProjectMessageRecord[] = [];
+  let cursor = await idx.openCursor(IDBKeyRange.only(projectId));
+  while (cursor) {
+    out.push(cursor.value as ProjectMessageRecord);
+    cursor = await cursor.continue();
+  }
+  out.sort((a, b) => a.timestamp - b.timestamp);
+  const msgs = out.map(deserializeMessage);
+  if (!sinceMessageId) return msgs;
+  const pos = msgs.findIndex(m => m.id === sinceMessageId);
+  return pos >= 0 ? msgs.slice(pos + 1) : msgs;
+}
+
+export async function truncateMessagesAfter(projectId: string, messageId: string | null | undefined): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction(STORE_MESSAGES, 'readwrite');
+  const idx = tx.store.index('byProject');
+  const records: ProjectMessageRecord[] = [];
+  let cursor = await idx.openCursor(IDBKeyRange.only(projectId));
+  while (cursor) {
+    records.push(cursor.value as ProjectMessageRecord);
+    cursor = await cursor.continue();
+  }
+  records.sort((a, b) => a.timestamp - b.timestamp);
+  if (!messageId) {
+    // delete all
+    for (const r of records) await tx.store.delete([r.projectId, r.id]);
+    await tx.done;
+    return;
+  }
+  const pos = records.findIndex(r => r.id === messageId);
+  if (pos === -1) {
+    await tx.done;
+    return;
+  }
+  for (let i = pos + 1; i < records.length; i++) {
+    await tx.store.delete([records[i].projectId, records[i].id]);
+  }
+  await tx.done;
 }
 
 

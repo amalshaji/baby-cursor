@@ -7,6 +7,14 @@ const cerebras = new Cerebras({
   apiKey: process.env['CEREBRAS_API_KEY']
 });
 
+type CerebrasChatCompletionResponse = {
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+    } | null;
+  }>;
+};
+
 export async function POST(request: NextRequest) {
   try {
     const { sourceCode, instruction, chatHistory = [], selectedText, isInlineEdit = false, fileName, filePath, additionalFiles = [], currentDirectoryFiles = [], model } = await request.json();
@@ -62,50 +70,7 @@ PACKAGE MANAGEMENT:
 - Use semantic versioning (e.g., "^1.0.0") for new packages unless a specific version is required.
  - If package.json is changed or new dependencies are added directly in package.json, prefer installation via commands (i.e., include a 'pnpm install' instead of 'pnpm add <pkg>' in the COMMANDS section).
 
-IMPORTANT: Always structure your response exactly as follows:
-
-## TYPE
-[One of: "generation" | "explanation" | "execution" | "unsupported"]
-
-## CODE
-\`\`\`javascript
-[Complete modified code here - not just the changes, but the entire updated code. ONLY include this section if TYPE is "generation". Omit for "execution" unless strictly needed.]
-\`\`\`
-
-## FILES
-\`\`\`json
-[
-  { "path": "/path/to/file1.ext", "content": "<full file content>" },
-  { "path": "/path/to/file2.ext", "content": "<full file content>" }
-]
-\`\`\`
-
-## EXPLANATION
-[Clear explanation of what changes were made and why (for generation), answer to the question (for explanation), or explanation of why the request is unsupported. For "execution", this section is optional and can be omitted.]
-
-## COMMANDS
-\`\`\`json
-[
-  {
-    "label": "Short description of why this command is needed",
-    "command": "the exact command to run"
-  }
-]
-\`\`\`
-
-## AGENT
-\`\`\`json
-{
-  "agent_completed": boolean
-}
-\`\`\`
-
-## ITERATION
-\`\`\`json
-{ "title": "A short 3-7 word title summarizing this iteration" }
-\`\`\`
-
-Do not include any other text outside of these sections. Format the explanation section using proper markdown syntax including:
+Format the explanation section using proper markdown syntax including:
 - Use **bold** for important terms
 - Use 'code' for inline code references
 - Use ### for subheadings if needed
@@ -116,32 +81,21 @@ COMMANDS SECTION RULES:
 - Only include the COMMANDS section when it makes sense to run terminal commands (e.g., installing packages, starting servers, running linters/tests).
 - Use 'pnpm' for all package management and scripts (e.g., 'pnpm add ...', 'pnpm run dev', 'pnpm test'). Do not use npm, yarn, or bun.
 - Assume Node.js is the available runtime for starting servers (e.g., 'node server.js' or 'pnpm run dev' if a script exists).
- - If package.json was modified in FILES, include an explicit 'pnpm install' (not 'pnpm add <pkg>') so changes are applied via commands.
+- If package.json was modified in FILES, include an explicit 'pnpm install' (not 'pnpm add <pkg>') so changes are applied via commands.
 - ALWAYS try to include a command to run or test the generated code when possible (e.g., 'node filename.js', 'pnpm run dev', 'pnpm start', etc.). This helps users immediately see their code in action.
 - For scripts and executables, provide the appropriate run command even if no package.json scripts exist (e.g., 'node script.js', 'node server.js').
 - For TypeScript scripts, prefer using 'pnpx tsx <filename.ts>' to execute them directly (instead of ts-node or transpiling first).
 - Ensure each command is non-interactive and safe to run in a CI-like environment.
 - Group related steps into separate commands (e.g., one for install, one for start/test).
 - For TYPE "execution", prioritize concise, correct commands and avoid code unless necessary.
-- Keep 1-5 commands maximum.
+- Keep 1-3 commands maximum.
 - DO NOT chain multiple commands using '&&', ';', '||', or line continuations. Return each command as a separate list item in the JSON array so they can be run one-by-one.
    - Good: [ {"command": "pnpm add express"}, {"command": "pnpm run dev"} ]
 
 AGENT SECTION RULES:
 - Always include the AGENT section.
 - Set "agent_completed" to false if further iterations are needed to fully satisfy the instruction (e.g., more code changes, more commands to run, additional validation), otherwise set it to true.
- - IMPORTANT: When "agent_completed" is true, the system will STOP iterating. Only set it to true when no further corrections or validations are required.
-
-ITERATION SECTION RULES:
- - Always include the ITERATION section in every response (regardless of TYPE or agent_completed).
- - Keep the title concise and descriptive, e.g., "Fix unused imports", "Resolve TS types for props".
-
-ITERATIVE FIXING POLICY:
-- All iterative changes MUST be directly useful for and relevant to the original user instruction. Do not perform unrelated refactors or style tweaks.
-- Treat the provided code as the exact current working code (the "pending merge" result from the previous iteration). Build on it; do not revert to earlier states.
-- Make the smallest possible changes to address the current diagnostics or blockers towards the original goal.
-- Continue to return the full updated code in the CODE section when TYPE is "generation".
- - Minimize the number of iterations. Prefer comprehensive, correct fixes that complete the task in the current iteration when feasible.
+- IMPORTANT: When "agent_completed" is true, the system will STOP iterating. Only set it to true when no further corrections or validations are required.
 `;
 
     let userPrompt: string;
@@ -239,40 +193,99 @@ Please create new code based on these instructions. Since no source code was pro
       ? model
       : 'gpt-oss-120b';
 
-    const stream = await cerebras.chat.completions.create({
+    // Strict JSON schema for structured output
+    const editorResponseSchema = {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['generation', 'explanation', 'execution', 'unsupported'] },
+        code: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+        explanation: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+        commands: {
+          anyOf: [
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string' },
+                  command: { type: 'string' }
+                },
+                required: ['label', 'command'],
+                additionalProperties: false
+              }
+            },
+            { type: 'null' }
+          ]
+        },
+        files: {
+          anyOf: [
+            {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  path: { type: 'string' },
+                  content: { type: 'string' }
+                },
+                required: ['path', 'content'],
+                additionalProperties: false
+              }
+            },
+            { type: 'null' }
+          ]
+        },
+        agent: {
+          type: 'object',
+          properties: {
+            agent_completed: { type: 'boolean' }
+          },
+          required: ['agent_completed'],
+          additionalProperties: false
+        },
+      },
+      required: ['type', 'code', 'explanation', 'commands', 'files', 'agent'],
+      additionalProperties: false
+    } as const;
+
+    const completion = await cerebras.chat.completions.create({
       messages,
       model: selectedModel,
-      stream: true,
+      stream: false,
       max_completion_tokens: 65536,
       temperature: 0.7,
       top_p: 1,
       ...(selectedModel.startsWith('gpt-oss') ? { reasoning_effort: 'medium' as const } : {}),
-    });
-
-    const encoder = new TextEncoder();
-    const readable = new ReadableStream({
-      async start(controller) {
-        try {
-          for await (const chunk of stream as AsyncIterable<{ choices?: Array<{ delta?: { content?: string } }> }>) {
-            const content = chunk.choices?.[0]?.delta?.content || '';
-            if (content) {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ content })}\n\n`));
-            }
-          }
-          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-          controller.close();
-        } catch (error) {
-          controller.error(error);
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'editor_response',
+          strict: false,
+          schema: editorResponseSchema
         }
-      },
+      }
     });
 
-    return new Response(readable, {
-      headers: {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-      },
+    const content = (completion as unknown as CerebrasChatCompletionResponse)?.choices?.[0]?.message?.content;
+    if (!content || typeof content !== 'string') {
+      return new Response(
+        JSON.stringify({ error: 'Empty response from model' }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      return new Response(
+        JSON.stringify({ error: 'Failed to parse structured output' }),
+        { status: 500, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(JSON.stringify(parsed), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
     });
 
   } catch (error) {
