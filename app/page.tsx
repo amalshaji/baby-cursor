@@ -624,6 +624,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
       for (const entry of entries) {
         const fullPath = dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
+        // Skip ignored paths early to avoid heavy scans (e.g., node_modules, .next)
+        if (isIgnoredPath(fullPath)) continue;
 
         if (entry.type === 'file') {
           try {
@@ -805,13 +807,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const initialTimeout = setTimeout(async () => {
       await syncFromWebContainer();
       // Reconcile DB with current WC snapshot to remove any stale files (e.g., old /index.js)
+      // Safety: only delete when the parent directory actually exists in WC to avoid
+      // accidental removal caused by transient write/scan issues.
       try {
         if (projectId) {
           const currentPaths = new Set(filesRef.current.map(f => f.path));
           const dbFiles = await loadProjectFiles(projectId);
           const stale = dbFiles.filter(df => !currentPaths.has(df.path));
           if (stale.length > 0) {
-            await Promise.all(stale.map(df => deleteFileInProject(projectId, df.path))).catch(() => undefined);
+            // Build a fresh directory set from WC
+            const tmpFiles: File[] = [];
+            const tmpDirs = new Set<string>();
+            await scanDirectoryRecursively('/', tmpFiles, [], tmpDirs);
+            const toDelete = stale.filter(df => {
+              const parent = df.path.includes('/') ? df.path.substring(0, df.path.lastIndexOf('/')) || '/' : '/';
+              return tmpDirs.has(parent);
+            });
+            if (toDelete.length > 0) {
+              await Promise.all(toDelete.map(df => deleteFileInProject(projectId, df.path))).catch(() => undefined);
+            }
           }
         }
       } catch (err) {
@@ -956,7 +970,37 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const filesToWrite = filterOutIgnoredPaths(
           dbFiles.filter(f => !isIgnoredPath(f.path)).map(f => ({ path: f.path, content: f.content }))
         );
-        const seedFiles = filesToWrite.length > 0 ? filesToWrite : scratchTemplateFiles;
+        // Avoid writing any file whose path is a parent of other files (e.g., '/src' vs '/src/App.tsx').
+        // Additionally, coerce any folder marker files like '/src' (with empty content) into directories.
+        const pathSet = new Set(filesToWrite.map(f => f.path));
+        const directoryLikePaths = new Set<string>();
+        for (const p of pathSet) {
+          const prefix = p.endsWith('/') ? p : p + '/';
+          for (const q of pathSet) {
+            if (q !== p && q.startsWith(prefix)) {
+              directoryLikePaths.add(p);
+              break;
+            }
+          }
+        }
+        const seedFiles = (filesToWrite.length > 0
+          ? filesToWrite.filter(f => !directoryLikePaths.has(f.path))
+          : scratchTemplateFiles);
+
+        // Ensure directories exist for any parent folders before writing files, in case DB missed explicit folder creation
+        const parentDirs = new Set<string>();
+        for (const f of seedFiles) {
+          const parts = f.path.split('/').slice(0, -1);
+          let cur = '';
+          for (const part of parts) {
+            if (!part) continue;
+            cur = cur ? `${cur}/${part}` : `/${part}`;
+            parentDirs.add(cur);
+          }
+        }
+        for (const dir of parentDirs) {
+          try { await createDirectory(dir); } catch { /* ignore */ }
+        }
 
         if (cancelled) return;
         await replaceFileSystemWith(seedFiles);
@@ -2110,6 +2154,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               <CodeEditor
                 ref={codeEditorRef}
                 language={activeFile.language}
+                path={activeFile.path}
                 height="100%"
                 theme={theme === "light" ? "light" : "dark"}
                 bottomPadding={terminalHeight + 48}
