@@ -77,14 +77,7 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
                 files = scratchTemplateFiles;
             }
             await createNewProject(name.trim(), description.trim() || undefined, files);
-            // Reset form and switch to manage tab to show the new project
-            setSelectedTemplate(null);
-            setName("");
-            setDescription("");
-            setActiveTab("manage");
-            // Refresh projects list
-            const list = await listAllProjects();
-            setProjects(list);
+            onClose();
         } finally {
             setIsCreating(false);
         }
