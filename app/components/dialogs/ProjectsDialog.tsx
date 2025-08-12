@@ -12,6 +12,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useProjects } from "@/app/hooks/useProjects";
 import { scratchTemplateFiles, reactTemplateFiles, vueTemplateFiles, svelteTemplateFiles } from "@/app/lib/project-templates";
 import { Input } from "@/components/ui/input";
@@ -38,12 +39,12 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
     const [selectedTemplate, setSelectedTemplate] = useState<"scratch" | "react" | "vue" | "svelte" | "next" | null>(null);
     const [name, setName] = useState("");
     const [description, setDescription] = useState("");
-    const [step, setStep] = useState<"list" | "template" | "details">("list");
+    const [activeTab, setActiveTab] = useState<"manage" | "create">("manage");
 
     useEffect(() => {
         if (!open) return;
-        // Reset transient state on open so we never reopen into details post-create
-        setStep('list');
+        // Reset transient state on open
+        setActiveTab('manage');
         setSelectedTemplate(null);
         setName("");
         setDescription("");
@@ -82,136 +83,135 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
         }
     };
 
-    // Footer actions depend on step
-    const primaryLabel = step === 'list' ? 'Create new' : step === 'template' ? 'Next' : 'Create project';
-    const primaryDisabled = step === 'template' ? !selectedTemplate : step === 'details' ? name.trim().length === 0 || isCreating : false;
+    // Footer actions depend on active tab
+    const primaryLabel = activeTab === 'manage' ? null : 'Create project';
+    const primaryDisabled = activeTab === 'create' ? (!selectedTemplate || name.trim().length === 0 || isCreating) : false;
     const onPrimary = () => {
-        if (step === 'list') {
-            // Always open template picker from Manage Projects; but do not persist 'details' on reopen
-            setStep('template');
-            return;
-        }
-        if (step === 'template') {
-            if (!selectedTemplate) return;
-            setStep('details');
-            return;
-        }
-        if (step === 'details') {
+        if (activeTab === 'create') {
             void handleCreate();
         }
     };
 
     const onCancel = () => {
-        if (step === 'list') {
-            onClose();
-        } else {
-            // Go back to list and reset transient state
-            setStep('list');
-            setSelectedTemplate(null);
-            setName("");
-            setDescription("");
-        }
+        onClose();
     };
 
     return (
         <AlertDialog open={open}>
-            <AlertDialogContent className="max-w-3xl">
+            <AlertDialogContent className="max-w-4xl">
                 <AlertDialogHeader>
-                    <AlertDialogTitle className="text-lg">
-                        {step === 'list' && 'Manage Projects'}
-                        {step === 'template' && 'Choose a template'}
-                        {step === 'details' && 'Project details'}
-                    </AlertDialogTitle>
+                    <AlertDialogTitle className="text-lg">Projects</AlertDialogTitle>
                     <AlertDialogDescription className="text-sm">
-                        {step === 'list' && 'Create or switch projects. Files are stored locally in your browser.'}
-                        {step === 'template' && 'Pick a starter for your new project.'}
-                        {step === 'details' && 'Name and describe your new project.'}
+                        Manage your existing projects or create new ones. Files are stored locally in your browser.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
 
-                <div className="grid gap-6">
-                    {step === 'list' && (
+                <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "manage" | "create")}>
+                    <TabsList className="grid w-full grid-cols-2">
+                        <TabsTrigger value="manage">Manage</TabsTrigger>
+                        <TabsTrigger value="create">Create</TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="manage" className="mt-6">
                         <div>
-                            <div className="text-sm font-medium mb-2">Your projects</div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-64 overflow-auto pr-1">
+                            <div className="text-sm font-medium mb-4">
+                                Your projects {projects.length > 0 && `(${projects.length})`}
+                            </div>
+                            <div className="max-h-80 overflow-auto pr-2">
                                 {projects.length === 0 && (
-                                    <div className="text-sm text-muted-foreground">No projects yet.</div>
+                                    <div className="text-sm text-muted-foreground text-center py-8 px-4 bg-muted/50 rounded-lg border border-dashed">
+                                        No projects yet. Switch to the Create tab to get started!
+                                    </div>
                                 )}
-                                {projects.map((p) => (
-                                    <Button
-                                        key={p.id}
-                                        variant="outline"
-                                        className="h-auto items-start justify-start p-3 text-left"
-                                        onClick={() => { setProjectId(p.id); onClose(); }}
-                                    >
-                                        <div className="flex-1 min-w-0">
-                                            <div className="font-medium truncate">{p.name}</div>
-                                            {p.description && (
-                                                <div className="text-sm text-muted-foreground line-clamp-2">{p.description}</div>
-                                            )}
-                                            <div className="mt-1 text-xs text-muted-foreground">Created {new Date(p.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</div>
-                                        </div>
-                                    </Button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-
-                    {step === 'template' && (
-                        <div>
-                            <div className="text-sm font-medium mb-3">Templates</div>
-                            <div className="flex flex-wrap justify-center items-center gap-3">
-                                {templates.map((t) => {
-                                    const isSelected = selectedTemplate === t.key;
-
-                                    const ButtonEl = (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    {projects.map((p) => (
                                         <Button
-                                            key={t.key}
+                                            key={p.id}
                                             variant="outline"
-                                            className={`h-24 w-24 rounded-md p-0 flex flex-col items-center justify-center gap-2 ${isSelected ? 'ring-2 ring-blue-500' : ''} ${!t.enabled ? 'opacity-50 cursor-not-allowed' : ''}`}
-                                            onClick={() => t.enabled && setSelectedTemplate(t.key)}
-                                            aria-disabled={!t.enabled}
+                                            className="h-auto items-start justify-start p-4 text-left hover:shadow-sm transition-shadow"
+                                            onClick={() => { setProjectId(p.id); onClose(); }}
                                         >
-                                            {t.icon}
-                                            <div className="text-sm font-medium text-center">{t.label}</div>
+                                            <div className="flex-1 min-w-0 space-y-1">
+                                                <div className="font-medium truncate text-base">{p.name}</div>
+                                                {p.description && (
+                                                    <div className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">{p.description}</div>
+                                                )}
+                                                <div className="text-xs text-muted-foreground mt-2">
+                                                    Created {new Date(p.createdAt).toLocaleDateString(undefined, {
+                                                        year: 'numeric',
+                                                        month: 'short',
+                                                        day: 'numeric'
+                                                    })}
+                                                </div>
+                                            </div>
                                         </Button>
-                                    );
-
-                                    const content = t.enabled ? `${t.label}` : `${t.label} — coming soon`;
-
-                                    return (
-                                        <Tooltip key={t.key}>
-                                            <TooltipTrigger asChild>{ButtonEl}</TooltipTrigger>
-                                            <TooltipContent>{content}</TooltipContent>
-                                        </Tooltip>
-                                    );
-                                })}
+                                    ))}
+                                </div>
                             </div>
                         </div>
-                    )}
-                    {step === 'details' && (
-                        <div className="grid gap-2">
-                            <Input
-                                placeholder="Project name"
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                            />
-                            <Input
-                                placeholder="Description (optional)"
-                                value={description}
-                                onChange={(e) => setDescription(e.target.value)}
-                            />
+                    </TabsContent>
+
+                    <TabsContent value="create" className="mt-6">
+                        <div className="space-y-6">
+                            <div>
+                                <div className="text-sm font-medium mb-4">Choose a template</div>
+                                <div className="flex flex-wrap justify-center items-center gap-3">
+                                    {templates.map((t) => {
+                                        const isSelected = selectedTemplate === t.key;
+
+                                        const ButtonEl = (
+                                            <Button
+                                                key={t.key}
+                                                variant="outline"
+                                                className={`h-24 w-24 rounded-md p-0 flex flex-col items-center justify-center gap-2 ${isSelected ? 'ring-2 ring-blue-500' : ''} ${!t.enabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                                onClick={() => t.enabled && setSelectedTemplate(t.key)}
+                                                aria-disabled={!t.enabled}
+                                            >
+                                                {t.icon}
+                                                <div className="text-sm font-medium text-center">{t.label}</div>
+                                            </Button>
+                                        );
+
+                                        const content = t.enabled ? `${t.label}` : `${t.label} — coming soon`;
+
+                                        return (
+                                            <Tooltip key={t.key}>
+                                                <TooltipTrigger asChild>{ButtonEl}</TooltipTrigger>
+                                                <TooltipContent>{content}</TooltipContent>
+                                            </Tooltip>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div>
+                                <div className="text-sm font-medium mb-3">Project details</div>
+                                <div className="grid gap-3">
+                                    <Input
+                                        placeholder="Project name"
+                                        value={name}
+                                        onChange={(e) => setName(e.target.value)}
+                                    />
+                                    <Input
+                                        placeholder="Description (optional)"
+                                        value={description}
+                                        onChange={(e) => setDescription(e.target.value)}
+                                    />
+                                </div>
+                            </div>
                         </div>
-                    )}
-                </div>
+                    </TabsContent>
+                </Tabs>
 
                 <AlertDialogFooter>
                     {!disableClose && (
-                        <AlertDialogCancel onClick={onCancel}>{step === 'list' ? 'Close' : 'Back'}</AlertDialogCancel>
+                        <AlertDialogCancel onClick={onCancel}>Close</AlertDialogCancel>
                     )}
-                    <AlertDialogAction disabled={primaryDisabled} onClick={onPrimary}>
-                        {isCreating ? 'Creating…' : primaryLabel}
-                    </AlertDialogAction>
+                    {primaryLabel && (
+                        <AlertDialogAction disabled={primaryDisabled} onClick={onPrimary}>
+                            {isCreating ? 'Creating…' : primaryLabel}
+                        </AlertDialogAction>
+                    )}
                 </AlertDialogFooter>
             </AlertDialogContent>
         </AlertDialog>
