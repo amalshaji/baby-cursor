@@ -19,9 +19,20 @@ type ConfirmState = {
 } | null;
 
 export default function ConfirmDialog({ state, onClose }: { state: ConfirmState; onClose: () => void }) {
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            state?.onConfirm?.();
+            onClose();
+        } else if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+        }
+    };
+
     return (
         <AlertDialog open={!!state?.open} onOpenChange={(open) => { if (!open) onClose(); }}>
-            <AlertDialogContent>
+            <AlertDialogContent onKeyDown={handleKeyDown}>
                 <AlertDialogHeader>
                     <AlertDialogTitle>{state?.title}</AlertDialogTitle>
                     {state?.description && (

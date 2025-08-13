@@ -20,9 +20,21 @@ export type ErrorState = {
 } | null;
 
 export default function ErrorDialog({ state, onClose, onFix }: { state: ErrorState; onClose: () => void; onFix: (command: string, output: string) => void }) {
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            if (state?.output) {
+                onFix(state.command, state.output);
+            }
+        } else if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+        }
+    };
+
     return (
         <AlertDialog open={!!state?.open}>
-            <AlertDialogContent>
+            <AlertDialogContent onKeyDown={handleKeyDown}>
                 <AlertDialogHeader>
                     <AlertDialogTitle>{state?.title}</AlertDialogTitle>
                     <AlertDialogDescription>

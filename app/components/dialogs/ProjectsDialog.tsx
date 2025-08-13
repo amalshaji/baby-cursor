@@ -96,9 +96,23 @@ export default function ProjectsDialog({ open, onClose, disableClose = false }: 
         onClose();
     };
 
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === "Enter" && activeTab === "create") {
+            e.preventDefault();
+            if (!primaryDisabled) {
+                void handleCreate();
+            }
+        } else if (e.key === "Escape") {
+            e.preventDefault();
+            if (!disableClose) {
+                onClose();
+            }
+        }
+    };
+
     return (
         <AlertDialog open={open}>
-            <AlertDialogContent className="max-w-4xl">
+            <AlertDialogContent className="max-w-4xl" onKeyDown={handleKeyDown}>
                 <AlertDialogHeader>
                     <AlertDialogTitle className="text-lg">Projects</AlertDialogTitle>
                     <AlertDialogDescription className="text-sm">
