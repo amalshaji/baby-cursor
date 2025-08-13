@@ -60,6 +60,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
     fontWeight: 'normal' as const,
     lineHeight: 1.4,
     scrollOnUserInput: true,
+    scrollMargin: bottomPadding, // Add scroll margin to ensure content is visible
     theme: {
       background: theme === 'dark' ? '#1a1a1a' : '#ffffff',
       foreground: theme === 'dark' ? '#cccccc' : '#24292e',
@@ -92,7 +93,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
     rightClickSelectsWord: true,
     macOptionIsMeta: true,
     windowsMode: false,
-  }), [theme]);
+  }), [theme, bottomPadding]);
 
   // Utility to strip ANSI escape codes (ESC-prefixed) and stray bracket color codes like "[41m"
   const stripAnsi = (value: string): string => {
@@ -189,8 +190,19 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
     scrollToBottom: () => {
       if (terminal?.scrollToBottom) {
         terminal.scrollToBottom();
-      } else {
-        requestAnimationFrame(() => terminal?.scrollToBottom?.());
+      } else if (terminal) {
+        // Enhanced fallback scrolling for better reliability
+        requestAnimationFrame(() => {
+          if (terminal.scrollToBottom) {
+            terminal.scrollToBottom();
+          } else {
+            // Force scroll by setting scrollTop to max value
+            const terminalElement = xtermRef.current?.querySelector('.xterm-screen');
+            if (terminalElement) {
+              terminalElement.scrollTop = terminalElement.scrollHeight;
+            }
+          }
+        });
       }
     }
   }), [terminal]);
@@ -211,13 +223,29 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
       const newOutput = output.slice(lastOutputRef.current.length);
       if (newOutput) {
         terminal.write(newOutput);
-        // Autoscroll to bottom on new output
-        if (terminal.scrollToBottom) {
-          terminal.scrollToBottom();
-        } else {
-          // Fallback: attempt after render tick
-          requestAnimationFrame(() => terminal.scrollToBottom?.());
-        }
+        // Enhanced autoscroll to bottom on new output with better timing
+        const scrollToBottom = () => {
+          if (terminal.scrollToBottom) {
+            terminal.scrollToBottom();
+          } else {
+            // Enhanced fallback: use multiple attempts to ensure scroll works
+            const terminalElement = xtermRef.current?.querySelector('.xterm-screen');
+            if (terminalElement) {
+              terminalElement.scrollTop = terminalElement.scrollHeight;
+            }
+          }
+        };
+        
+        // Immediate scroll attempt
+        scrollToBottom();
+        
+        // Delayed scroll to handle async rendering
+        requestAnimationFrame(() => {
+          scrollToBottom();
+          // Additional delay for complex output
+          setTimeout(() => scrollToBottom(), 50);
+        });
+        
         lastOutputRef.current = output;
       }
     }
@@ -232,11 +260,20 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
           terminal.write(output);
           lastOutputRef.current = output;
         }
-        if (terminal.scrollToBottom) {
-          terminal.scrollToBottom();
-        } else {
-          requestAnimationFrame(() => terminal.scrollToBottom?.());
-        }
+        // Enhanced autoscroll after initialization
+        const scrollToBottom = () => {
+          if (terminal.scrollToBottom) {
+            terminal.scrollToBottom();
+          } else {
+            const terminalElement = xtermRef.current?.querySelector('.xterm-screen');
+            if (terminalElement) {
+              terminalElement.scrollTop = terminalElement.scrollHeight;
+            }
+          }
+        };
+        
+        scrollToBottom();
+        requestAnimationFrame(() => scrollToBottom());
       }
     }
   }, [terminal, isReady, output]);
@@ -293,9 +330,23 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
         className="flex-1 relative p-3"
         style={{
           backgroundColor: theme === 'dark' ? '#1a1a1a' : '#ffffff',
-          paddingBottom: bottomPadding
+          paddingBottom: bottomPadding,
+          // Add minimum height to ensure bottom spacing is always visible
+          minHeight: `${bottomPadding + 100}px`
         }}
       >
+        {/* Bottom spacer for better visibility */}
+        <div 
+          style={{ 
+            height: `${bottomPadding}px`, 
+            width: '100%',
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            pointerEvents: 'none'
+          }} 
+        />
+        
         {/* Keyboard shortcuts hint */}
         {isReady && (
           <div className="absolute bottom-5 right-5 text-xs opacity-50 pointer-events-none z-10" style={{
@@ -388,7 +439,9 @@ const Terminal = forwardRef<TerminalRef, TerminalProps>(({
           className="flex-1 flex items-center justify-center"
           style={{
             backgroundColor: theme === 'dark' ? '#1a1a1a' : '#ffffff',
-            color: theme === 'dark' ? '#cccccc' : '#333333'
+            color: theme === 'dark' ? '#cccccc' : '#333333',
+            paddingBottom: 64,
+            minHeight: '164px'
           }}
         >
           <div className="text-center">
