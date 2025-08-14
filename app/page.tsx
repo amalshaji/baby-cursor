@@ -155,7 +155,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-sidebar-width");
-      return saved ? parseInt(saved, 10) : 320;
+      if (saved) return parseInt(saved, 10);
+      // Derive a sane default based on viewport width: ~28% clamped between 320 and 480px
+      const vw = Math.round(window.innerWidth * 0.28);
+      const minDefault = 320;
+      const maxDefault = 480;
+      return Math.max(minDefault, Math.min(maxDefault, vw));
     }
     return 320;
   });
@@ -3287,11 +3292,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     </div>
                   ) : (
                     /* Normal interface */
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <Button
                         onClick={() => handleSubmit()}
                         disabled={!instruction.trim() || isLoading}
                         size="sm"
+                        className="flex-shrink-0"
                       >
                         {isLoading ? (
                           <>
@@ -3344,7 +3350,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           onValueChange={(v) => setSelectedModel(v)}
                         >
                           <SelectTrigger
-                            className="h-7 px-2 py-0 text-xs w-[150px]"
+                            className="h-7 px-2 py-0 text-xs w-[140px] sm:w-[150px] min-w-[110px] max-w-[40%] truncate"
                             size="sm"
                           >
                             <SelectValue />
