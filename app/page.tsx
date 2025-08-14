@@ -2303,7 +2303,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       className="relative h-screen w-full flex overflow-hidden"
       style={{ backgroundColor: "var(--background)" }}
     >
-      {(isBootstrapping || projectGuard !== "valid") && (
+      {(!isReady || isBootstrapping || projectGuard !== "valid") && (
         <div
           className="fixed inset-0 z-[1000] flex items-center justify-center"
           style={{
@@ -2329,12 +2329,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   priority
                 />
                 <div className="text-sm font-medium">
-                  Setting up your project…
+                  {(!isReady && "Waiting for runtime to start…") ||
+                    (isBootstrapping && "Setting up your project…") ||
+                    (projectGuard !== "valid" && "Preparing projects…")}
                 </div>
                 <div className="text-xs opacity-70">{phrase}</div>
                 <div className="flex items-center gap-2 text-xs opacity-60">
                   <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                  <span>Booting environment</span>
+                  <span>
+                    {(!isReady && "Starting runtime") ||
+                      (isBootstrapping && "Booting environment") ||
+                      "Preparing..."}
+                  </span>
                 </div>
               </div>
             );
