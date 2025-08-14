@@ -1,6 +1,13 @@
 "use client";
 
-import { WebPreview, WebPreviewBody, WebPreviewConsole, WebPreviewNavigation, WebPreviewNavigationButton, WebPreviewUrl } from "@/components/ai-elements/web-preview";
+import {
+  WebPreview,
+  WebPreviewBody,
+  WebPreviewConsole,
+  WebPreviewNavigation,
+  WebPreviewNavigationButton,
+  WebPreviewUrl,
+} from "@/components/ai-elements/web-preview";
 // dialogs moved into components/dialogs
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,9 +18,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
-import { Eye, LoaderCircle, Mic, MicOff, RotateCw, Square, TerminalIcon, Undo2, Zap } from "lucide-react";
+import {
+  Eye,
+  LoaderCircle,
+  Mic,
+  MicOff,
+  RotateCw,
+  Square,
+  TerminalIcon,
+  Undo2,
+  Zap,
+} from "lucide-react";
 import { toast } from "sonner";
 import Image from "next/image";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -26,7 +47,9 @@ import { useTheme } from "./contexts/ThemeContext";
 import { useWebContainer } from "./hooks/useWebContainer";
 import ActivityPill from "./components/ActivityPill";
 import FolderTree from "./components/FolderTree";
-import ConfirmDialog, { type ConfirmState } from "./components/dialogs/ConfirmDialog";
+import ConfirmDialog, {
+  type ConfirmState,
+} from "./components/dialogs/ConfirmDialog";
 import ProjectsDialog from "./components/dialogs/ProjectsDialog";
 import { useProjects } from "./hooks/useProjects";
 import { scratchTemplateFiles } from "./lib/project-templates";
@@ -35,11 +58,28 @@ import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
 import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
 import WaveformVisualizer from "./components/WaveformVisualizer";
-import type { AgentActivity, ChatMessage, CommandsActivity, File, FileEditActivity, FileUpdate, FolderTreeItem, SuggestedCommand } from "./types";
-import { calculateDiffCounts, extractMentionedFiles, getLanguageFromFileName } from "./lib/editor-utils";
+import type {
+  AgentActivity,
+  ChatMessage,
+  CommandsActivity,
+  File,
+  FileEditActivity,
+  FileUpdate,
+  FolderTreeItem,
+  SuggestedCommand,
+} from "./types";
+import {
+  calculateDiffCounts,
+  extractMentionedFiles,
+  getLanguageFromFileName,
+} from "./lib/editor-utils";
 // Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
-import { appendMessages, getMessagesSince, truncateMessagesAfter } from "./lib/projects-db";
+import {
+  appendMessages,
+  getMessagesSince,
+  truncateMessagesAfter,
+} from "./lib/projects-db";
 
 // moved to ./lib/editor-utils
 
@@ -94,10 +134,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     },
   ]);
   const [folderTree, setFolderTree] = useState<FolderTreeItem[]>([]);
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
-  const [discoveredDirectories, setDiscoveredDirectories] = useState<Set<string>>(new Set());
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
+    new Set()
+  );
+  const [discoveredDirectories, setDiscoveredDirectories] = useState<
+    Set<string>
+  >(new Set());
   const [pendingCode, setPendingCode] = useState<string | null>(null);
-  const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>([]);
+  const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
+    []
+  );
   const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
@@ -119,22 +165,31 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [terminalHeight, setTerminalHeight] = useState(200);
   const [isResizingTerminal, setIsResizingTerminal] = useState(false);
   const [responseType, setResponseType] = useState<string>("explanation");
-  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(null);
+  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(
+    null
+  );
   const [diffBaseContent, setDiffBaseContent] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
   // File mention data for instructions textarea
-  const [mentionData, setMentionData] = useState<Array<{ id: string; name: string }>>([]);
+  const [mentionData, setMentionData] = useState<
+    Array<{ id: string; name: string }>
+  >([]);
   // Key to force Mention component reset
   const [mentionResetKey, setMentionResetKey] = useState(0);
-  const [suggestedCommands, setSuggestedCommands] = useState<SuggestedCommand[]>([]);
+  const [suggestedCommands, setSuggestedCommands] = useState<
+    SuggestedCommand[]
+  >([]);
   const [canShowCommands, setCanShowCommands] = useState<boolean>(false);
   const [isExecutingCommands, setIsExecutingCommands] = useState(false);
-  const [shouldRunCommandsWhenReady, setShouldRunCommandsWhenReady] = useState(false);
+  const [shouldRunCommandsWhenReady, setShouldRunCommandsWhenReady] =
+    useState(false);
   const [pendingSummary, setPendingSummary] = useState<string | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
-  const [projectGuard, setProjectGuard] = useState<'checking' | 'valid' | 'missing'>('checking');
+  const [projectGuard, setProjectGuard] = useState<
+    "checking" | "valid" | "missing"
+  >("checking");
 
   // Helper function to show pending summary
   const showPendingSummary = useCallback(() => {
@@ -144,14 +199,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         type: "assistant",
         content: pendingSummary,
         timestamp: new Date(),
-        assistantType: 'summary',
+        assistantType: "summary",
       };
       setChatHistory((prev) => [...prev, summaryMessage]);
       setPendingSummary(null);
     }
   }, [pendingSummary]);
-  const [commandStatuses, setCommandStatuses] = useState<('pending' | 'running' | 'done' | 'error')[]>([]);
-  const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<number | null>(null);
+  const [commandStatuses, setCommandStatuses] = useState<
+    ("pending" | "running" | "done" | "error")[]
+  >([]);
+  const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<
+    number | null
+  >(null);
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   // Gate chat persistence during project switches to avoid cross-project writes
   const chatPersistProjectGateRef = React.useRef<string | null>(null);
@@ -163,13 +222,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const openConfirm = (
     title: string,
     description: string,
-    onConfirm: () => void,
+    onConfirm: () => void
   ) => {
     let handled = false;
     const once = () => {
       if (handled) return;
       handled = true;
-      try { onConfirm(); } finally { setConfirmDialog(null); }
+      try {
+        onConfirm();
+      } finally {
+        setConfirmDialog(null);
+      }
     };
     setConfirmDialog({ open: true, title, description, onConfirm: once });
   };
@@ -178,12 +241,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     const uniquePaths = new Set<string>();
     for (const f of files) uniquePaths.add(f.path);
-    const data = Array.from(uniquePaths).map(path => ({ id: path, name: path }));
+    const data = Array.from(uniquePaths).map((path) => ({
+      id: path,
+      name: path,
+    }));
     setMentionData(data);
   }, [files]);
 
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
-  const [activeSidebarTab, setActiveSidebarTab] = useState<'assistant' | 'preview'>('assistant');
+  const [activeSidebarTab, setActiveSidebarTab] = useState<
+    "assistant" | "preview"
+  >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
@@ -214,19 +282,31 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   } = useWebContainer();
 
   // Project routing & state
-  const { projectId, loadProjectFiles, saveFile, deleteFileInProject, getProjectById } = useProjects();
-  const [activeProjectMeta, setActiveProjectMeta] = useState<{ name: string; description?: string } | null>(null);
+  const {
+    projectId,
+    loadProjectFiles,
+    saveFile,
+    deleteFileInProject,
+    getProjectById,
+  } = useProjects();
+  const [activeProjectMeta, setActiveProjectMeta] = useState<{
+    name: string;
+    description?: string;
+  } | null>(null);
   const [projectsDialogOpen, setProjectsDialogOpen] = useState(false);
 
   // Utility function to build folder tree from files and discovered directories
-  const buildFolderTree = (fileList: File[], directories: Set<string>): FolderTreeItem[] => {
+  const buildFolderTree = (
+    fileList: File[],
+    directories: Set<string>
+  ): FolderTreeItem[] => {
     const tree: FolderTreeItem[] = [];
     const pathMap = new Map<string, FolderTreeItem>();
 
     // First, create folder structure from discovered directories
-    directories.forEach(dirPath => {
-      const pathParts = dirPath.split('/').filter(part => part !== '');
-      let currentPath = '';
+    directories.forEach((dirPath) => {
+      const pathParts = dirPath.split("/").filter((part) => part !== "");
+      let currentPath = "";
       let currentLevel = tree;
 
       pathParts.forEach((part) => {
@@ -238,7 +318,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           const newItem: FolderTreeItem = {
             name: part,
             path: currentPath,
-            type: 'folder',
+            type: "folder",
             isExpanded: expandedFolders.has(currentPath),
             children: [],
             file: undefined,
@@ -254,9 +334,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     });
 
     // Then, add files to the tree structure
-    fileList.forEach(file => {
-      const pathParts = file.path.split('/').filter(part => part !== '');
-      let currentPath = '';
+    fileList.forEach((file) => {
+      const pathParts = file.path.split("/").filter((part) => part !== "");
+      let currentPath = "";
       let currentLevel = tree;
 
       pathParts.forEach((part, index) => {
@@ -269,7 +349,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           const newItem: FolderTreeItem = {
             name: part,
             path: currentPath,
-            type: isFile ? 'file' : 'folder',
+            type: isFile ? "file" : "folder",
             isExpanded: expandedFolders.has(currentPath),
             children: isFile ? undefined : [],
             file: isFile ? file : undefined,
@@ -290,7 +370,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     return tree.sort((a, b) => {
       if (a.type !== b.type) {
-        return a.type === 'folder' ? -1 : 1; // Folders first
+        return a.type === "folder" ? -1 : 1; // Folders first
       }
       return a.name.localeCompare(b.name);
     });
@@ -301,20 +381,28 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const tree = buildFolderTree(files, discoveredDirectories);
     setFolderTree(tree);
     try {
-      window.dispatchEvent(new CustomEvent('app:folder-tree', { detail: { items: tree } }));
+      window.dispatchEvent(
+        new CustomEvent("app:folder-tree", { detail: { items: tree } })
+      );
       const active = files.find((f) => f.isActive);
       if (active) {
-        window.dispatchEvent(new CustomEvent('app:active-file', { detail: { path: active.path } }));
+        window.dispatchEvent(
+          new CustomEvent("app:active-file", { detail: { path: active.path } })
+        );
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, discoveredDirectories, expandedFolders]);
 
   // Listen for sidebar actions (selection and file ops)
   React.useEffect(() => {
     const handleSelectFile = (e: Event) => {
-      const ce = e as CustomEvent<{ path?: string }>; const path = ce.detail?.path;
-      if (!path) return; const file = filesRef.current.find((f) => f.path === path);
+      const ce = e as CustomEvent<{ path?: string }>;
+      const path = ce.detail?.path;
+      if (!path) return;
+      const file = filesRef.current.find((f) => f.path === path);
       if (file) selectFile(file.id);
     };
     const handleCreateFile = (e: Event) => {
@@ -327,37 +415,45 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const target = ce.detail?.folderPath;
       if (!target) return;
       (async () => {
-        const normalized = target.startsWith('/') ? target : `/${target}`;
-        try { if (webcontainer && isReady) { await createDirectory(normalized); } setExpandedFolders(prev => new Set([...prev, normalized])); } catch { }
+        const normalized = target.startsWith("/") ? target : `/${target}`;
+        try {
+          if (webcontainer && isReady) {
+            await createDirectory(normalized);
+          }
+          setExpandedFolders((prev) => new Set([...prev, normalized]));
+        } catch {}
       })();
     };
     const handleDeleteFile = (e: Event) => {
-      const ce = e as CustomEvent<{ path?: string }>; const path = ce.detail?.path;
-      if (!path) return; const file = filesRef.current.find((f) => f.path === path);
+      const ce = e as CustomEvent<{ path?: string }>;
+      const path = ce.detail?.path;
+      if (!path) return;
+      const file = filesRef.current.find((f) => f.path === path);
       if (file) void deleteFile(file.id);
     };
     const handleDeleteFolder = (e: Event) => {
-      const ce = e as CustomEvent<{ folderPath?: string }>; const folderPath = ce.detail?.folderPath;
+      const ce = e as CustomEvent<{ folderPath?: string }>;
+      const folderPath = ce.detail?.folderPath;
       if (folderPath) void deleteFolder(folderPath);
     };
-    window.addEventListener('app:select-file', handleSelectFile);
-    window.addEventListener('app:create-file', handleCreateFile);
-    window.addEventListener('app:create-folder', handleCreateFolder);
-    window.addEventListener('app:delete-file', handleDeleteFile);
-    window.addEventListener('app:delete-folder', handleDeleteFolder);
+    window.addEventListener("app:select-file", handleSelectFile);
+    window.addEventListener("app:create-file", handleCreateFile);
+    window.addEventListener("app:create-folder", handleCreateFolder);
+    window.addEventListener("app:delete-file", handleDeleteFile);
+    window.addEventListener("app:delete-folder", handleDeleteFolder);
     return () => {
-      window.removeEventListener('app:select-file', handleSelectFile);
-      window.removeEventListener('app:create-file', handleCreateFile);
-      window.removeEventListener('app:create-folder', handleCreateFolder);
-      window.removeEventListener('app:delete-file', handleDeleteFile);
-      window.removeEventListener('app:delete-folder', handleDeleteFolder);
+      window.removeEventListener("app:select-file", handleSelectFile);
+      window.removeEventListener("app:create-file", handleCreateFile);
+      window.removeEventListener("app:create-folder", handleCreateFolder);
+      window.removeEventListener("app:delete-file", handleDeleteFile);
+      window.removeEventListener("app:delete-folder", handleDeleteFolder);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isReady, webcontainer]);
 
   // Folder management functions
   const toggleFolderExpansion = (folderPath: string) => {
-    setExpandedFolders(prev => {
+    setExpandedFolders((prev) => {
       const newSet = new Set(prev);
       if (newSet.has(folderPath)) {
         newSet.delete(folderPath);
@@ -369,26 +465,37 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const createNewFolder = async () => {
-    const folderPath = prompt("Enter folder path (e.g., 'src' or 'src/components'):");
+    const folderPath = prompt(
+      "Enter folder path (e.g., 'src' or 'src/components'):"
+    );
     if (!folderPath) return;
-    const normalizedPath = folderPath.startsWith('/') ? folderPath : `/${folderPath}`;
-    openConfirm(`Create folder at ${normalizedPath}?`, '', async () => {
+    const normalizedPath = folderPath.startsWith("/")
+      ? folderPath
+      : `/${folderPath}`;
+    openConfirm(`Create folder at ${normalizedPath}?`, "", async () => {
       try {
         if (webcontainer && isReady) {
           // Use shell via runCommandAndWait so WC owns the operation
           await runCommandAndWait(`mkdir -p ${JSON.stringify(normalizedPath)}`);
         }
-        setExpandedFolders(prev => new Set([...prev, normalizedPath]));
+        setExpandedFolders((prev) => new Set([...prev, normalizedPath]));
       } catch (err) {
-        console.error('Failed to create folder:', err);
-        toast.error('Failed to create folder');
+        console.error("Failed to create folder:", err);
+        toast.error("Failed to create folder");
       }
     });
   };
 
   // Helper function to check if a folder is a system/dependency folder
   const isSystemFolder = (folderName: string): boolean => {
-    return ['node_modules', 'dist', 'build', '.next', '.git', '__pycache__'].includes(folderName);
+    return [
+      "node_modules",
+      "dist",
+      "build",
+      ".next",
+      ".git",
+      "__pycache__",
+    ].includes(folderName);
   };
 
   // Auto-scroll to bottom when chat history changes or when loading
@@ -447,7 +554,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     const clampWidth = () => {
       if (!sidebarRef.current) return;
-      const containerRect = sidebarRef.current.parentElement?.getBoundingClientRect();
+      const containerRect =
+        sidebarRef.current.parentElement?.getBoundingClientRect();
       if (!containerRect) return;
       const minWidth = 240;
       const minMainWidth = 320;
@@ -455,8 +563,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setSidebarWidth((prev) => Math.min(prev, maxWidth));
     };
     clampWidth();
-    window.addEventListener('resize', clampWidth);
-    return () => window.removeEventListener('resize', clampWidth);
+    window.addEventListener("resize", clampWidth);
+    return () => window.removeEventListener("resize", clampWidth);
   }, []);
 
   const handleResizeStart = () => {
@@ -577,20 +685,27 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (filesToSync.length > 0) {
         for (const file of filesToSync) {
           // Ensure directory exists before writing file
-          const pathParts = file.path.split('/');
-          if (pathParts.length > 2) { // More than just /filename
-            const dirPath = pathParts.slice(0, -1).join('/');
+          const pathParts = file.path.split("/");
+          if (pathParts.length > 2) {
+            // More than just /filename
+            const dirPath = pathParts.slice(0, -1).join("/");
             try {
               await createDirectory(dirPath);
             } catch (createErr) {
               // Directory might already exist, ignore error
-              console.debug(`Directory ${dirPath} might already exist:`, createErr);
+              console.debug(
+                `Directory ${dirPath} might already exist:`,
+                createErr
+              );
             }
           }
 
           await writeFile(file.path, file.content);
         }
-        console.log('📝 Synced to WebContainer:', filesToSync.map(f => f.path));
+        console.log(
+          "📝 Synced to WebContainer:",
+          filesToSync.map((f) => f.path)
+        );
       }
     } catch (syncErr) {
       console.error("Failed to sync to WebContainer:", syncErr);
@@ -618,20 +733,26 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   }, [files, webcontainer, isReady]);
 
   // Recursive function to scan directories and build file list with paths
-  const scanDirectoryRecursively = async (dirPath: string = '/', files: File[], existingFiles: File[], directories: Set<string>): Promise<File[]> => {
+  const scanDirectoryRecursively = async (
+    dirPath: string = "/",
+    files: File[],
+    existingFiles: File[],
+    directories: Set<string>
+  ): Promise<File[]> => {
     try {
       const entries = await listDirectory(dirPath);
 
       for (const entry of entries) {
-        const fullPath = dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
+        const fullPath =
+          dirPath === "/" ? `/${entry.name}` : `${dirPath}/${entry.name}`;
         // Skip ignored paths early to avoid heavy scans (e.g., node_modules, .next)
         if (isIgnoredPath(fullPath)) continue;
 
-        if (entry.type === 'file') {
+        if (entry.type === "file") {
           try {
             const content = await readFile(fullPath);
             const language = getLanguageFromFileName(entry.name);
-            const existingFile = existingFiles.find(f => f.path === fullPath);
+            const existingFile = existingFiles.find((f) => f.path === fullPath);
 
             if (existingFile) {
               // Update existing file only if content has changed, but preserve isActive state
@@ -640,7 +761,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   ...existingFile,
                   content,
                   timestamp: new Date(),
-                  isActive: existingFile.isActive
+                  isActive: existingFile.isActive,
                 });
               } else {
                 files.push(existingFile);
@@ -661,25 +782,41 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           } catch (err) {
             // Handle file read errors gracefully
             if (err instanceof Error) {
-              if (err.message.includes('ENOENT') || err.message.includes('no such file')) {
-                console.debug(`File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`);
+              if (
+                err.message.includes("ENOENT") ||
+                err.message.includes("no such file")
+              ) {
+                console.debug(
+                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`
+                );
                 continue;
               }
-              console.warn(`Could not read file ${fullPath} from WebContainer:`, err.message);
+              console.warn(
+                `Could not read file ${fullPath} from WebContainer:`,
+                err.message
+              );
             } else {
-              console.warn(`Could not read file ${fullPath} from WebContainer:`, err);
+              console.warn(
+                `Could not read file ${fullPath} from WebContainer:`,
+                err
+              );
             }
             // Try to preserve existing file if it exists
-            const existingFile = existingFiles.find(f => f.path === fullPath);
+            const existingFile = existingFiles.find((f) => f.path === fullPath);
             if (existingFile) {
               files.push(existingFile);
             }
           }
-        } else if (entry.type === 'directory') {
+        } else if (entry.type === "directory") {
           // Track discovered directories so they appear in the sidebar
           directories.add(fullPath);
           // Recursively scan subdirectories
-          await scanDirectoryRecursively(fullPath, files, existingFiles, directories);
+          await scanDirectoryRecursively(
+            fullPath,
+            files,
+            existingFiles,
+            directories
+          );
         }
       }
     } catch (err) {
@@ -696,60 +833,76 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Don't sync if user is actively interacting (typing/selecting)
     const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
     if (timeSinceUserInteraction < 2000) {
-      console.debug(`⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`);
+      console.debug(
+        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`
+      );
       return;
     }
 
-    console.log(`🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`);
+    console.log(
+      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`
+    );
     syncingFromWebContainer.current = true;
     try {
       // Use the latest files snapshot to avoid stale state
       const currentFiles = filesRef.current;
-      const currentActiveFile = currentFiles.find(f => f.isActive);
+      const currentActiveFile = currentFiles.find((f) => f.isActive);
       const currentActiveFilePath = currentActiveFile?.path;
 
       // Recursively scan all directories
       const newFiles: File[] = [];
       const newDirectories = new Set<string>();
-      await scanDirectoryRecursively('/', newFiles, currentFiles, newDirectories);
+      await scanDirectoryRecursively(
+        "/",
+        newFiles,
+        currentFiles,
+        newDirectories
+      );
 
       // Update discovered directories
       setDiscoveredDirectories(newDirectories);
 
       // Ensure active file selection is properly maintained
-      const hasActiveFile = newFiles.some(f => f.isActive);
+      const hasActiveFile = newFiles.some((f) => f.isActive);
 
       if (!hasActiveFile && newFiles.length > 0 && currentActiveFilePath) {
         // Try to restore previously active file if it still exists
-        const previousActive = newFiles.find(f => f.path === currentActiveFilePath);
+        const previousActive = newFiles.find(
+          (f) => f.path === currentActiveFilePath
+        );
         if (previousActive) {
           previousActive.isActive = true;
         } else if (currentFiles.length === 0) {
           // Only make first file active if we're starting from zero files (not during normal sync)
           newFiles[0].isActive = true;
         }
-      } else if (!hasActiveFile && newFiles.length > 0 && currentFiles.length === 0) {
+      } else if (
+        !hasActiveFile &&
+        newFiles.length > 0 &&
+        currentFiles.length === 0
+      ) {
         // Only auto-select when transitioning from no files to having files
         newFiles[0].isActive = true;
       }
 
       // Ensure exactly one file is active (fix any edge cases)
-      const activeFiles = newFiles.filter(f => f.isActive);
+      const activeFiles = newFiles.filter((f) => f.isActive);
       if (activeFiles.length > 1) {
         // Multiple files marked as active - keep only the first one that matches current selection
-        const preferredActive = currentActiveFilePath ?
-          activeFiles.find(f => f.path === currentActiveFilePath) :
-          activeFiles[0];
+        const preferredActive = currentActiveFilePath
+          ? activeFiles.find((f) => f.path === currentActiveFilePath)
+          : activeFiles[0];
 
-        newFiles.forEach(f => {
-          f.isActive = (f === preferredActive);
+        newFiles.forEach((f) => {
+          f.isActive = f === preferredActive;
         });
       }
 
       // More sophisticated change detection
-      const hasChanges = newFiles.length !== currentFiles.length ||
+      const hasChanges =
+        newFiles.length !== currentFiles.length ||
         newFiles.some((newFile) => {
-          const existing = currentFiles.find(f => f.path === newFile.path);
+          const existing = currentFiles.find((f) => f.path === newFile.path);
           if (!existing) return true; // New file
 
           // Check for content changes
@@ -757,37 +910,54 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }) ||
         currentFiles.some((existingFile) => {
           // Check if any existing file was deleted
-          return !newFiles.some(newFile => newFile.path === existingFile.path);
+          return !newFiles.some(
+            (newFile) => newFile.path === existingFile.path
+          );
         });
 
       if (hasChanges) {
         const activeBeforeSync = currentActiveFilePath;
-        const activeAfterSync = newFiles.find(f => f.isActive)?.path;
+        const activeAfterSync = newFiles.find((f) => f.isActive)?.path;
 
         // Double-check that we're not changing selection unexpectedly
-        if (activeBeforeSync && activeAfterSync && activeBeforeSync !== activeAfterSync) {
-          console.warn('⚠️ Selection changed during sync!', {
+        if (
+          activeBeforeSync &&
+          activeAfterSync &&
+          activeBeforeSync !== activeAfterSync
+        ) {
+          console.warn("⚠️ Selection changed during sync!", {
             before: activeBeforeSync,
             after: activeAfterSync,
-            timeSinceUserInteraction: Date.now() - userInteractionRef.current
+            timeSinceUserInteraction: Date.now() - userInteractionRef.current,
           });
 
           // Force restore the previous selection if it was very recent
-          const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
+          const timeSinceUserInteraction =
+            Date.now() - userInteractionRef.current;
           if (timeSinceUserInteraction < 1000) {
-            const fileToRestore = newFiles.find(f => f.path === activeBeforeSync);
+            const fileToRestore = newFiles.find(
+              (f) => f.path === activeBeforeSync
+            );
             if (fileToRestore) {
-              newFiles.forEach(f => f.isActive = (f === fileToRestore));
-              console.log('🔧 Restored previous selection during sync');
+              newFiles.forEach((f) => (f.isActive = f === fileToRestore));
+              console.log("🔧 Restored previous selection during sync");
             }
           }
         }
 
         console.log(`📥 WebContainer->local sync completed:`, {
-          before: currentFiles.map(f => ({ path: f.path, size: f.content.length, active: f.isActive })),
-          after: newFiles.map(f => ({ path: f.path, size: f.content.length, active: f.isActive })),
+          before: currentFiles.map((f) => ({
+            path: f.path,
+            size: f.content.length,
+            active: f.isActive,
+          })),
+          after: newFiles.map((f) => ({
+            path: f.path,
+            size: f.content.length,
+            active: f.isActive,
+          })),
           activeSelection: { before: activeBeforeSync, after: activeAfterSync },
-          userInteractionDelay: Date.now() - userInteractionRef.current
+          userInteractionDelay: Date.now() - userInteractionRef.current,
         });
 
         setFiles(newFiles);
@@ -811,32 +981,36 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       // accidental removal caused by transient write/scan issues.
       try {
         if (projectId) {
-          const currentPaths = new Set(filesRef.current.map(f => f.path));
+          const currentPaths = new Set(filesRef.current.map((f) => f.path));
           const dbFiles = await loadProjectFiles(projectId);
-          const stale = dbFiles.filter(df => !currentPaths.has(df.path));
+          const stale = dbFiles.filter((df) => !currentPaths.has(df.path));
           if (stale.length > 0) {
             // Build a fresh directory set from WC
             const tmpFiles: File[] = [];
             const tmpDirs = new Set<string>();
-            await scanDirectoryRecursively('/', tmpFiles, [], tmpDirs);
-            const toDelete = stale.filter(df => {
-              const parent = df.path.includes('/') ? df.path.substring(0, df.path.lastIndexOf('/')) || '/' : '/';
+            await scanDirectoryRecursively("/", tmpFiles, [], tmpDirs);
+            const toDelete = stale.filter((df) => {
+              const parent = df.path.includes("/")
+                ? df.path.substring(0, df.path.lastIndexOf("/")) || "/"
+                : "/";
               return tmpDirs.has(parent);
             });
             if (toDelete.length > 0) {
-              await Promise.all(toDelete.map(df => deleteFileInProject(projectId, df.path))).catch(() => undefined);
+              await Promise.all(
+                toDelete.map((df) => deleteFileInProject(projectId, df.path))
+              ).catch(() => undefined);
             }
           }
         }
       } catch (err) {
-        console.warn('DB reconcile failed:', err);
+        console.warn("DB reconcile failed:", err);
       }
     }, 500);
 
     const debounceRef: { timer: NodeJS.Timeout | null } = { timer: null };
     const unsubscribe = watchFileSystem?.(async (event, filename) => {
       // Normalize to absolute path
-      const absPath = filename.startsWith('/') ? filename : `/${filename}`;
+      const absPath = filename.startsWith("/") ? filename : `/${filename}`;
       const ignored = isIgnoredPath(absPath);
       // Track for DB flush only if not ignored
       if (!ignored && projectId) {
@@ -869,17 +1043,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return () => {
       clearTimeout(initialTimeout);
       if (debounceRef.timer) clearTimeout(debounceRef.timer);
-      if (typeof unsubscribe === 'function') unsubscribe();
+      if (typeof unsubscribe === "function") unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webcontainer, isReady, projectId]);
 
   // Auto-switch to preview tab when server becomes available (but allow manual override)
   useEffect(() => {
-    if (serverUrl && activeSidebarTab === 'assistant') {
-      setActiveSidebarTab('preview');
-    } else if (!serverUrl && activeSidebarTab === 'preview') {
-      setActiveSidebarTab('assistant');
+    if (serverUrl && activeSidebarTab === "assistant") {
+      setActiveSidebarTab("preview");
+    } else if (!serverUrl && activeSidebarTab === "preview") {
+      setActiveSidebarTab("assistant");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverUrl]); // Remove activeSidebarTab dependency to prevent interference with manual switching
@@ -887,7 +1061,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   // Auto-refresh preview iframe whenever a new server-ready event fires
   useEffect(() => {
     if (!serverUrl) return;
-    const iframe = document.querySelector('iframe[title="Server Preview"]') as HTMLIFrameElement | null;
+    const iframe = document.querySelector(
+      'iframe[title="Server Preview"]'
+    ) as HTMLIFrameElement | null;
     if (iframe) {
       iframe.src = iframe.src;
     }
@@ -895,29 +1071,29 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // On first load or when project id changes, validate and show Manage Projects when missing/invalid
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === "undefined") return;
     (async () => {
       if (!projectId) {
         setProjectsDialogOpen(true);
         setIsBootstrapping(false);
-        setProjectGuard('missing');
+        setProjectGuard("missing");
         return;
       }
       try {
         const rec = await getProjectById(projectId);
         if (!rec) {
-          toast.error('Project not found. Please select or create a project.');
+          toast.error("Project not found. Please select or create a project.");
           setProjectsDialogOpen(true);
           setIsBootstrapping(false);
-          setProjectGuard('missing');
+          setProjectGuard("missing");
         } else {
-          setProjectGuard('valid');
+          setProjectGuard("valid");
         }
       } catch {
         // If DB check fails for any reason, allow user to pick a project
         setProjectsDialogOpen(true);
         setIsBootstrapping(false);
-        setProjectGuard('missing');
+        setProjectGuard("missing");
       }
     })();
   }, [projectId, getProjectById]);
@@ -932,15 +1108,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
       const rec = await getProjectById(projectId);
       if (!cancelled) {
-        setActiveProjectMeta(rec ? { name: rec.name, description: rec.description } : null);
+        setActiveProjectMeta(
+          rec ? { name: rec.name, description: rec.description } : null
+        );
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [projectId, getProjectById]);
 
   // Handle project switches: reset state, load DB/template into WebContainer, then start syncing
   useEffect(() => {
-    if (!projectId || !webcontainer || !isReady || projectGuard !== 'valid') return;
+    if (!projectId || !webcontainer || !isReady || projectGuard !== "valid")
+      return;
     let cancelled = false;
     (async () => {
       setIsBootstrapping(true);
@@ -963,19 +1144,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           console.log("📦 DB snapshot on load:", {
             projectId,
             count: dbFiles.length,
-            files: dbFiles.map(f => ({ path: f.path, size: f.content?.length ?? 0 })).slice(0, 50),
+            files: dbFiles
+              .map((f) => ({ path: f.path, size: f.content?.length ?? 0 }))
+              .slice(0, 50),
           });
-        } catch { }
+        } catch {}
         // Filter ignored paths (e.g., node_modules) defensively
         const filesToWrite = filterOutIgnoredPaths(
-          dbFiles.filter(f => !isIgnoredPath(f.path)).map(f => ({ path: f.path, content: f.content }))
+          dbFiles
+            .filter((f) => !isIgnoredPath(f.path))
+            .map((f) => ({ path: f.path, content: f.content }))
         );
         // Avoid writing any file whose path is a parent of other files (e.g., '/src' vs '/src/App.tsx').
         // Additionally, coerce any folder marker files like '/src' (with empty content) into directories.
-        const pathSet = new Set(filesToWrite.map(f => f.path));
+        const pathSet = new Set(filesToWrite.map((f) => f.path));
         const directoryLikePaths = new Set<string>();
         for (const p of pathSet) {
-          const prefix = p.endsWith('/') ? p : p + '/';
+          const prefix = p.endsWith("/") ? p : p + "/";
           for (const q of pathSet) {
             if (q !== p && q.startsWith(prefix)) {
               directoryLikePaths.add(p);
@@ -983,15 +1168,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             }
           }
         }
-        const seedFiles = (filesToWrite.length > 0
-          ? filesToWrite.filter(f => !directoryLikePaths.has(f.path))
-          : scratchTemplateFiles);
+        const seedFiles =
+          filesToWrite.length > 0
+            ? filesToWrite.filter((f) => !directoryLikePaths.has(f.path))
+            : scratchTemplateFiles;
 
         // Ensure directories exist for any parent folders before writing files, in case DB missed explicit folder creation
         const parentDirs = new Set<string>();
         for (const f of seedFiles) {
-          const parts = f.path.split('/').slice(0, -1);
-          let cur = '';
+          const parts = f.path.split("/").slice(0, -1);
+          let cur = "";
           for (const part of parts) {
             if (!part) continue;
             cur = cur ? `${cur}/${part}` : `/${part}`;
@@ -999,7 +1185,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           }
         }
         for (const dir of parentDirs) {
-          try { await createDirectory(dir); } catch { /* ignore */ }
+          try {
+            await createDirectory(dir);
+          } catch {
+            /* ignore */
+          }
         }
 
         if (cancelled) return;
@@ -1009,20 +1199,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         try {
           console.log("🔁 WebContainer replaced from DB:", {
             projectId,
-            wrote: seedFiles.map(f => f.path).slice(0, 50),
+            wrote: seedFiles.map((f) => f.path).slice(0, 50),
             wroteCount: seedFiles.length,
           });
-        } catch { }
+        } catch {}
 
         if (cancelled) return;
         // Trigger an initial sync into UI
-        await new Promise(res => setTimeout(res, 300));
+        await new Promise((res) => setTimeout(res, 300));
         await syncFromWebContainer();
       } finally {
         if (!cancelled) setIsBootstrapping(false);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, webcontainer, isReady, projectGuard]);
 
@@ -1045,12 +1237,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         chatPersistProjectGateRef.current = null;
         const msgs = await getMessagesSince(projectId, null);
         const normalized = msgs.map((m) => {
-          if (m.assistantType === 'activity' && Array.isArray(m.activities)) {
+          if (m.assistantType === "activity" && Array.isArray(m.activities)) {
             return {
               ...m,
               activities: m.activities.map((a) =>
-                a.type === 'commands'
-                  ? { ...a, data: { ...(a.data as CommandsActivity), status: 'rejected' } }
+                a.type === "commands"
+                  ? {
+                      ...a,
+                      data: {
+                        ...(a.data as CommandsActivity),
+                        status: "rejected",
+                      },
+                    }
                   : a
               ),
             };
@@ -1061,7 +1259,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         // Re-enable persistence for this project after messages are loaded
         chatPersistProjectGateRef.current = projectId;
       } catch (error) {
-        console.error('Failed to load chat messages:', error);
+        console.error("Failed to load chat messages:", error);
       }
     })();
   }, [projectId]);
@@ -1076,7 +1274,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       try {
         await appendMessages(projectId, [chatHistory[chatHistory.length - 1]]);
       } catch (e) {
-        console.error('Failed to persist chat message:', e);
+        console.error("Failed to persist chat message:", e);
       }
     })();
   }, [chatHistory, projectId]);
@@ -1088,15 +1286,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // Save left sidebar width to localStorage
   useEffect(() => {
-    localStorage.setItem("baby-cursor-left-sidebar-width", leftSidebarWidth.toString());
+    localStorage.setItem(
+      "baby-cursor-left-sidebar-width",
+      leftSidebarWidth.toString()
+    );
   }, [leftSidebarWidth]);
 
   // Removed: createCheckpoint
 
   const rollbackToMessage = (messageId: string) => {
     openConfirm(
-      'Restore to this point?',
-      'This will delete all messages after this point.',
+      "Restore to this point?",
+      "This will delete all messages after this point.",
       async () => {
         try {
           if (!projectId) return;
@@ -1113,7 +1314,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           setQueuedSingleCommandIndex(null);
           setIsExecutingCommands(false);
         } catch (e) {
-          console.error('Failed to rollback messages:', e);
+          console.error("Failed to rollback messages:", e);
         }
       }
     );
@@ -1121,43 +1322,50 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // moved to lib/parse-response
 
-
-
   const runSuggestedCommands = React.useCallback(async () => {
     if (!suggestedCommands.length) return;
     if (!webcontainer || !isReady) return; // defer via effect
 
     // Update commands activity status to accepted in chat history
-    setChatHistory((prev) => prev.map(msg =>
-      msg.assistantType === 'activity' && msg.activities
-        ? {
-          ...msg, activities: msg.activities.map(a =>
-            a.type === 'commands'
-              ? { ...a, data: { ...a.data, status: 'accepted' } }
-              : a
-          )
-        }
-        : msg
-    ));
+    setChatHistory((prev) =>
+      prev.map((msg) =>
+        msg.assistantType === "activity" && msg.activities
+          ? {
+              ...msg,
+              activities: msg.activities.map((a) =>
+                a.type === "commands"
+                  ? { ...a, data: { ...a.data, status: "accepted" } }
+                  : a
+              ),
+            }
+          : msg
+      )
+    );
 
     try {
       setIsExecutingCommands(true);
       // Ensure terminal is open for visibility
       setShowTerminal(true);
-      const commands = suggestedCommands.map(c => c.command);
-      setCommandStatuses(commands.map(() => 'pending'));
-      let commandOutput = '';
+      const commands = suggestedCommands.map((c) => c.command);
+      setCommandStatuses(commands.map(() => "pending"));
+      let commandOutput = "";
       const result = await runCommandsSequentially(commands, {
         onStepStart: (i, cmd) => {
           console.log(`Running command ${i + 1}/${commands.length}:`, cmd);
-          setCommandStatuses(prev => prev.map((s, idx) => idx === i ? 'running' : s));
+          setCommandStatuses((prev) =>
+            prev.map((s, idx) => (idx === i ? "running" : s))
+          );
         },
         onStepComplete: (i, _cmd, exitCode) => {
-          setCommandStatuses(prev => prev.map((s, idx) => idx === i ? (exitCode === 0 ? 'done' : 'error') : s));
+          setCommandStatuses((prev) =>
+            prev.map((s, idx) =>
+              idx === i ? (exitCode === 0 ? "done" : "error") : s
+            )
+          );
         },
         onChunk: (data) => {
           commandOutput += data;
-        }
+        },
       });
       if (result.failedIndex !== null) {
         const failedCommand = commands[result.failedIndex];
@@ -1167,45 +1375,61 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           title: "Command Failed",
           description: `Command failed (step ${result.failedIndex + 1}):`,
           command: failedCommand,
-          output: stripAnsi(commandOutput)
+          output: stripAnsi(commandOutput),
         });
       }
     } catch (err) {
-      console.error('Failed to run commands:', err);
+      console.error("Failed to run commands:", err);
     } finally {
       setIsExecutingCommands(false);
       // Show pending summary after commands are executed
       showPendingSummary();
     }
-  }, [suggestedCommands, webcontainer, isReady, runCommandsSequentially, showPendingSummary]);
-
+  }, [
+    suggestedCommands,
+    webcontainer,
+    isReady,
+    runCommandsSequentially,
+    showPendingSummary,
+  ]);
 
   // Keep statuses in sync with command list length
   useEffect(() => {
     setCommandStatuses((prev) => {
       if (prev.length === suggestedCommands.length) return prev;
-      return suggestedCommands.map(() => 'pending');
+      return suggestedCommands.map(() => "pending");
     });
   }, [suggestedCommands]);
 
-  const runSingleCommand = React.useCallback(async (index: number) => {
-    if (!suggestedCommands[index]) return;
-    if (!webcontainer || !isReady) {
-      setQueuedSingleCommandIndex(index);
-      setShowTerminal(true);
-      return;
-    }
-    try {
-      setShowTerminal(true);
-      setCommandStatuses(prev => prev.map((s, idx) => idx === index ? 'running' : s));
-      const cmd = suggestedCommands[index].command;
-      const code = await runCommandAndWait(cmd);
-      setCommandStatuses(prev => prev.map((s, idx) => idx === index ? (code === 0 ? 'done' : 'error') : s));
-    } catch (e) {
-      setCommandStatuses(prev => prev.map((s, idx) => idx === index ? 'error' : s));
-      console.error('Failed to run command:', e);
-    }
-  }, [suggestedCommands, webcontainer, isReady, runCommandAndWait]);
+  const runSingleCommand = React.useCallback(
+    async (index: number) => {
+      if (!suggestedCommands[index]) return;
+      if (!webcontainer || !isReady) {
+        setQueuedSingleCommandIndex(index);
+        setShowTerminal(true);
+        return;
+      }
+      try {
+        setShowTerminal(true);
+        setCommandStatuses((prev) =>
+          prev.map((s, idx) => (idx === index ? "running" : s))
+        );
+        const cmd = suggestedCommands[index].command;
+        const code = await runCommandAndWait(cmd);
+        setCommandStatuses((prev) =>
+          prev.map((s, idx) =>
+            idx === index ? (code === 0 ? "done" : "error") : s
+          )
+        );
+      } catch (e) {
+        setCommandStatuses((prev) =>
+          prev.map((s, idx) => (idx === index ? "error" : s))
+        );
+        console.error("Failed to run command:", e);
+      }
+    },
+    [suggestedCommands, webcontainer, isReady, runCommandAndWait]
+  );
 
   useEffect(() => {
     if (queuedSingleCommandIndex !== null && isReady) {
@@ -1228,18 +1452,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!currentInstruction) return;
 
     // Default-skip any pending commands when a new instruction is submitted
-    setChatHistory((prev) => prev.map(msg =>
-      msg.assistantType === 'activity' && msg.activities
-        ? {
-          ...msg,
-          activities: msg.activities.map(a =>
-            a.type === 'commands' && a.data?.status === 'pending'
-              ? { ...a, data: { ...a.data, status: 'rejected' } }
-              : a
-          )
-        }
-        : msg
-    ));
+    setChatHistory((prev) =>
+      prev.map((msg) =>
+        msg.assistantType === "activity" && msg.activities
+          ? {
+              ...msg,
+              activities: msg.activities.map((a) =>
+                a.type === "commands" && a.data?.status === "pending"
+                  ? { ...a, data: { ...a.data, status: "rejected" } }
+                  : a
+              ),
+            }
+          : msg
+      )
+    );
     setSuggestedCommands([]);
     setCommandStatuses([]);
     setCanShowCommands(false);
@@ -1263,7 +1489,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (projectId) await appendMessages(projectId, [userMessage]);
     setInstruction("");
     // Reset the Mention component to clear its internal state
-    setMentionResetKey(prev => prev + 1);
+    setMentionResetKey((prev) => prev + 1);
     // Manually clear the textarea
     if (instructionRef.current) {
       instructionRef.current.value = "";
@@ -1273,11 +1499,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Don't reset responseType or pendingCode to preserve editor state
     setHasUsedInstructions(true);
 
-
-
     try {
       const mentionedFiles = extractMentionedFiles(currentInstruction, files);
-      const currentDirectoryFiles = files.map(f => ({ path: f.path, name: f.name }));
+      const currentDirectoryFiles = files.map((f) => ({
+        path: f.path,
+        name: f.name,
+      }));
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -1291,7 +1518,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           fileName: activeFile?.name,
           filePath: activeFile?.path,
 
-          additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
+          additionalFiles: mentionedFiles.map((f) => ({
+            path: f.path,
+            name: f.name,
+            content: f.content,
+          })),
           currentDirectoryFiles,
         }),
       });
@@ -1302,8 +1533,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
 
       const result = await res.json();
-      const { type, code, explanation, commands, files: filesUpdates } = result as {
-        type: 'generation' | 'explanation' | 'execution' | 'unsupported';
+      const {
+        type,
+        code,
+        explanation,
+        commands,
+        files: filesUpdates,
+      } = result as {
+        type: "generation" | "explanation" | "execution" | "unsupported";
         code: string | null;
         explanation: string | null;
         commands: SuggestedCommand[] | null;
@@ -1313,64 +1550,70 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
       setIsLoading(false);
 
-      const generatedThisResponse = type === 'generation' && !!code;
+      const generatedThisResponse = type === "generation" && !!code;
       if (generatedThisResponse && code) {
         setResponseType(type);
         setPendingCode(code);
         if (activeFile) {
           setDiffBaseContent(activeFile.content);
-          setFiles((prev) => prev.map((f) => (f.id === activeFile.id ? { ...f, content: code } : f)));
+          setFiles((prev) =>
+            prev.map((f) =>
+              f.id === activeFile.id ? { ...f, content: code } : f
+            )
+          );
         }
-      } else if (type === 'explanation' || type === 'unsupported') {
+      } else if (type === "explanation" || type === "unsupported") {
         setPendingCode(null);
         setPendingFileUpdates([]);
         setSuggestedCommands([]);
         setCanShowCommands(false);
-        setResponseType('explanation');
+        setResponseType("explanation");
         if (explanation) {
           const summaryMessage: ChatMessage = {
             id: `summary-${Date.now()}`,
-            type: 'assistant',
+            type: "assistant",
             content: explanation,
             timestamp: new Date(),
-            assistantType: 'summary',
+            assistantType: "summary",
           };
           setChatHistory((prev) => [...prev, summaryMessage]);
           if (projectId) await appendMessages(projectId, [summaryMessage]);
         }
       }
 
-      if (type === 'generation' && filesUpdates && filesUpdates.length > 0) {
+      if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
         setPendingFileUpdates(filesUpdates);
-        setResponseType('generation');
+        setResponseType("generation");
 
         const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
           const existingFile = files.find((f) => f.path === fu.path);
-          const oldContent = existingFile?.content || '';
+          const oldContent = existingFile?.content || "";
           const diffCount = calculateDiffCounts(oldContent, fu.content);
-          const fileName = fu.path.split('/').pop() || 'untitled';
+          const fileName = fu.path.split("/").pop() || "untitled";
 
           return {
-            id: `file-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            type: 'file_edit' as const,
+            id: `file-edit-${Date.now()}-${Math.random()
+              .toString(36)
+              .slice(2)}`,
+            type: "file_edit" as const,
             timestamp: new Date(),
             data: {
-              type: 'file_edit',
+              type: "file_edit",
               filePath: fu.path,
               fileName,
               diffCount,
-              status: 'pending'
-            } as FileEditActivity
+              status: "pending",
+            } as FileEditActivity,
           };
         });
 
         if (fileActivities.length > 0) {
           const activityMessage: ChatMessage = {
             id: `activity-${Date.now()}`,
-            type: 'assistant',
-            content: '',
+            type: "assistant",
+            content: "",
             timestamp: new Date(),
-            assistantType: 'activity',
+            assistantType: "activity",
             activities: fileActivities,
           };
           setChatHistory((prev) => [...prev, activityMessage]);
@@ -1378,33 +1621,39 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
       }
 
-      setSuggestedCommands((type === 'generation' || type === 'execution') ? (commands || []) : []);
-      if ((type === 'generation' || type === 'execution') && explanation) {
+      setSuggestedCommands(
+        type === "generation" || type === "execution" ? commands || [] : []
+      );
+      if ((type === "generation" || type === "execution") && explanation) {
         setPendingSummary(explanation);
       }
-      if ((type === 'generation' || type === 'execution') && commands && commands.length > 0) {
+      if (
+        (type === "generation" || type === "execution") &&
+        commands &&
+        commands.length > 0
+      ) {
         const commandsActivity: AgentActivity = {
           id: `commands-${Date.now()}`,
-          type: 'commands',
+          type: "commands",
           timestamp: new Date(),
           data: {
-            type: 'commands',
+            type: "commands",
             commands,
-            status: 'pending'
-          } as CommandsActivity
+            status: "pending",
+          } as CommandsActivity,
         };
         const commandsMessage: ChatMessage = {
           id: `commands-${Date.now()}`,
-          type: 'assistant',
-          content: '',
+          type: "assistant",
+          content: "",
           timestamp: new Date(),
-          assistantType: 'activity',
+          assistantType: "activity",
           activities: [commandsActivity],
         };
         setChatHistory((prev) => [...prev, commandsMessage]);
         if (projectId) await appendMessages(projectId, [commandsMessage]);
       }
-      setCanShowCommands(type === 'generation');
+      setCanShowCommands(type === "generation");
     } catch (error) {
       console.error("Error:", error);
       const errorMessage: ChatMessage = {
@@ -1442,9 +1691,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       for (const fu of pendingFileUpdates) {
         try {
           // Create directory if it doesn't exist
-          const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
+          const dirParts = fu.path.split("/").slice(0, -1).filter(Boolean);
           if (dirParts.length > 0) {
-            const dirPath = '/' + dirParts.join('/');
+            const dirPath = "/" + dirParts.join("/");
             if (webcontainer && isReady) {
               await createDirectory(dirPath);
             }
@@ -1459,14 +1708,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           setFiles((prev) => {
             const existing = prev.find((f) => f.path === fu.path);
             if (existing) {
-              return prev.map((f) => f.path === fu.path ? {
-                ...f,
-                content: fu.content,
-                lastAcceptedContent: fu.content,
-                timestamp: new Date()
-              } : f);
+              return prev.map((f) =>
+                f.path === fu.path
+                  ? {
+                      ...f,
+                      content: fu.content,
+                      lastAcceptedContent: fu.content,
+                      timestamp: new Date(),
+                    }
+                  : f
+              );
             }
-            const name = fu.path.split('/').pop() || 'untitled';
+            const name = fu.path.split("/").pop() || "untitled";
             const language = getLanguageFromFileName(name);
             const newFile: File = {
               id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -1475,28 +1728,31 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               language,
               isActive: false,
               timestamp: new Date(),
-              path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
+              path: fu.path.startsWith("/") ? fu.path : `/${fu.path}`,
               lastAcceptedContent: fu.content,
             };
             return [...prev, newFile];
           });
         } catch (e) {
-          console.error('Failed to apply file update', fu.path, e);
+          console.error("Failed to apply file update", fu.path, e);
         }
       }
 
       // Update activity status to completed in chat history
-      setChatHistory((prev) => prev.map(msg =>
-        msg.assistantType === 'activity' && msg.activities
-          ? {
-            ...msg, activities: msg.activities.map(a =>
-              a.type === 'file_edit'
-                ? { ...a, data: { ...a.data, status: 'completed' } }
-                : a
-            )
-          }
-          : msg
-      ));
+      setChatHistory((prev) =>
+        prev.map((msg) =>
+          msg.assistantType === "activity" && msg.activities
+            ? {
+                ...msg,
+                activities: msg.activities.map((a) =>
+                  a.type === "file_edit"
+                    ? { ...a, data: { ...a.data, status: "completed" } }
+                    : a
+                ),
+              }
+            : msg
+        )
+      );
 
       // Clear pending file updates
       setPendingFileUpdates([]);
@@ -1508,9 +1764,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (pendingCode) {
       const currentActive = activeFile;
       if (currentActive) {
-        const target = currentActive.lastAcceptedContent ?? diffBaseContent ?? currentActive.content;
+        const target =
+          currentActive.lastAcceptedContent ??
+          diffBaseContent ??
+          currentActive.content;
         setFiles((prev) =>
-          prev.map((f) => (f.id === currentActive.id ? { ...f, content: target } : f))
+          prev.map((f) =>
+            f.id === currentActive.id ? { ...f, content: target } : f
+          )
         );
       }
       setPendingCode(null);
@@ -1520,17 +1781,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Handle multi-file revert
     if (pendingFileUpdates.length > 0) {
       // Update activity status to rejected in chat history
-      setChatHistory((prev) => prev.map(msg =>
-        msg.assistantType === 'activity' && msg.activities
-          ? {
-            ...msg, activities: msg.activities.map(a =>
-              a.type === 'file_edit'
-                ? { ...a, data: { ...a.data, status: 'rejected' } }
-                : a
-            )
-          }
-          : msg
-      ));
+      setChatHistory((prev) =>
+        prev.map((msg) =>
+          msg.assistantType === "activity" && msg.activities
+            ? {
+                ...msg,
+                activities: msg.activities.map((a) =>
+                  a.type === "file_edit"
+                    ? { ...a, data: { ...a.data, status: "rejected" } }
+                    : a
+                ),
+              }
+            : msg
+        )
+      );
 
       // Clear pending file updates
       setPendingFileUpdates([]);
@@ -1543,7 +1807,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Accept any pending merge/diff before clearing history
     if (pendingCode && activeFile) {
       setFiles((prev) =>
-        prev.map((f) => (f.id === activeFile.id ? { ...f, content: pendingCode } : f))
+        prev.map((f) =>
+          f.id === activeFile.id ? { ...f, content: pendingCode } : f
+        )
       );
     }
     setPendingInlineCode(null);
@@ -1558,13 +1824,21 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setCanShowCommands(false);
     setQueuedSingleCommandIndex(null);
     setIsExecutingCommands(false);
-    // Also clear persisted messages for new chat
+    // Also clear persisted messages for new chat and reset in-memory chat state
     try {
       if (projectId) {
+        // Disable persistence gate while we clear and update UI to avoid races
+        chatPersistProjectGateRef.current = null;
         await truncateMessagesAfter(projectId, null);
+        // Clear in-memory chat history so UI reflects the new chat immediately
+        setChatHistory([]);
+        setSuggestedCommands([]);
+        setCanShowCommands(false);
+        // Re-enable persistence gate for this project
+        chatPersistProjectGateRef.current = projectId;
       }
     } catch (e) {
-      console.error('Failed clearing messages for new chat:', e);
+      console.error("Failed clearing messages for new chat:", e);
     }
   };
 
@@ -1578,7 +1852,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setFiles((prev) =>
         prev.map((f) =>
           f.id === activeFile.id
-            ? { ...f, lastAcceptedContent: pendingInlineCode, content: pendingInlineCode }
+            ? {
+                ...f,
+                lastAcceptedContent: pendingInlineCode,
+                content: pendingInlineCode,
+              }
             : f
         )
       );
@@ -1605,7 +1883,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     try {
       const mentionedFiles = extractMentionedFiles(instruction, files);
-      const currentDirectoryFiles = files.map(f => ({ path: f.path, name: f.name }));
+      const currentDirectoryFiles = files.map((f) => ({
+        path: f.path,
+        name: f.name,
+      }));
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: {
@@ -1621,7 +1902,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           fileName: activeFile?.name,
           filePath: activeFile?.path,
 
-          additionalFiles: mentionedFiles.map((f) => ({ path: f.path, name: f.name, content: f.content })),
+          additionalFiles: mentionedFiles.map((f) => ({
+            path: f.path,
+            name: f.name,
+            content: f.content,
+          })),
           currentDirectoryFiles,
         }),
       });
@@ -1631,22 +1916,26 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
 
       const result = await res.json();
-      const { type, code, files: filesUpdates } = result as {
-        type: 'generation' | 'explanation' | 'execution' | 'unsupported';
+      const {
+        type,
+        code,
+        files: filesUpdates,
+      } = result as {
+        type: "generation" | "explanation" | "execution" | "unsupported";
         code: string | null;
         files: FileUpdate[] | null;
       };
 
-      if (type === 'generation' && code) {
+      if (type === "generation" && code) {
         setPendingInlineCode(code);
         return code;
       }
       if (filesUpdates && filesUpdates.length > 0) {
         for (const fu of filesUpdates) {
           try {
-            const dirParts = fu.path.split('/').slice(0, -1).filter(Boolean);
+            const dirParts = fu.path.split("/").slice(0, -1).filter(Boolean);
             if (dirParts.length > 0) {
-              const dirPath = '/' + dirParts.join('/');
+              const dirPath = "/" + dirParts.join("/");
               if (webcontainer && isReady) {
                 await createDirectory(dirPath);
               }
@@ -1657,9 +1946,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             setFiles((prev) => {
               const existing = prev.find((f) => f.path === fu.path);
               if (existing) {
-                return prev.map((f) => f.path === fu.path ? { ...f, content: fu.content, timestamp: new Date() } : f);
+                return prev.map((f) =>
+                  f.path === fu.path
+                    ? { ...f, content: fu.content, timestamp: new Date() }
+                    : f
+                );
               }
-              const name = fu.path.split('/').pop() || 'untitled';
+              const name = fu.path.split("/").pop() || "untitled";
               const language = getLanguageFromFileName(name);
               const newFile: File = {
                 id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -1668,12 +1961,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 language,
                 isActive: false,
                 timestamp: new Date(),
-                path: fu.path.startsWith('/') ? fu.path : `/${fu.path}`,
+                path: fu.path.startsWith("/") ? fu.path : `/${fu.path}`,
               };
               return [...prev, newFile];
             });
           } catch (e) {
-            console.error('Failed to apply file update (inline)', fu.path, e);
+            console.error("Failed to apply file update (inline)", fu.path, e);
           }
         }
       }
@@ -1695,7 +1988,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const handleTranscriptionComplete = (transcribedText: string) => {
     // Get the actual current text from the textarea element, not React state
     // This handles cases where user manually deleted text that hasn't synced to state yet
-    const currentText = instructionRef.current?.value?.trim() || '';
+    const currentText = instructionRef.current?.value?.trim() || "";
     const newInstruction = currentText
       ? `${currentText} ${transcribedText}`
       : transcribedText;
@@ -1707,7 +2000,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       instructionRef.current.value = newInstruction;
       // Focus the textarea and position cursor at the end
       instructionRef.current.focus();
-      instructionRef.current.setSelectionRange(newInstruction.length, newInstruction.length);
+      instructionRef.current.setSelectionRange(
+        newInstruction.length,
+        newInstruction.length
+      );
     }
   };
 
@@ -1717,43 +2013,55 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     startRecording,
     stopRecording,
     cancelRecording,
-    isSupported: speechSupported
+    isSupported: speechSupported,
   } = useSpeechRecording();
 
   const {
     isKeyboardRecording,
     speechState: keyboardState,
-    keyboardShortcut
+    keyboardShortcut,
   } = useKeyboardRecording({
     onTranscriptionComplete: handleTranscriptionComplete,
-    disabled: isLoading
+    disabled: isLoading,
   });
 
   // Combined recording states
   const isRecording = speechState.isRecording || isKeyboardRecording;
-  const isTranscribing = speechState.isTranscribing || keyboardState.isTranscribing;
-  const currentRecordingState = isKeyboardRecording ? keyboardState : speechState;
+  const isTranscribing =
+    speechState.isTranscribing || keyboardState.isTranscribing;
+  const currentRecordingState = isKeyboardRecording
+    ? keyboardState
+    : speechState;
   const recordingError = speechState.error || keyboardState.error;
 
   const formatDuration = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
+    return `${mins}:${secs.toString().padStart(2, "0")}`;
   };
 
   // File management functions
   const createNewFile = async (folderPath?: string, providedName?: string) => {
-    const fileName = providedName ?? prompt('Enter file name:', 'untitled.js');
+    const fileName = providedName ?? prompt("Enter file name:", "untitled.js");
     if (!fileName) return;
     const language = getLanguageFromFileName(fileName);
     const defaultContent = `// ${fileName}\n`;
-    const fullPath = (folderPath && folderPath !== '/') ? `${folderPath.replace(/\/$/, '')}/${fileName}` : `/${fileName}`;
+    const fullPath =
+      folderPath && folderPath !== "/"
+        ? `${folderPath.replace(/\/$/, "")}/${fileName}`
+        : `/${fileName}`;
     try {
       if (webcontainer && isReady) {
-        await runCommandAndWait(`bash -lc "printf %s ${JSON.stringify(defaultContent)} > ${JSON.stringify(fullPath)}"`);
+        await runCommandAndWait(
+          `bash -lc "printf %s ${JSON.stringify(
+            defaultContent
+          )} > ${JSON.stringify(fullPath)}"`
+        );
       }
       if (projectId) {
-        try { await saveFile(projectId, fullPath, defaultContent); } catch { }
+        try {
+          await saveFile(projectId, fullPath, defaultContent);
+        } catch {}
       }
       const newFile: File = {
         id: fullPath,
@@ -1768,75 +2076,95 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const updated = prev.map((f) => ({ ...f, isActive: false }));
         return [...updated, { ...newFile, isActive: true }];
       });
-      if (folderPath && folderPath !== '/') {
-        setExpandedFolders(prev => new Set([...prev, folderPath]));
+      if (folderPath && folderPath !== "/") {
+        setExpandedFolders((prev) => new Set([...prev, folderPath]));
       }
     } catch (err) {
-      console.error('Failed to create file:', err);
-      toast.error('Failed to create file');
+      console.error("Failed to create file:", err);
+      toast.error("Failed to create file");
     }
   };
 
   const deleteFile = async (filePathOrId: string) => {
-    console.log('deleteFile', filePathOrId);
-    const willDelete = files.some(f => f.id === filePathOrId || f.path === filePathOrId);
+    console.log("deleteFile", filePathOrId);
+    const willDelete = files.some(
+      (f) => f.id === filePathOrId || f.path === filePathOrId
+    );
     const remaining = willDelete ? files.length - 1 : files.length;
     if (remaining < 1) {
       toast.error("Cannot delete the last file");
       return;
     }
 
-    console.log('files', files);
-    const fileToDelete = files.find((f) => f.id === filePathOrId || f.path === filePathOrId);
-    console.log('fileToDelete', fileToDelete);
+    console.log("files", files);
+    const fileToDelete = files.find(
+      (f) => f.id === filePathOrId || f.path === filePathOrId
+    );
+    console.log("fileToDelete", fileToDelete);
     if (!fileToDelete) return;
-    openConfirm(`Delete ${fileToDelete.path}?`, 'This action cannot be undone.', async () => {
-      try {
-        if (webcontainer && isReady) {
-          await runCommandAndWait(`rm ${JSON.stringify(fileToDelete.path)}`);
-        }
-        if (projectId) {
-          try { await deleteFileInProject(projectId, fileToDelete.path); } catch (err) {
-            console.error("Failed to delete file in project:", err);
-            toast.error("Failed to delete file in project");
+    openConfirm(
+      `Delete ${fileToDelete.path}?`,
+      "This action cannot be undone.",
+      async () => {
+        try {
+          if (webcontainer && isReady) {
+            await runCommandAndWait(`rm ${JSON.stringify(fileToDelete.path)}`);
           }
-        }
-        setFiles((prev) => {
-          const filtered = prev.filter((f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path);
-          if (fileToDelete.isActive && filtered.length > 0) {
-            filtered[0].isActive = true;
+          if (projectId) {
+            try {
+              await deleteFileInProject(projectId, fileToDelete.path);
+            } catch (err) {
+              console.error("Failed to delete file in project:", err);
+              toast.error("Failed to delete file in project");
+            }
           }
-          return filtered;
-        });
-      } catch (err) {
-        console.error("Failed to delete file:", err);
-        toast.error("Failed to delete file from filesystem");
+          setFiles((prev) => {
+            const filtered = prev.filter(
+              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path
+            );
+            if (fileToDelete.isActive && filtered.length > 0) {
+              filtered[0].isActive = true;
+            }
+            return filtered;
+          });
+        } catch (err) {
+          console.error("Failed to delete file:", err);
+          toast.error("Failed to delete file from filesystem");
+        }
       }
-    });
+    );
   };
 
   const deleteFolder = async (folderPath: string) => {
-    const filesInFolder = files.filter(f => f.path.startsWith(folderPath + '/') || f.path === folderPath);
+    const filesInFolder = files.filter(
+      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath
+    );
 
     if (filesInFolder.length === 0) {
-      openConfirm(`Delete empty folder ${folderPath}?`, '', async () => {
+      openConfirm(`Delete empty folder ${folderPath}?`, "", async () => {
         try {
           if (webcontainer && isReady) {
             await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
           }
           if (projectId) {
             try {
-              const folderPrefix = folderPath.endsWith('/') ? folderPath : `${folderPath}/`;
-              await Promise.all(files
-                .filter(f => f.path.startsWith(folderPrefix) || f.path === folderPath)
-                .map(f => deleteFileInProject(projectId, f.path))
+              const folderPrefix = folderPath.endsWith("/")
+                ? folderPath
+                : `${folderPath}/`;
+              await Promise.all(
+                files
+                  .filter(
+                    (f) =>
+                      f.path.startsWith(folderPrefix) || f.path === folderPath
+                  )
+                  .map((f) => deleteFileInProject(projectId, f.path))
               );
             } catch (err) {
               console.error("Failed to delete files in folder:", err);
               toast.error("Failed to delete files in folder");
             }
           }
-          setExpandedFolders(prev => {
+          setExpandedFolders((prev) => {
             const newSet = new Set(prev);
             newSet.delete(folderPath);
             return newSet;
@@ -1847,51 +2175,74 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
       });
     } else {
-      openConfirm(`Delete folder ${folderPath}?`, `This will delete ${filesInFolder.length} file(s) inside.`, async () => {
-        try {
-          if (webcontainer && isReady) {
-            await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
-          }
-          if (projectId) {
-            try { await Promise.all(filesInFolder.map(f => deleteFileInProject(projectId, f.path))); } catch { }
-          }
-          setFiles((prev) => {
-            const filtered = prev.filter(f => !f.path.startsWith(folderPath + '/') && f.path !== folderPath);
-            const deletedActiveFile = filesInFolder.some(f => f.isActive);
-            if (deletedActiveFile && filtered.length > 0) {
-              filtered[0].isActive = true;
+      openConfirm(
+        `Delete folder ${folderPath}?`,
+        `This will delete ${filesInFolder.length} file(s) inside.`,
+        async () => {
+          try {
+            if (webcontainer && isReady) {
+              await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
             }
-            return filtered;
-          });
-          setExpandedFolders(prev => {
-            const newSet = new Set(prev);
-            newSet.delete(folderPath);
-            return newSet;
-          });
-        } catch (err) {
-          console.error("Failed to delete folder:", err);
-          toast.error("Failed to delete folder");
+            if (projectId) {
+              try {
+                await Promise.all(
+                  filesInFolder.map((f) =>
+                    deleteFileInProject(projectId, f.path)
+                  )
+                );
+              } catch {}
+            }
+            setFiles((prev) => {
+              const filtered = prev.filter(
+                (f) =>
+                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath
+              );
+              const deletedActiveFile = filesInFolder.some((f) => f.isActive);
+              if (deletedActiveFile && filtered.length > 0) {
+                filtered[0].isActive = true;
+              }
+              return filtered;
+            });
+            setExpandedFolders((prev) => {
+              const newSet = new Set(prev);
+              newSet.delete(folderPath);
+              return newSet;
+            });
+          } catch (err) {
+            console.error("Failed to delete folder:", err);
+            toast.error("Failed to delete folder");
+          }
         }
-      });
+      );
     }
   };
 
   const selectFile = (filePathOrId: string) => {
-    console.log('🎯 User selecting file:', filePathOrId);
+    console.log("🎯 User selecting file:", filePathOrId);
 
     // Mark user interaction to prevent sync interference
     userInteractionRef.current = Date.now();
 
     // Log for debugging
-    console.log('🛡️ User interaction timestamp set:', userInteractionRef.current);
+    console.log(
+      "🛡️ User interaction timestamp set:",
+      userInteractionRef.current
+    );
 
-    setFiles((prev) => prev.map((f) => ({ ...f, isActive: f.id === filePathOrId || f.path === filePathOrId })));
+    setFiles((prev) =>
+      prev.map((f) => ({
+        ...f,
+        isActive: f.id === filePathOrId || f.path === filePathOrId,
+      }))
+    );
     setPendingCode(null);
     setPendingInlineCode(null);
   };
 
   const renameFile = (filePathOrId: string) => {
-    const file = files.find((f) => f.id === filePathOrId || f.path === filePathOrId);
+    const file = files.find(
+      (f) => f.id === filePathOrId || f.path === filePathOrId
+    );
     if (!file) return;
 
     const newName = prompt("Enter new name:", file.name);
@@ -1899,7 +2250,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     const language = getLanguageFromFileName(newName);
     setFiles((prev) =>
-      prev.map((f) => (f.id === filePathOrId || f.path === filePathOrId ? { ...f, name: newName, language } : f))
+      prev.map((f) =>
+        f.id === filePathOrId || f.path === filePathOrId
+          ? { ...f, name: newName, language }
+          : f
+      )
     );
   };
 
@@ -1928,7 +2283,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   };
 
-  const handleSendControlKey = async (key: 'C' | 'Z' | 'D') => {
+  const handleSendControlKey = async (key: "C" | "Z" | "D") => {
     try {
       await sendControlKey(key);
     } catch (err) {
@@ -1943,23 +2298,39 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "Explain this code",
   ];
 
-
-
   return (
-    <div className="relative h-screen w-full flex overflow-hidden" style={{ backgroundColor: "var(--background)" }}>
-      {(isBootstrapping || projectGuard !== 'valid') && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center" style={{ backgroundColor: 'var(--background)', color: 'var(--foreground)' }}>
+    <div
+      className="relative h-screen w-full flex overflow-hidden"
+      style={{ backgroundColor: "var(--background)" }}
+    >
+      {(isBootstrapping || projectGuard !== "valid") && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center"
+          style={{
+            backgroundColor: "var(--background)",
+            color: "var(--foreground)",
+          }}
+        >
           {(() => {
             const phrases = [
-              'Feeding the baby containers…',
-              'Teaching tiny terminals to babble…',
-              'Gathering crayons for your code…',
+              "Feeding the baby containers…",
+              "Teaching tiny terminals to babble…",
+              "Gathering crayons for your code…",
             ];
-            const phrase = phrases[Math.floor(Date.now() / 3000) % phrases.length];
+            const phrase =
+              phrases[Math.floor(Date.now() / 3000) % phrases.length];
             return (
               <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-md border bg-background shadow-sm">
-                <Image src="/icon.svg" alt="Baby Cursor" width={40} height={40} priority />
-                <div className="text-sm font-medium">Setting up your project…</div>
+                <Image
+                  src="/icon.svg"
+                  alt="Baby Cursor"
+                  width={40}
+                  height={40}
+                  priority
+                />
+                <div className="text-sm font-medium">
+                  Setting up your project…
+                </div>
                 <div className="text-xs opacity-70">{phrase}</div>
                 <div className="flex items-center gap-2 text-xs opacity-60">
                   <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
@@ -1971,7 +2342,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         </div>
       )}
       {/* File Explorer */}
-      {projectGuard === 'valid' && showFileExplorer && (
+      {projectGuard === "valid" && showFileExplorer && (
         <div
           ref={leftSidebarRef}
           className="h-full border-r flex flex-col relative"
@@ -1982,10 +2353,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           }}
         >
           <div
-            className={`absolute top-0 right-0 w-1 h-full cursor-ew-resize transition-all z-10 ${isResizingLeft
-              ? "bg-blue-500 opacity-100"
-              : "hover:bg-blue-500 hover:opacity-50"
-              }`}
+            className={`absolute top-0 right-0 w-1 h-full cursor-ew-resize transition-all z-10 ${
+              isResizingLeft
+                ? "bg-blue-500 opacity-100"
+                : "hover:bg-blue-500 hover:opacity-50"
+            }`}
             onMouseDown={handleLeftResizeStart}
             title="Drag to resize file explorer"
           />
@@ -2052,7 +2424,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       <div className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0">
         {/* Editor Section */}
         <div
-          className={`flex flex-col overflow-hidden ${showTerminal ? "flex-1" : "h-full"}`}
+          className={`flex flex-col overflow-hidden ${
+            showTerminal ? "flex-1" : "h-full"
+          }`}
           style={{
             height: showTerminal ? `calc(100% - ${terminalHeight}px)` : "100%",
           }}
@@ -2069,16 +2443,29 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               {/* File and project meta */}
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="text-sm font-semibold truncate" style={{ color: "var(--sidebar-text)" }}>
+                  <div
+                    className="text-sm font-semibold truncate"
+                    style={{ color: "var(--sidebar-text)" }}
+                  >
                     {activeFile?.name || "No file selected"}
                   </div>
                   {files.length > 1 && (
-                    <span className="px-2 py-0.5 rounded-full text-xs" style={{ backgroundColor: "var(--sidebar-pill-bg)", color: "var(--sidebar-pill-text)", border: `1px solid var(--sidebar-pill-border)` }}>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-xs"
+                      style={{
+                        backgroundColor: "var(--sidebar-pill-bg)",
+                        color: "var(--sidebar-pill-text)",
+                        border: `1px solid var(--sidebar-pill-border)`,
+                      }}
+                    >
                       {files.findIndex((f) => f.isActive) + 1} of {files.length}
                     </span>
                   )}
                   {syncingFromWebContainer.current && (
-                    <span className="flex items-center gap-1 text-xs" style={{ color: "var(--sidebar-text-secondary)" }}>
+                    <span
+                      className="flex items-center gap-1 text-xs"
+                      style={{ color: "var(--sidebar-text-secondary)" }}
+                    >
                       <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
                       Syncing
                     </span>
@@ -2086,9 +2473,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 </div>
                 {activeProjectMeta && (
                   <div className="flex items-center gap-2 mt-0.5 min-w-0">
-                    <div className="text-xs font-medium truncate" style={{ color: "var(--sidebar-text)" }}>{activeProjectMeta.name}</div>
+                    <div
+                      className="text-xs font-medium truncate"
+                      style={{ color: "var(--sidebar-text)" }}
+                    >
+                      {activeProjectMeta.name}
+                    </div>
                     {activeProjectMeta.description && (
-                      <div className="text-xs opacity-70 truncate" style={{ color: "var(--sidebar-text)" }}>{activeProjectMeta.description}</div>
+                      <div
+                        className="text-xs opacity-70 truncate"
+                        style={{ color: "var(--sidebar-text)" }}
+                      >
+                        {activeProjectMeta.description}
+                      </div>
                     )}
                   </div>
                 )}
@@ -2114,15 +2511,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     error
                       ? `Error: ${error}`
                       : isReady
-                        ? "WebContainer runtime is ready"
-                        : "Initializing WebContainer runtime..."
+                      ? "WebContainer runtime is ready"
+                      : "Initializing WebContainer runtime..."
                   }
                 >
                   {isReady
                     ? "Runtime Ready"
                     : error
-                      ? "Runtime Error"
-                      : "Starting Runtime..."}
+                    ? "Runtime Error"
+                    : "Starting Runtime..."}
                 </span>
               </div>
 
@@ -2143,8 +2540,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 <TerminalIcon className="size-4" />
                 <span className="text-xs">Terminal</span>
               </Button>
-
-
             </div>
           </div>
 
@@ -2161,7 +2556,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 onChange={updateFileContent}
                 value={activeFile.content}
                 pendingCode={pendingCode}
-                showDiff={!!pendingCode && (responseType === "generation")}
+                showDiff={!!pendingCode && responseType === "generation"}
                 diffBase={diffBaseContent}
                 onInlineEdit={handleInlineEdit}
                 pendingInlineCode={pendingInlineCode}
@@ -2190,7 +2585,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         />
       </div>
 
-      <ProjectsDialog open={projectsDialogOpen} onClose={() => setProjectsDialogOpen(false)} disableClose={projectGuard !== 'valid'} />
+      <ProjectsDialog
+        open={projectsDialogOpen}
+        onClose={() => setProjectsDialogOpen(false)}
+        disableClose={projectGuard !== "valid"}
+      />
 
       {/* Chat Sidebar */}
       <div
@@ -2205,10 +2604,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         {/* Resize Handle */}
         <div
           ref={resizeRef}
-          className={`absolute left-0 top-0 w-1 h-full cursor-ew-resize transition-all z-10 ${isResizing
-            ? "bg-blue-500 opacity-100"
-            : "hover:bg-blue-500 hover:opacity-50"
-            }`}
+          className={`absolute left-0 top-0 w-1 h-full cursor-ew-resize transition-all z-10 ${
+            isResizing
+              ? "bg-blue-500 opacity-100"
+              : "hover:bg-blue-500 hover:opacity-50"
+          }`}
           onMouseDown={handleResizeStart}
           title="Drag to resize sidebar"
         />
@@ -2236,41 +2636,68 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           </div>
           <div className="flex items-center gap-2">
             <ThemeSwitcher />
-            <Button onClick={() => setProjectsDialogOpen(true)} className="text-xs" size="sm" variant="outline">
+            <Button
+              onClick={() => setProjectsDialogOpen(true)}
+              className="text-xs"
+              size="sm"
+              variant="outline"
+            >
               Manage Projects
             </Button>
-            <Button onClick={handleNewChat} className="text-xs" size="sm" variant="default">
+            <Button
+              onClick={handleNewChat}
+              className="text-xs"
+              size="sm"
+              variant="default"
+            >
               New Chat
             </Button>
           </div>
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex-shrink-0 border-b" style={{ borderBottomColor: "var(--sidebar-border)" }}>
+        <div
+          className="flex-shrink-0 border-b"
+          style={{ borderBottomColor: "var(--sidebar-border)" }}
+        >
           <div className="flex">
             <Button
-              onClick={() => setActiveSidebarTab('assistant')}
+              onClick={() => setActiveSidebarTab("assistant")}
               variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none ${activeSidebarTab === 'assistant' ? 'border-blue-500' : 'border-transparent'}`}
+              className={`flex-1 justify-center border-b-2 rounded-none ${
+                activeSidebarTab === "assistant"
+                  ? "border-blue-500"
+                  : "border-transparent"
+              }`}
             >
-              <Image src="/icon.svg" alt="Baby Cursor" width={16} height={16} className="h-4 w-4 mr-2 inline-block align-[-2px]" />
+              <Image
+                src="/icon.svg"
+                alt="Baby Cursor"
+                width={16}
+                height={16}
+                className="h-4 w-4 mr-2 inline-block align-[-2px]"
+              />
               Baby Cursor
             </Button>
             <Button
-              onClick={() => setActiveSidebarTab('preview')}
+              onClick={() => setActiveSidebarTab("preview")}
               disabled={!serverUrl}
               variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none disabled:opacity-50 disabled:cursor-not-allowed ${activeSidebarTab === 'preview' ? 'border-blue-500' : 'border-transparent'}`}
-              title={!serverUrl ? 'No server running' : 'View live preview'}
+              className={`flex-1 justify-center border-b-2 rounded-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                activeSidebarTab === "preview"
+                  ? "border-blue-500"
+                  : "border-transparent"
+              }`}
+              title={!serverUrl ? "No server running" : "View live preview"}
             >
               <Eye className="h-4 w-4 mr-2" />
-              Preview {!serverUrl && '(disabled)'}
+              Preview {!serverUrl && "(disabled)"}
             </Button>
           </div>
         </div>
 
         {/* Chat limit warning - only show when at limit and no header buttons */}
-        {chatHistory.length >= 10 && activeSidebarTab === 'assistant' && (
+        {chatHistory.length >= 10 && activeSidebarTab === "assistant" && (
           <div className="flex-shrink-0 p-3 bg-orange-50 dark:bg-[#1a1a1a] border-b border-orange-600/50">
             <div className="text-orange-600 dark:text-orange-400 text-xs">
               Chat limit reached - consider starting a new chat for better
@@ -2280,10 +2707,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         )}
 
         {/* Baby Cursor Tab Content */}
-        {activeSidebarTab === 'assistant' && (
+        {activeSidebarTab === "assistant" && (
           <React.Fragment>
-
-
             {/* Chat History */}
             <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
               {chatHistory.length === 0 ? (
@@ -2291,14 +2716,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   className="text-sm"
                   style={{ color: "var(--sidebar-text-secondary)" }}
                 >
-                  Enter instructions below to get AI-powered code modifications and
-                  explanations.
+                  Enter instructions below to get AI-powered code modifications
+                  and explanations.
                 </div>
               ) : (
                 <div className="space-y-4">
                   {chatHistory.map((message, idx) => {
                     const prev = chatHistory[idx - 1];
-                    const showHeader = message.type === 'user' || !prev || prev.type === 'user';
+                    const showHeader =
+                      message.type === "user" || !prev || prev.type === "user";
                     const contentForRender = message.content;
                     return (
                       <div key={message.id} className="flex flex-col">
@@ -2306,7 +2732,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           <div className="mb-2">
                             <div className="flex items-center gap-2 mb-2">
                               <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                              <span className="text-xs font-medium" style={{ color: "var(--sidebar-text)" }}>
+                              <span
+                                className="text-xs font-medium"
+                                style={{ color: "var(--sidebar-text)" }}
+                              >
                                 You
                               </span>
                               <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
@@ -2314,15 +2743,26 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                               </span>
                             </div>
                             <div className="relative">
-                              <div className="rounded-lg border p-3" style={{ backgroundColor: "var(--sidebar-message-bg)", borderColor: "var(--sidebar-border)" }}>
+                              <div
+                                className="rounded-lg border p-3"
+                                style={{
+                                  backgroundColor: "var(--sidebar-message-bg)",
+                                  borderColor: "var(--sidebar-border)",
+                                }}
+                              >
                                 <div className="flex items-center gap-2">
-                                  <div className="text-sm flex-1" style={{ color: "var(--sidebar-text)" }}>
+                                  <div
+                                    className="text-sm flex-1"
+                                    style={{ color: "var(--sidebar-text)" }}
+                                  >
                                     {message.content}
                                   </div>
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <Button
-                                        onClick={() => rollbackToMessage(message.id)}
+                                        onClick={() =>
+                                          rollbackToMessage(message.id)
+                                        }
                                         variant="ghost"
                                         size="sm"
                                         className="h-6 px-2"
@@ -2343,7 +2783,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             {showHeader ? (
                               <div className="flex items-center gap-2 mb-2">
                                 <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                                <span className="text-xs font-medium" style={{ color: "var(--sidebar-text)" }}>
+                                <span
+                                  className="text-xs font-medium"
+                                  style={{ color: "var(--sidebar-text)" }}
+                                >
                                   Baby Cursor
                                 </span>
                                 <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
@@ -2353,41 +2796,72 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             ) : null}
 
                             {/* Render based on assistant message type */}
-                            {message.assistantType === 'activity' && message.activities ? (
+                            {message.assistantType === "activity" &&
+                            message.activities ? (
                               <div className="space-y-3">
                                 {message.activities.map((activity) => (
-                                  <div key={activity.id} className="flex flex-col gap-2">
-                                    {activity.type !== 'commands' && <ActivityPill activity={activity} />}
+                                  <div
+                                    key={activity.id}
+                                    className="flex flex-col gap-2"
+                                  >
+                                    {activity.type !== "commands" && (
+                                      <ActivityPill activity={activity} />
+                                    )}
 
                                     {/* Show commands interface if this is a commands activity */}
-                                    {activity.type === 'commands' && (
-                                      <div className="p-3 border rounded-md" style={{
-                                        backgroundColor: "var(--sidebar-message-bg)",
-                                        borderColor: "var(--sidebar-border)"
-                                      }}>
-                                        <div className="flex items-center gap-2 mb-3 pb-2" style={{
-                                          borderColor: "var(--sidebar-border)"
-                                        }}>
-                                          <Badge variant="outline" className="gap-1.5">
+                                    {activity.type === "commands" && (
+                                      <div
+                                        className="p-3 border rounded-md"
+                                        style={{
+                                          backgroundColor:
+                                            "var(--sidebar-message-bg)",
+                                          borderColor: "var(--sidebar-border)",
+                                        }}
+                                      >
+                                        <div
+                                          className="flex items-center gap-2 mb-3 pb-2"
+                                          style={{
+                                            borderColor:
+                                              "var(--sidebar-border)",
+                                          }}
+                                        >
+                                          <Badge
+                                            variant="outline"
+                                            className="gap-1.5"
+                                          >
                                             <Zap className="h-3 w-3" />
                                             <span>Commands</span>
                                           </Badge>
                                         </div>
                                         <div className="space-y-2 mb-3">
-                                          {activity.data.commands.map((cmd: SuggestedCommand, cmdIdx: number) => (
-                                            <div key={cmdIdx} className="text-xs font-mono p-2 rounded" style={{
-                                              backgroundColor: theme === 'dark' ? '#252526' : '#f8f9fa',
-                                              color: "var(--sidebar-text)"
-                                            }}>
-                                              {cmd.command}
-                                            </div>
-                                          ))}
+                                          {activity.data.commands.map(
+                                            (
+                                              cmd: SuggestedCommand,
+                                              cmdIdx: number
+                                            ) => (
+                                              <div
+                                                key={cmdIdx}
+                                                className="text-xs font-mono p-2 rounded"
+                                                style={{
+                                                  backgroundColor:
+                                                    theme === "dark"
+                                                      ? "#252526"
+                                                      : "#f8f9fa",
+                                                  color: "var(--sidebar-text)",
+                                                }}
+                                              >
+                                                {cmd.command}
+                                              </div>
+                                            )
+                                          )}
                                         </div>
                                         <div className="flex gap-2">
                                           <Button
                                             onClick={() => {
                                               if (!isReady) {
-                                                setShouldRunCommandsWhenReady(true);
+                                                setShouldRunCommandsWhenReady(
+                                                  true
+                                                );
                                                 setShowTerminal(true);
                                                 // Show summary immediately when queueing commands
                                                 showPendingSummary();
@@ -2396,31 +2870,54 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                                 // Summary will be shown after commands complete in runSuggestedCommands
                                               }
                                             }}
-                                            disabled={isExecutingCommands || activity.data.status !== 'pending'}
+                                            disabled={
+                                              isExecutingCommands ||
+                                              activity.data.status !== "pending"
+                                            }
                                             size="sm"
                                             className="text-xs h-6 px-2"
                                           >
-                                            {isExecutingCommands ? 'Running…' : (isReady ? 'Accept & Run' : 'Accept & Queue')}
+                                            {isExecutingCommands
+                                              ? "Running…"
+                                              : isReady
+                                              ? "Accept & Run"
+                                              : "Accept & Queue"}
                                           </Button>
                                           <Button
                                             onClick={() => {
                                               // Update the activity status in the chat history
-                                              setChatHistory((prev) => prev.map(msg =>
-                                                msg.id === message.id && msg.activities
-                                                  ? {
-                                                    ...msg, activities: msg.activities.map(a =>
-                                                      a.id === activity.id
-                                                        ? { ...a, data: { ...a.data, status: 'rejected' } }
-                                                        : a
-                                                    )
-                                                  }
-                                                  : msg
-                                              ));
+                                              setChatHistory((prev) =>
+                                                prev.map((msg) =>
+                                                  msg.id === message.id &&
+                                                  msg.activities
+                                                    ? {
+                                                        ...msg,
+                                                        activities:
+                                                          msg.activities.map(
+                                                            (a) =>
+                                                              a.id ===
+                                                              activity.id
+                                                                ? {
+                                                                    ...a,
+                                                                    data: {
+                                                                      ...a.data,
+                                                                      status:
+                                                                        "rejected",
+                                                                    },
+                                                                  }
+                                                                : a
+                                                          ),
+                                                      }
+                                                    : msg
+                                                )
+                                              );
                                               // Don't clear commands on skip - they remain available
                                               // Show pending summary after commands are skipped
                                               showPendingSummary();
                                             }}
-                                            disabled={activity.data.status !== 'pending'}
+                                            disabled={
+                                              activity.data.status !== "pending"
+                                            }
                                             variant="outline"
                                             size="sm"
                                             className="text-xs h-6 px-2"
@@ -2434,12 +2931,24 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                 ))}
                               </div>
                             ) : (
-                              <div className="rounded-lg border p-3" style={{ backgroundColor: "var(--sidebar-message-bg)", borderColor: "var(--sidebar-border)" }}>
-                                {message.assistantType === 'summary' && (
-                                  <div className="flex items-center gap-2 mb-3 pb-2 border-b" style={{
-                                    borderColor: "var(--sidebar-border)"
-                                  }}>
-                                    <span className="text-sm font-medium" style={{ color: "var(--sidebar-text)" }}>
+                              <div
+                                className="rounded-lg border p-3"
+                                style={{
+                                  backgroundColor: "var(--sidebar-message-bg)",
+                                  borderColor: "var(--sidebar-border)",
+                                }}
+                              >
+                                {message.assistantType === "summary" && (
+                                  <div
+                                    className="flex items-center gap-2 mb-3 pb-2 border-b"
+                                    style={{
+                                      borderColor: "var(--sidebar-border)",
+                                    }}
+                                  >
+                                    <span
+                                      className="text-sm font-medium"
+                                      style={{ color: "var(--sidebar-text)" }}
+                                    >
                                       Summarizing the changes
                                     </span>
                                   </div>
@@ -2458,7 +2967,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     <div className="flex flex-col mb-2">
                       <div className="flex items-center gap-2 mb-2">
                         <LoaderCircle className="h-4 w-4 animate-spin" />
-                        <span className="text-xs font-medium" style={{ color: "var(--sidebar-text)" }}>
+                        <span
+                          className="text-xs font-medium"
+                          style={{ color: "var(--sidebar-text)" }}
+                        >
                           Baby Cursor
                         </span>
                         <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
@@ -2473,17 +2985,27 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     <div
                       className="border rounded-md p-3"
                       style={{
-                        backgroundColor: theme === 'dark' ? '#1a1a1a' : '#ffffff',
-                        borderColor: theme === 'dark' ? '#3e3e3e' : '#e5e7eb',
+                        backgroundColor:
+                          theme === "dark" ? "#1a1a1a" : "#ffffff",
+                        borderColor: theme === "dark" ? "#3e3e3e" : "#e5e7eb",
                       }}
                     >
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-gray-900 dark:text-[#cccccc]">Commands</span>
-                          <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">Suggested by baby cursor</span>
+                          <span className="text-sm font-medium text-gray-900 dark:text-[#cccccc]">
+                            Commands
+                          </span>
+                          <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                            Suggested by baby cursor
+                          </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Button variant="outline" size="sm" className="h-6 px-2 text-xs" onClick={() => setSuggestedCommands([])}>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-6 px-2 text-xs"
+                            onClick={() => setSuggestedCommands([])}
+                          >
                             Reject
                           </Button>
                           <Button
@@ -2499,7 +3021,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             size="sm"
                             className="h-6 px-2 text-xs"
                           >
-                            {isExecutingCommands ? 'Running…' : (isReady ? 'Accept & Run' : 'Accept & Queue')}
+                            {isExecutingCommands
+                              ? "Running…"
+                              : isReady
+                              ? "Accept & Run"
+                              : "Accept & Queue"}
                           </Button>
                         </div>
                       </div>
@@ -2509,21 +3035,46 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             key={`${idx}-${c.command}`}
                             className="p-2 rounded border"
                             style={{
-                              backgroundColor: theme === 'dark' ? '#252526' : '#ffffff',
-                              borderColor: theme === 'dark' ? '#3e3e3e' : '#e5e7eb',
+                              backgroundColor:
+                                theme === "dark" ? "#252526" : "#ffffff",
+                              borderColor:
+                                theme === "dark" ? "#3e3e3e" : "#e5e7eb",
                             }}
                           >
                             <div className="flex items-center justify-between gap-2 mb-1">
                               <div className="flex items-center gap-2">
-                                {commandStatuses[idx] === 'running' && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
-                                {commandStatuses[idx] === 'done' && <span title="Done" className="w-2 h-2 rounded-full bg-green-500"></span>}
-                                {commandStatuses[idx] === 'error' && <span title="Error" className="w-2 h-2 rounded-full bg-red-500"></span>}
-                                {(!commandStatuses[idx] || commandStatuses[idx] === 'pending') && <span title="Pending" className="w-2 h-2 rounded-full bg-gray-400"></span>}
-                                <div className="text-xs text-gray-600 dark:text-[#9a9a9a]">{c.label}</div>
+                                {commandStatuses[idx] === "running" && (
+                                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                                )}
+                                {commandStatuses[idx] === "done" && (
+                                  <span
+                                    title="Done"
+                                    className="w-2 h-2 rounded-full bg-green-500"
+                                  ></span>
+                                )}
+                                {commandStatuses[idx] === "error" && (
+                                  <span
+                                    title="Error"
+                                    className="w-2 h-2 rounded-full bg-red-500"
+                                  ></span>
+                                )}
+                                {(!commandStatuses[idx] ||
+                                  commandStatuses[idx] === "pending") && (
+                                  <span
+                                    title="Pending"
+                                    className="w-2 h-2 rounded-full bg-gray-400"
+                                  ></span>
+                                )}
+                                <div className="text-xs text-gray-600 dark:text-[#9a9a9a]">
+                                  {c.label}
+                                </div>
                               </div>
                               <Button
                                 onClick={() => runSingleCommand(idx)}
-                                disabled={isExecutingCommands || commandStatuses[idx] === 'running'}
+                                disabled={
+                                  isExecutingCommands ||
+                                  commandStatuses[idx] === "running"
+                                }
                                 variant="outline"
                                 size="sm"
                                 className="ml-2 text-[10px]"
@@ -2532,7 +3083,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                 Run
                               </Button>
                             </div>
-                            <pre className="text-xs overflow-x-auto"><code style={{ fontFamily: 'var(--font-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace' }}>{c.command}</code></pre>
+                            <pre className="text-xs overflow-x-auto">
+                              <code
+                                style={{
+                                  fontFamily:
+                                    'var(--font-geist-mono), "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+                                }}
+                              >
+                                {c.command}
+                              </code>
+                            </pre>
                           </div>
                         ))}
                       </div>
@@ -2604,12 +3164,26 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       </Mention.Portal>
                     </Mention.Root>
                   </div>
-                  {(pendingCode || pendingFileUpdates.length > 0) && (responseType === "generation") && (
-                    <div className="flex items-center gap-1.5">
-                      <Button size="sm" onClick={handleAcceptCode} className="h-6 px-2 text-xs">Accept</Button>
-                      <Button size="sm" variant="destructive" onClick={handleUndoCode} className="h-6 px-2 text-xs">Reject</Button>
-                    </div>
-                  )}
+                  {(pendingCode || pendingFileUpdates.length > 0) &&
+                    responseType === "generation" && (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          onClick={handleAcceptCode}
+                          className="h-6 px-2 text-xs"
+                        >
+                          Accept
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={handleUndoCode}
+                          className="h-6 px-2 text-xs"
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    )}
                 </div>
                 <div
                   className="flex items-center justify-between mt-2 pt-2 border-t"
@@ -2618,10 +3192,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   {isRecording ? (
                     /* Recording interface - flex row */
                     <div className="flex-1">
-                      <div className="flex items-center gap-2 p-2 border rounded-md" style={{
-                        backgroundColor: "var(--sidebar-message-bg)",
-                        borderColor: "var(--sidebar-border)"
-                      }}>
+                      <div
+                        className="flex items-center gap-2 p-2 border rounded-md"
+                        style={{
+                          backgroundColor: "var(--sidebar-message-bg)",
+                          borderColor: "var(--sidebar-border)",
+                        }}
+                      >
                         <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
 
                         <WaveformVisualizer
@@ -2689,16 +3266,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   ) : (
                     /* Normal interface */
                     <div className="flex items-center gap-2">
-                      <Button onClick={() => handleSubmit()} disabled={!instruction.trim() || isLoading} size="sm">
+                      <Button
+                        onClick={() => handleSubmit()}
+                        disabled={!instruction.trim() || isLoading}
+                        size="sm"
+                      >
                         {isLoading ? (
                           <>
                             <LoaderCircle className="h-3 w-3 animate-spin mr-1" />
                             Generating...
                           </>
                         ) : (
-                          <span className="text-xs">
-                            Apply (⌘↵)
-                          </span>
+                          <span className="text-xs">Apply (⌘↵)</span>
                         )}
                       </Button>
 
@@ -2714,7 +3293,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           title={`Click to record or hold ${keyboardShortcut}`}
                         >
                           <Mic className="h-3 w-3" />
-                          <span className="text-gray-400 text-[10px]">({keyboardShortcut})</span>
+                          <span className="text-gray-400 text-[10px]">
+                            ({keyboardShortcut})
+                          </span>
                         </Button>
                       ) : (
                         <Button
@@ -2736,13 +3317,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         >
                           Model:
                         </span>
-                        <Select value={selectedModel} onValueChange={(v) => setSelectedModel(v)}>
-                          <SelectTrigger className="h-7 px-2 py-0 text-xs w-[150px]" size="sm">
+                        <Select
+                          value={selectedModel}
+                          onValueChange={(v) => setSelectedModel(v)}
+                        >
+                          <SelectTrigger
+                            className="h-7 px-2 py-0 text-xs w-[150px]"
+                            size="sm"
+                          >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="gpt-oss-120b">gpt-oss-120b</SelectItem>
-                            <SelectItem value="qwen-3-coder-480b">qwen-3-coder-480b</SelectItem>
+                            <SelectItem value="gpt-oss-120b">
+                              gpt-oss-120b
+                            </SelectItem>
+                            <SelectItem value="qwen-3-coder-480b">
+                              qwen-3-coder-480b
+                            </SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -2755,7 +3346,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         )}
 
         {/* Preview Tab Content */}
-        {activeSidebarTab === 'preview' && serverUrl && (
+        {activeSidebarTab === "preview" && serverUrl && (
           <div className="flex-1 flex flex-col min-h-0 p-4">
             <WebPreview defaultUrl={serverUrl} className="flex-1 min-h-0">
               <WebPreviewNavigation>
@@ -2763,7 +3354,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 <WebPreviewNavigationButton
                   tooltip="Refresh preview"
                   onClick={() => {
-                    const iframe = document.querySelector('iframe[title=\"Preview\"]') as HTMLIFrameElement | null;
+                    const iframe = document.querySelector(
+                      'iframe[title="Preview"]'
+                    ) as HTMLIFrameElement | null;
                     if (iframe) iframe.src = iframe.src;
                   }}
                 >
@@ -2775,9 +3368,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             </WebPreview>
           </div>
         )}
-
       </div>
-      <ConfirmDialog state={confirmDialog} onClose={() => setConfirmDialog(null)} />
+      <ConfirmDialog
+        state={confirmDialog}
+        onClose={() => setConfirmDialog(null)}
+      />
       <ErrorDialog
         state={errorDialog}
         onClose={() => setErrorDialog(null)}
