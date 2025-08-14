@@ -155,7 +155,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-sidebar-width");
-      return saved ? parseInt(saved, 10) : 320;
+      if (saved) return parseInt(saved, 10);
+      // Derive a sane default based on viewport width: ~28% clamped between 320 and 480px
+      const vw = Math.round(window.innerWidth * 0.28);
+      const minDefault = 320;
+      const maxDefault = 480;
+      return Math.max(minDefault, Math.min(maxDefault, vw));
     }
     return 320;
   });
@@ -518,17 +523,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const handleMouseMove = (e: MouseEvent) => {
       if (!isResizing || !sidebarRef.current) return;
 
-      const containerRect =
-        sidebarRef.current.parentElement?.getBoundingClientRect();
+      // Sidebar is fixed to the viewport; use the documentElement rect to compute boundaries
+      const containerRect = document.documentElement.getBoundingClientRect();
       if (!containerRect) return;
 
       const newWidth = containerRect.right - e.clientX;
       const minWidth = 240;
       // Keep at least some space for the main editor area
       const minMainWidth = 320;
+      // Ensure sidebar never exceeds container width minus the minimum main width
       const maxWidth = Math.max(minWidth, containerRect.width - minMainWidth);
 
-      setSidebarWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
+      // Also ensure sidebar does not exceed viewport width - minMainWidth
+      const viewportMax = Math.max(minWidth, window.innerWidth - minMainWidth);
+      const finalMax = Math.min(maxWidth, viewportMax);
+
+      setSidebarWidth(Math.max(minWidth, Math.min(finalMax, newWidth)));
     };
 
     const handleMouseUp = () => {
@@ -554,13 +564,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     const clampWidth = () => {
       if (!sidebarRef.current) return;
-      const containerRect =
-        sidebarRef.current.parentElement?.getBoundingClientRect();
+      // Sidebar is fixed; use viewport size to clamp
+      const containerRect = document.documentElement.getBoundingClientRect();
       if (!containerRect) return;
       const minWidth = 240;
       const minMainWidth = 320;
       const maxWidth = Math.max(minWidth, containerRect.width - minMainWidth);
-      setSidebarWidth((prev) => Math.min(prev, maxWidth));
+      const viewportMax = Math.max(minWidth, window.innerWidth - minMainWidth);
+      const finalMax = Math.min(maxWidth, viewportMax);
+      setSidebarWidth((prev) => Math.min(prev, finalMax));
     };
     clampWidth();
     window.addEventListener("resize", clampWidth);
@@ -2427,7 +2439,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       )}
 
       {/* Main Content Area */}
-      <div className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0">
+      <div
+        className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0"
+        style={{ maxWidth: `calc(100% - ${sidebarWidth}px)` }}
+      >
         {/* Editor Section */}
         <div
           className={`flex flex-col overflow-hidden ${
@@ -2605,6 +2620,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           width: `${sidebarWidth}px`,
           backgroundColor: "var(--sidebar-bg)",
           borderLeftColor: "var(--sidebar-border)",
+          position: "fixed",
+          right: 0,
+          top: 0,
+          bottom: 0,
+          height: "100vh",
+          zIndex: 10,
         }}
       >
         {/* Resize Handle */}
@@ -3271,11 +3292,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     </div>
                   ) : (
                     /* Normal interface */
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <Button
                         onClick={() => handleSubmit()}
                         disabled={!instruction.trim() || isLoading}
                         size="sm"
+                        className="flex-shrink-0"
                       >
                         {isLoading ? (
                           <>
@@ -3328,7 +3350,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           onValueChange={(v) => setSelectedModel(v)}
                         >
                           <SelectTrigger
-                            className="h-7 px-2 py-0 text-xs w-[150px]"
+                            className="h-7 px-2 py-0 text-xs w-[140px] sm:w-[150px] min-w-[110px] max-w-[40%] truncate"
                             size="sm"
                           >
                             <SelectValue />
