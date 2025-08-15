@@ -29,6 +29,7 @@ import {
   LoaderCircle,
   Mic,
   MicOff,
+  RotateCcw,
   RotateCw,
   Square,
   TerminalIcon,
@@ -1849,6 +1850,238 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   }, [shouldRunCommandsWhenReady, isReady, runSuggestedCommands]);
 
+  const handleGenerationSuccess = async (result: {
+    type: "generation" | "explanation" | "execution" | "unsupported";
+    code: string | null;
+    explanation: string | null;
+    commands: SuggestedCommand[] | null;
+    files: FileUpdate[] | null;
+    agent: { agent_completed: boolean };
+  }) => {
+    const { type, code, explanation, commands, files: filesUpdates } = result;
+
+    const generatedThisResponse = type === "generation" && !!code;
+    if (generatedThisResponse && code) {
+      setResponseType(type);
+      if (activeFile) {
+        setPendingForPath(activeFile.path, {
+          pendingCode: code,
+          diffBase: activeFile.content,
+          // mark whether this path existed before so reject can delete it if necessary
+          prevExisted: true,
+        });
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.id === activeFile.id ? { ...f, content: code } : f,
+          ),
+        );
+        // Immediately persist the single-file generation to disk and DB
+        (async () => {
+          try {
+            const normPath = activeFile.path;
+            const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+            if (dirParts.length > 0) {
+              const dirPath = "/" + dirParts.join("/");
+              if (webcontainer && isReady) {
+                try {
+                  await createDirectory(dirPath);
+                } catch {}
+              }
+            }
+
+            if (webcontainer && isReady) {
+              await writeFile(activeFile.path, code);
+            }
+            if (projectId) {
+              try {
+                await saveFile(projectId, activeFile.path, code);
+              } catch {}
+            }
+          } catch (e) {
+            console.error(
+              "Failed to persist generated single-file content:",
+              e,
+            );
+          }
+        })();
+      }
+    } else if (type === "explanation" || type === "unsupported") {
+      // clear only the pending file updates collection
+      setPendingFileUpdates([]);
+      setSuggestedCommands([]);
+      setCanShowCommands(false);
+      setResponseType("explanation");
+      if (explanation) {
+        const summaryMessage: ChatMessage = {
+          id: `summary-${Date.now()}`,
+          type: "assistant",
+          content: explanation,
+          timestamp: new Date(),
+          assistantType: "summary",
+        };
+        setChatHistory((prev) => [...prev, summaryMessage]);
+        if (projectId) await appendMessages(projectId, [summaryMessage]);
+      }
+    }
+
+    if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
+      // Generate a stable batch id for this set of file updates so Accept/Reject
+      // can operate on the whole batch as a unit.
+      const batchId = `batch-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}`;
+
+      setPendingFileUpdates(filesUpdates);
+      setPendingFileUpdatesBatchId(batchId);
+      // For each file update, create a per-file pending entry so the diff/dirty
+      // indicator is present when the user navigates to that file.
+      for (const fu of filesUpdates) {
+        const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+        const existingFile = files.find((f) => f.path === normPath);
+
+        // Register pending entry (keeps diffBase for potential rollback)
+        setPendingForPath(normPath, {
+          pendingCode: fu.content ?? "",
+          diffBase: existingFile?.content ?? "",
+          pendingBatchId: batchId,
+          // mark whether this path existed before so reject can delete it if necessary
+          prevExisted: existingFile != null,
+        });
+
+        // Immediately write the LLM-updated content to the WebContainer and project DB
+        (async () => {
+          try {
+            const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+            if (dirParts.length > 0) {
+              const dirPath = "/" + dirParts.join("/");
+              if (webcontainer && isReady) {
+                try {
+                  await createDirectory(dirPath);
+                } catch {}
+              }
+            }
+
+            if (webcontainer && isReady) {
+              await writeFile(normPath, fu.content ?? "");
+            }
+
+            if (projectId) {
+              try {
+                await saveFile(projectId, normPath, fu.content ?? "");
+              } catch {}
+            }
+
+            // Update local UI files list to reflect LLM content immediately.
+            // Preserve lastAcceptedContent so Accept/Reject semantics still work.
+            setFiles((prev) => {
+              const existing = prev.find((f) => f.path === normPath);
+              if (existing) {
+                return prev.map((f) =>
+                  f.path === normPath
+                    ? {
+                        ...f,
+                        content: fu.content ?? "",
+                        // keep lastAcceptedContent as-is (previous accepted state)
+                        timestamp: new Date(),
+                      }
+                    : f,
+                );
+              }
+
+              const name = normPath.split("/").pop() || "untitled";
+              const language = getLanguageFromFileName(name);
+              const newFile: File = {
+                id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                name,
+                content: fu.content ?? "",
+                language,
+                isActive: false,
+                timestamp: new Date(),
+                path: normPath,
+                lastAcceptedContent: "",
+              };
+              return [...prev, newFile];
+            });
+          } catch (e) {
+            console.error(
+              "Failed to write LLM file update to disk:",
+              fu.path,
+              e,
+            );
+          }
+        })();
+      }
+      setResponseType("generation");
+
+      const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
+        const existingFile = files.find((f) => f.path === fu.path);
+        const oldContent = existingFile?.content || "";
+        const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
+        const fileName = fu.path.split("/").pop() || "untitled";
+
+        return {
+          id: `file-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          type: "file_edit" as const,
+          timestamp: new Date(),
+          data: {
+            type: "file_edit",
+            filePath: fu.path,
+            fileName,
+            diffCount,
+            status: "pending",
+          } as FileEditActivity,
+        };
+      });
+
+      if (fileActivities.length > 0) {
+        const activityMessage: ChatMessage = {
+          id: `activity-${Date.now()}`,
+          type: "assistant",
+          content: "",
+          timestamp: new Date(),
+          assistantType: "activity",
+          activities: fileActivities,
+        };
+        setChatHistory((prev) => [...prev, activityMessage]);
+        if (projectId) await appendMessages(projectId, [activityMessage]);
+      }
+    }
+
+    setSuggestedCommands(
+      type === "generation" || type === "execution" ? commands || [] : [],
+    );
+    if ((type === "generation" || type === "execution") && explanation) {
+      setPendingSummary(explanation);
+    }
+    if (
+      (type === "generation" || type === "execution") &&
+      commands &&
+      commands.length > 0
+    ) {
+      const commandsActivity: AgentActivity = {
+        id: `commands-${Date.now()}`,
+        type: "commands",
+        timestamp: new Date(),
+        data: {
+          type: "commands",
+          commands,
+          status: "pending",
+        } as CommandsActivity,
+      };
+      const commandsMessage: ChatMessage = {
+        id: `commands-${Date.now()}`,
+        type: "assistant",
+        content: "",
+        timestamp: new Date(),
+        assistantType: "activity",
+        activities: [commandsActivity],
+      };
+      setChatHistory((prev) => [...prev, commandsMessage]);
+      if (projectId) await appendMessages(projectId, [commandsMessage]);
+    }
+    setCanShowCommands(type === "generation");
+  };
+
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
@@ -1933,257 +2166,69 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       });
 
       if (!res.ok) {
-        console.error(await res.json());
-        throw new Error("Failed to generate response");
+        let errorData;
+        try {
+          errorData = await res.json();
+        } catch (jsonError) {
+          console.error("Failed to parse error response as JSON:", jsonError);
+          console.error("Response status:", res.status);
+          console.error("Response statusText:", res.statusText);
+          errorData = { error: `HTTP ${res.status}: ${res.statusText}` };
+        }
+        console.error("Generation API error:", errorData);
+
+        // Create error message and add to chat
+        const errorMessage: ChatMessage = {
+          id: `error-${Date.now()}`,
+          type: "assistant",
+          content: errorData.error || "Failed to generate response",
+          timestamp: new Date(),
+          assistantType: "error",
+          error: {
+            message: errorData.error || "Failed to generate response",
+            details: errorData.details,
+            rawContent: errorData.rawContent,
+            retryData: {
+              sourceCode: sourceCodeToSend,
+              instruction: currentInstruction,
+              model: selectedModel,
+              chatHistory: chatHistory.slice(-10),
+              fileName: activeFile?.name,
+              filePath: activeFile?.path,
+              additionalFiles: mentionedFiles.map((f) => ({
+                path: f.path,
+                name: f.name,
+                content: f.content,
+              })),
+              currentDirectoryFiles,
+            },
+          },
+        };
+        setChatHistory((prev) => [...prev, errorMessage]);
+        if (projectId) await appendMessages(projectId, [errorMessage]);
+        setIsLoading(false);
+        return;
       }
 
       const result = await res.json();
-      const {
-        type,
-        code,
-        explanation,
-        commands,
-        files: filesUpdates,
-      } = result as {
-        type: "generation" | "explanation" | "execution" | "unsupported";
-        code: string | null;
-        explanation: string | null;
-        commands: SuggestedCommand[] | null;
-        files: FileUpdate[] | null;
-        agent: { agent_completed: boolean };
-      };
-
       setIsLoading(false);
-
-      const generatedThisResponse = type === "generation" && !!code;
-      if (generatedThisResponse && code) {
-        setResponseType(type);
-        if (activeFile) {
-          setPendingForPath(activeFile.path, {
-            pendingCode: code,
-            diffBase: activeFile.content,
-            // mark whether this path existed before so reject can delete it if necessary
-            prevExisted: true,
-          });
-          setFiles((prev) =>
-            prev.map((f) =>
-              f.id === activeFile.id ? { ...f, content: code } : f,
-            ),
-          );
-          // Immediately persist the single-file generation to disk and DB
-          (async () => {
-            try {
-              const normPath = activeFile.path;
-              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
-              if (dirParts.length > 0) {
-                const dirPath = "/" + dirParts.join("/");
-                if (webcontainer && isReady) {
-                  try {
-                    await createDirectory(dirPath);
-                  } catch {}
-                }
-              }
-
-              if (webcontainer && isReady) {
-                await writeFile(activeFile.path, code);
-              }
-              if (projectId) {
-                try {
-                  await saveFile(projectId, activeFile.path, code);
-                } catch {}
-              }
-            } catch (e) {
-              console.error(
-                "Failed to persist generated single-file content:",
-                e,
-              );
-            }
-          })();
-        }
-      } else if (type === "explanation" || type === "unsupported") {
-        // clear only the pending file updates collection
-        setPendingFileUpdates([]);
-        setSuggestedCommands([]);
-        setCanShowCommands(false);
-        setResponseType("explanation");
-        if (explanation) {
-          const summaryMessage: ChatMessage = {
-            id: `summary-${Date.now()}`,
-            type: "assistant",
-            content: explanation,
-            timestamp: new Date(),
-            assistantType: "summary",
-          };
-          setChatHistory((prev) => [...prev, summaryMessage]);
-          if (projectId) await appendMessages(projectId, [summaryMessage]);
-        }
-      }
-
-      if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
-        // Generate a stable batch id for this set of file updates so Accept/Reject
-        // can operate on the whole batch as a unit.
-        const batchId = `batch-${Date.now()}-${Math.random()
-          .toString(36)
-          .slice(2)}`;
-
-        setPendingFileUpdates(filesUpdates);
-        setPendingFileUpdatesBatchId(batchId);
-        // For each file update, create a per-file pending entry so the diff/dirty
-        // indicator is present when the user navigates to that file.
-        for (const fu of filesUpdates) {
-          const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
-          const existingFile = files.find((f) => f.path === normPath);
-
-          // Register pending entry (keeps diffBase for potential rollback)
-          setPendingForPath(normPath, {
-            pendingCode: fu.content ?? "",
-            diffBase: existingFile?.content ?? "",
-            pendingBatchId: batchId,
-            // mark whether this path existed before so reject can delete it if necessary
-            prevExisted: existingFile != null,
-          });
-
-          // Immediately write the LLM-updated content to the WebContainer and project DB
-          (async () => {
-            try {
-              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
-              if (dirParts.length > 0) {
-                const dirPath = "/" + dirParts.join("/");
-                if (webcontainer && isReady) {
-                  try {
-                    await createDirectory(dirPath);
-                  } catch {}
-                }
-              }
-
-              if (webcontainer && isReady) {
-                await writeFile(normPath, fu.content ?? "");
-              }
-
-              if (projectId) {
-                try {
-                  await saveFile(projectId, normPath, fu.content ?? "");
-                } catch {}
-              }
-
-              // Update local UI files list to reflect LLM content immediately.
-              // Preserve lastAcceptedContent so Accept/Reject semantics still work.
-              setFiles((prev) => {
-                const existing = prev.find((f) => f.path === normPath);
-                if (existing) {
-                  return prev.map((f) =>
-                    f.path === normPath
-                      ? {
-                          ...f,
-                          content: fu.content ?? "",
-                          // keep lastAcceptedContent as-is (previous accepted state)
-                          timestamp: new Date(),
-                        }
-                      : f,
-                  );
-                }
-
-                const name = normPath.split("/").pop() || "untitled";
-                const language = getLanguageFromFileName(name);
-                const newFile: File = {
-                  id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                  name,
-                  content: fu.content ?? "",
-                  language,
-                  isActive: false,
-                  timestamp: new Date(),
-                  path: normPath,
-                  lastAcceptedContent: "",
-                };
-                return [...prev, newFile];
-              });
-            } catch (e) {
-              console.error(
-                "Failed to write LLM file update to disk:",
-                fu.path,
-                e,
-              );
-            }
-          })();
-        }
-        setResponseType("generation");
-
-        const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
-          const existingFile = files.find((f) => f.path === fu.path);
-          const oldContent = existingFile?.content || "";
-          const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
-          const fileName = fu.path.split("/").pop() || "untitled";
-
-          return {
-            id: `file-edit-${Date.now()}-${Math.random()
-              .toString(36)
-              .slice(2)}`,
-            type: "file_edit" as const,
-            timestamp: new Date(),
-            data: {
-              type: "file_edit",
-              filePath: fu.path,
-              fileName,
-              diffCount,
-              status: "pending",
-            } as FileEditActivity,
-          };
-        });
-
-        if (fileActivities.length > 0) {
-          const activityMessage: ChatMessage = {
-            id: `activity-${Date.now()}`,
-            type: "assistant",
-            content: "",
-            timestamp: new Date(),
-            assistantType: "activity",
-            activities: fileActivities,
-          };
-          setChatHistory((prev) => [...prev, activityMessage]);
-          if (projectId) await appendMessages(projectId, [activityMessage]);
-        }
-      }
-
-      setSuggestedCommands(
-        type === "generation" || type === "execution" ? commands || [] : [],
-      );
-      if ((type === "generation" || type === "execution") && explanation) {
-        setPendingSummary(explanation);
-      }
-      if (
-        (type === "generation" || type === "execution") &&
-        commands &&
-        commands.length > 0
-      ) {
-        const commandsActivity: AgentActivity = {
-          id: `commands-${Date.now()}`,
-          type: "commands",
-          timestamp: new Date(),
-          data: {
-            type: "commands",
-            commands,
-            status: "pending",
-          } as CommandsActivity,
-        };
-        const commandsMessage: ChatMessage = {
-          id: `commands-${Date.now()}`,
-          type: "assistant",
-          content: "",
-          timestamp: new Date(),
-          assistantType: "activity",
-          activities: [commandsActivity],
-        };
-        setChatHistory((prev) => [...prev, commandsMessage]);
-        if (projectId) await appendMessages(projectId, [commandsMessage]);
-      }
-      setCanShowCommands(type === "generation");
+      await handleGenerationSuccess(result);
     } catch (error) {
       console.error("Error:", error);
+
+      // Create error message and add to chat
       const errorMessage: ChatMessage = {
-        id: (Date.now() + 1).toString(),
+        id: `error-${Date.now()}`,
         type: "assistant",
-        content: "Error: Failed to generate response",
+        content:
+          error instanceof Error ? error.message : "Unknown error occurred",
         timestamp: new Date(),
+        assistantType: "error",
+        error: {
+          message:
+            error instanceof Error ? error.message : "Unknown error occurred",
+          details: "An unexpected error occurred during generation",
+        },
       };
       setChatHistory((prev) => [...prev, errorMessage]);
       if (projectId) await appendMessages(projectId, [errorMessage]);
@@ -2568,7 +2613,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       });
 
       if (!res.ok) {
-        throw new Error("Failed to generate inline edit");
+        const errorData = await res.json();
+        console.error("Inline edit API error:", errorData);
+
+        // For inline edits, we don't add to chat history since they're not part of the conversation
+        // Just log and return null to fail silently
+        return null;
       }
 
       const result = await res.json();
@@ -2751,6 +2801,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       return null;
     } catch (error) {
       console.error("Error with inline edit:", error);
+      // For inline edits, we don't add to chat history since they're not part of the conversation
+      // Just log and return null to fail silently
       return null;
     }
     return null;
@@ -3063,6 +3115,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       ),
     );
   };
+
+  const handleFileClick = useCallback(
+    (filePath: string) => {
+      console.log("🎯 Opening file from activity pill:", filePath);
+      const file = files.find((f) => f.path === filePath);
+      if (file) {
+        selectFile(file.id);
+      }
+    },
+    [files, selectFile],
+  );
 
   // moved to ./lib/editor-utils
 
@@ -3637,7 +3700,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                     className="flex flex-col gap-2"
                                   >
                                     {activity.type !== "commands" && (
-                                      <ActivityPill activity={activity} />
+                                      <ActivityPill
+                                        activity={activity}
+                                        onFileClick={handleFileClick}
+                                      />
                                     )}
 
                                     {/* Show commands interface if this is a commands activity */}
@@ -3785,7 +3851,121 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                     </span>
                                   </div>
                                 )}
-                                <MarkdownRenderer content={contentForRender} />
+                                {message.assistantType === "error" ? (
+                                  <div className="space-y-3">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-sm text-red-600 dark:text-red-400">
+                                        Generation failed. Please try again.
+                                      </span>
+                                      <Button
+                                        onClick={async () => {
+                                          if (message.error?.retryData) {
+                                            setIsLoading(true);
+                                            try {
+                                              const res = await fetch(
+                                                "/api/generate",
+                                                {
+                                                  method: "POST",
+                                                  headers: {
+                                                    "Content-Type":
+                                                      "application/json",
+                                                  },
+                                                  body: JSON.stringify(
+                                                    message.error.retryData,
+                                                  ),
+                                                },
+                                              );
+
+                                              if (!res.ok) {
+                                                let errorResponse;
+                                                try {
+                                                  errorResponse =
+                                                    await res.json();
+                                                } catch (jsonError) {
+                                                  console.error(
+                                                    "Failed to parse retry error response as JSON:",
+                                                    jsonError,
+                                                  );
+                                                  console.error(
+                                                    "Retry response status:",
+                                                    res.status,
+                                                  );
+                                                  console.error(
+                                                    "Retry response statusText:",
+                                                    res.statusText,
+                                                  );
+                                                  errorResponse = {
+                                                    error: `HTTP ${res.status}: ${res.statusText}`,
+                                                  };
+                                                }
+                                                console.error(
+                                                  "Retry error response:",
+                                                  errorResponse,
+                                                );
+                                                throw new Error(
+                                                  errorResponse.error ||
+                                                    `HTTP ${res.status}: ${res.statusText}`,
+                                                );
+                                              }
+
+                                              const result = await res.json();
+
+                                              // Remove the error message from chat
+                                              setChatHistory((prev) =>
+                                                prev.filter(
+                                                  (msg) =>
+                                                    msg.id !== message.id,
+                                                ),
+                                              );
+
+                                              // Handle successful retry using the same logic as main flow
+                                              await handleGenerationSuccess(
+                                                result,
+                                              );
+                                            } catch (retryError) {
+                                              console.error(
+                                                "Retry failed:",
+                                                retryError,
+                                              );
+                                              // Update the existing error message instead of adding a new one
+                                              setChatHistory((prev) =>
+                                                prev.map((msg) =>
+                                                  msg.id === message.id
+                                                    ? {
+                                                        ...msg,
+                                                        content: `Retry failed: ${retryError instanceof Error ? retryError.message : "Unknown error"}`,
+                                                      }
+                                                    : msg,
+                                                ),
+                                              );
+                                            } finally {
+                                              setIsLoading(false);
+                                            }
+                                          }
+                                        }}
+                                        disabled={isLoading}
+                                        size="sm"
+                                        className="h-7 px-3 text-xs"
+                                      >
+                                        {isLoading ? (
+                                          <>
+                                            <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-current mr-1"></div>
+                                            Retrying...
+                                          </>
+                                        ) : (
+                                          <>
+                                            <RotateCcw className="h-3 w-3 mr-1" />
+                                            Retry
+                                          </>
+                                        )}
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <MarkdownRenderer
+                                    content={contentForRender}
+                                  />
+                                )}
                               </div>
                             )}
                           </div>
