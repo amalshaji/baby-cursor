@@ -37,7 +37,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Image from "next/image";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+} from "react";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
@@ -136,7 +142,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   ]);
   const [folderTree, setFolderTree] = useState<FolderTreeItem[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
-    new Set()
+    new Set(),
   );
   const [discoveredDirectories, setDiscoveredDirectories] = useState<
     Set<string>
@@ -179,8 +185,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   >([]);
 
   // Helpers for per-file pending edits
-  const getPendingForPath = (path?: string | null) =>
-    path ? pendingFileEdits.find((p) => p.path === path) : undefined;
+  const getPendingForPath = useCallback(
+    (path?: string | null) =>
+      path ? pendingFileEdits.find((p) => p.path === path) : undefined,
+    [pendingFileEdits],
+  );
 
   const setPendingForPath = (
     path: string,
@@ -190,7 +199,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       diffBase?: string | null;
       pendingBatchId?: string | null;
       prevExisted?: boolean;
-    }
+    },
   ) => {
     setPendingFileEdits((prev) => {
       const existing = prev.find((p) => p.path === path);
@@ -207,7 +216,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
   // Multi-file pending updates and batch id for grouping LLM updates
   const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
-    []
+    [],
   );
   const [pendingFileUpdatesBatchId, setPendingFileUpdatesBatchId] = useState<
     string | null
@@ -267,7 +276,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const openConfirm = (
     title: string,
     description: string,
-    onConfirm: () => void
+    onConfirm: () => void,
   ) => {
     let handled = false;
     const once = () => {
@@ -343,7 +352,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   // Utility function to build folder tree from files and discovered directories
   const buildFolderTree = (
     fileList: File[],
-    directories: Set<string>
+    directories: Set<string>,
   ): FolderTreeItem[] => {
     const tree: FolderTreeItem[] = [];
     const pathMap = new Map<string, FolderTreeItem>();
@@ -427,12 +436,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setFolderTree(tree);
     try {
       window.dispatchEvent(
-        new CustomEvent("app:folder-tree", { detail: { items: tree } })
+        new CustomEvent("app:folder-tree", { detail: { items: tree } }),
       );
       const active = files.find((f) => f.isActive);
       if (active) {
         window.dispatchEvent(
-          new CustomEvent("app:active-file", { detail: { path: active.path } })
+          new CustomEvent("app:active-file", { detail: { path: active.path } }),
         );
       }
     } catch {
@@ -511,7 +520,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const createNewFolder = async () => {
     const folderPath = prompt(
-      "Enter folder path (e.g., 'src' or 'src/components'):"
+      "Enter folder path (e.g., 'src' or 'src/components'):",
     );
     if (!folderPath) return;
     const normalizedPath = folderPath.startsWith("/")
@@ -700,8 +709,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setIsResizingTerminal(true);
   };
 
-  // Get current active file
-  const activeFile = files.find((f) => f.isActive) || files[0];
+  // Memoize active file to prevent unnecessary re-renders
+  const activeFile = useMemo(() => {
+    return files.find((f) => f.isActive) || files[0];
+  }, [files]);
+
+  // Memoize dirty paths to prevent unnecessary re-renders
+  const dirtyPaths = useMemo(() => {
+    return new Set(pendingFileEdits.map((p) => p.path));
+  }, [pendingFileEdits]);
 
   // Sync state management
   const syncingFromWebContainer = useRef(false);
@@ -747,7 +763,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               // Directory might already exist, ignore error
               console.debug(
                 `Directory ${dirPath} might already exist:`,
-                createErr
+                createErr,
               );
             }
           }
@@ -756,7 +772,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
         console.log(
           "📝 Synced to WebContainer:",
-          filesToSync.map((f) => f.path)
+          filesToSync.map((f) => f.path),
         );
       }
     } catch (syncErr) {
@@ -789,7 +805,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     dirPath: string = "/",
     files: File[],
     existingFiles: File[],
-    directories: Set<string>
+    directories: Set<string>,
   ): Promise<File[]> => {
     try {
       const entries = await listDirectory(dirPath);
@@ -839,18 +855,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 err.message.includes("no such file")
               ) {
                 console.debug(
-                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`
+                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`,
                 );
                 continue;
               }
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err.message
+                err.message,
               );
             } else {
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err
+                err,
               );
             }
             // Try to preserve existing file if it exists
@@ -867,7 +883,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             fullPath,
             files,
             existingFiles,
-            directories
+            directories,
           );
         }
       }
@@ -886,13 +902,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
     if (timeSinceUserInteraction < 2000) {
       console.debug(
-        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`
+        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`,
       );
       return;
     }
 
     console.log(
-      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`
+      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`,
     );
     syncingFromWebContainer.current = true;
     try {
@@ -908,7 +924,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         "/",
         newFiles,
         currentFiles,
-        newDirectories
+        newDirectories,
       );
 
       // Update discovered directories
@@ -920,7 +936,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (!hasActiveFile && newFiles.length > 0 && currentActiveFilePath) {
         // Try to restore previously active file if it still exists
         const previousActive = newFiles.find(
-          (f) => f.path === currentActiveFilePath
+          (f) => f.path === currentActiveFilePath,
         );
         if (previousActive) {
           previousActive.isActive = true;
@@ -963,7 +979,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         currentFiles.some((existingFile) => {
           // Check if any existing file was deleted
           return !newFiles.some(
-            (newFile) => newFile.path === existingFile.path
+            (newFile) => newFile.path === existingFile.path,
           );
         });
 
@@ -988,7 +1004,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             Date.now() - userInteractionRef.current;
           if (timeSinceUserInteraction < 1000) {
             const fileToRestore = newFiles.find(
-              (f) => f.path === activeBeforeSync
+              (f) => f.path === activeBeforeSync,
             );
             if (fileToRestore) {
               newFiles.forEach((f) => (f.isActive = f === fileToRestore));
@@ -1049,7 +1065,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             });
             if (toDelete.length > 0) {
               await Promise.all(
-                toDelete.map((df) => deleteFileInProject(projectId, df.path))
+                toDelete.map((df) => deleteFileInProject(projectId, df.path)),
               ).catch(() => undefined);
             }
           }
@@ -1114,7 +1130,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     if (!serverUrl) return;
     const iframe = document.querySelector(
-      'iframe[title="Server Preview"]'
+      'iframe[title="Server Preview"]',
     ) as HTMLIFrameElement | null;
     if (iframe) {
       iframe.src = iframe.src;
@@ -1161,7 +1177,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const rec = await getProjectById(projectId);
       if (!cancelled) {
         setActiveProjectMeta(
-          rec ? { name: rec.name, description: rec.description } : null
+          rec ? { name: rec.name, description: rec.description } : null,
         );
       }
     })();
@@ -1203,7 +1219,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const filesToWrite = filterOutIgnoredPaths(
           dbFiles
             .filter((f) => !isIgnoredPath(f.path))
-            .map((f) => ({ path: f.path, content: f.content }))
+            .map((f) => ({ path: f.path, content: f.content })),
         );
         // Avoid writing any file whose path is a parent of other files (e.g., '/src' vs '/src/App.tsx').
         // Additionally, coerce any folder marker files like '/src' (with empty content) into directories.
@@ -1299,7 +1315,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         status: "rejected",
                       },
                     }
-                  : a
+                  : a,
               ),
             };
           }
@@ -1338,7 +1354,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     localStorage.setItem(
       "baby-cursor-left-sidebar-width",
-      leftSidebarWidth.toString()
+      leftSidebarWidth.toString(),
     );
   }, [leftSidebarWidth]);
 
@@ -1355,7 +1371,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           // Get all messages to find which ones are after the rollback point
           const allMessages = await getMessagesSince(projectId, null);
           const rollbackIndex = allMessages.findIndex(
-            (m) => m.id === messageId
+            (m) => m.id === messageId,
           );
 
           if (rollbackIndex === -1) {
@@ -1388,7 +1404,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Rollback Debug - Messages to remove:",
-            messagesToRemove.length
+            messagesToRemove.length,
           );
           console.log(
             "🔄 Rollback Debug - Messages to remove:",
@@ -1396,7 +1412,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               id: m.id,
               type: m.assistantType,
               activities: m.activities?.length || 0,
-            }))
+            })),
           );
 
           // Find all file activities that will be removed and need to be reverted
@@ -1432,7 +1448,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     "🔄 Found file edit activity to revert (any status):",
                     filePath,
                     "status:",
-                    activity.data?.status
+                    activity.data?.status,
                   );
                   filePathsToRevert.add(filePath);
                 }
@@ -1446,7 +1462,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             files.map((f) => ({
               path: f.path,
               hasLastAccepted: f.lastAcceptedContent !== undefined,
-            }))
+            })),
           );
 
           // Also check for any pending file edits that belong to batches being rolled back
@@ -1459,13 +1475,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 (msg) =>
                   msg.assistantType === "activity" &&
                   msg.activities?.some((a) =>
-                    a.id.includes(pending.pendingBatchId || "")
-                  )
+                    a.id.includes(pending.pendingBatchId || ""),
+                  ),
               );
               if (batchBelongsToRemovedMessage) {
                 console.log(
                   "🔄 Found pending file in removed batch:",
-                  pending.path
+                  pending.path,
                 );
                 currentPendingPaths.add(pending.path);
               }
@@ -1485,7 +1501,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               file.content !== file.lastAcceptedContent
             ) {
               console.log(
-                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`
+                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`,
               );
               filePathsToRevert.add(file.path);
             }
@@ -1493,14 +1509,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Total files to revert:",
-            Array.from(filePathsToRevert)
+            Array.from(filePathsToRevert),
           );
 
           // For each file that needs to be reverted, restore to lastAcceptedContent or diffBase
           for (const filePath of filePathsToRevert) {
             const currentFile = files.find((f) => f.path === filePath);
             const pendingEntry = pendingFileEdits.find(
-              (p) => p.path === filePath
+              (p) => p.path === filePath,
             );
 
             console.log(`🔄 Processing file ${filePath}:`, {
@@ -1529,7 +1545,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 // File was newly created, mark for deletion
                 revertContent = "";
                 console.log(
-                  `🔄 Marking ${filePath} for deletion (newly created)`
+                  `🔄 Marking ${filePath} for deletion (newly created)`,
                 );
               }
 
@@ -1542,7 +1558,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               ) {
                 fileContentsToRevert.set(filePath, pendingEntry.diffBase);
                 console.log(
-                  `🔄 Reverting pending-only ${filePath} to diffBase`
+                  `🔄 Reverting pending-only ${filePath} to diffBase`,
                 );
               } else {
                 // New file being created, mark for deletion
@@ -1559,8 +1575,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 path,
                 contentLength: content.length,
                 isDelete: content === "",
-              })
-            )
+              }),
+            ),
           );
 
           // Find the user message that triggered this response (should be the first message in messagesToRemove)
@@ -1571,7 +1587,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               type: m.type,
               content: m.content?.substring(0, 50) + "...",
               assistantType: m.assistantType,
-            }))
+            })),
           );
 
           console.log(
@@ -1582,14 +1598,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   content:
                     userMessageToRestore.content?.substring(0, 100) + "...",
                 }
-              : "None found"
+              : "None found",
           );
 
           // Find the message before the user message to use as truncation point
           let truncateAfterMessageId: string | null = null;
           if (userMessageToRestore) {
             const userMessageIndex = allMessages.findIndex(
-              (m) => m.id === userMessageToRestore.id
+              (m) => m.id === userMessageToRestore.id,
             );
             if (userMessageIndex > 0) {
               // Use the message before the user message as truncation point
@@ -1600,7 +1616,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Truncating after message ID:",
-            truncateAfterMessageId
+            truncateAfterMessageId,
           );
 
           // Truncate messages (this will remove the user message and all responses after it)
@@ -1614,7 +1630,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           if (userMessageToRestore && userMessageToRestore.content) {
             console.log(
               "🔄 Restoring user message to instruction input:",
-              userMessageToRestore.content
+              userMessageToRestore.content,
             );
             setInstruction(userMessageToRestore.content);
           } else {
@@ -1656,7 +1672,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     fileContentsToRevert.has(f.path) &&
                     fileContentsToRevert.get(f.path) === ""
                   );
-                })
+                }),
             );
 
             // Update WebContainer and database
@@ -1677,7 +1693,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 } else {
                   // Restore the file content
                   console.log(
-                    `🔄 Restoring file: ${filePath} (${content.length} chars)`
+                    `🔄 Restoring file: ${filePath} (${content.length} chars)`,
                   );
                   if (webcontainer && isReady) {
                     await writeFile(filePath, content);
@@ -1699,7 +1715,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         } catch (e) {
           console.error("Failed to rollback messages:", e);
         }
-      }
+      },
     );
   };
 
@@ -1718,11 +1734,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               activities: msg.activities.map((a) =>
                 a.type === "commands"
                   ? { ...a, data: { ...a.data, status: "accepted" } }
-                  : a
+                  : a,
               ),
             }
-          : msg
-      )
+          : msg,
+      ),
     );
 
     try {
@@ -1736,14 +1752,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         onStepStart: (i, cmd) => {
           console.log(`Running command ${i + 1}/${commands.length}:`, cmd);
           setCommandStatuses((prev) =>
-            prev.map((s, idx) => (idx === i ? "running" : s))
+            prev.map((s, idx) => (idx === i ? "running" : s)),
           );
         },
         onStepComplete: (i, _cmd, exitCode) => {
           setCommandStatuses((prev) =>
             prev.map((s, idx) =>
-              idx === i ? (exitCode === 0 ? "done" : "error") : s
-            )
+              idx === i ? (exitCode === 0 ? "done" : "error") : s,
+            ),
           );
         },
         onChunk: (data) => {
@@ -1798,23 +1814,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setShowTerminal(true);
         // mark as running
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "running" : s))
+          prev.map((s, idx) => (idx === index ? "running" : s)),
         );
         const cmd = suggestedCommands[index].command;
         const code = await runCommandAndWait(cmd);
         setCommandStatuses((prev) =>
           prev.map((s, idx) =>
-            idx === index ? (code === 0 ? "done" : "error") : s
-          )
+            idx === index ? (code === 0 ? "done" : "error") : s,
+          ),
         );
       } catch (e) {
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "error" : s))
+          prev.map((s, idx) => (idx === index ? "error" : s)),
         );
         console.error("Failed to run command:", e);
       }
     },
-    [suggestedCommands, webcontainer, isReady, runCommandAndWait]
+    [suggestedCommands, webcontainer, isReady, runCommandAndWait],
   );
 
   useEffect(() => {
@@ -1846,11 +1862,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               activities: msg.activities.map((a) =>
                 a.type === "commands" && a.data?.status === "pending"
                   ? { ...a, data: { ...a.data, status: "rejected" } }
-                  : a
+                  : a,
               ),
             }
-          : msg
-      )
+          : msg,
+      ),
     );
     setSuggestedCommands([]);
     setCommandStatuses([]);
@@ -1951,8 +1967,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           });
           setFiles((prev) =>
             prev.map((f) =>
-              f.id === activeFile.id ? { ...f, content: code } : f
-            )
+              f.id === activeFile.id ? { ...f, content: code } : f,
+            ),
           );
           // Immediately persist the single-file generation to disk and DB
           (async () => {
@@ -1979,7 +1995,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             } catch (e) {
               console.error(
                 "Failed to persist generated single-file content:",
-                e
+                e,
               );
             }
           })();
@@ -2063,7 +2079,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           // keep lastAcceptedContent as-is (previous accepted state)
                           timestamp: new Date(),
                         }
-                      : f
+                      : f,
                   );
                 }
 
@@ -2085,7 +2101,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               console.error(
                 "Failed to write LLM file update to disk:",
                 fu.path,
-                e
+                e,
               );
             }
           })();
@@ -2129,7 +2145,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
 
       setSuggestedCommands(
-        type === "generation" || type === "execution" ? commands || [] : []
+        type === "generation" || type === "execution" ? commands || [] : [],
       );
       if ((type === "generation" || type === "execution") && explanation) {
         setPendingSummary(explanation);
@@ -2242,7 +2258,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         f.content,
                       timestamp: new Date(),
                     }
-                  : f
+                  : f,
               );
             }
             const name = path.split("/").pop() || "untitled";
@@ -2277,11 +2293,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 activities: msg.activities.map((a) =>
                   a.type === "file_edit"
                     ? { ...a, data: { ...a.data, status: "completed" } }
-                    : a
+                    : a,
                 ),
               }
-            : msg
-        )
+            : msg,
+        ),
       );
 
       // Clear pending file updates and batch id
@@ -2304,8 +2320,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         prev.map((f) =>
           f.id === activeFile.id
             ? { ...f, lastAcceptedContent: accepted, content: accepted }
-            : f
-        )
+            : f,
+        ),
       );
       // Persist to disk/DB too (mirror behavior of batch accept)
       (async () => {
@@ -2348,8 +2364,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         currentActive.content;
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === currentActive.id ? { ...f, content: target } : f
-        )
+          f.id === currentActive.id ? { ...f, content: target } : f,
+        ),
       );
       clearPendingForPath(activeFile?.path);
     }
@@ -2365,11 +2381,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 activities: msg.activities.map((a) =>
                   a.type === "file_edit"
                     ? { ...a, data: { ...a.data, status: "rejected" } }
-                    : a
+                    : a,
                 ),
               }
-            : msg
-        )
+            : msg,
+        ),
       );
       // Collect all paths belonging to the batch (from pendingFileUpdates and pendingFileEdits)
       const batchId = pendingFileUpdatesBatchId;
@@ -2409,8 +2425,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           prev.map((f) =>
             f.path === path
               ? { ...f, content: restoreContent, timestamp: new Date() }
-              : f
-          )
+              : f,
+          ),
         );
 
         clearPendingForPath(path);
@@ -2428,11 +2444,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 activities: msg.activities.map((a) =>
                   a.type === "file_edit"
                     ? { ...a, data: { ...a.data, status: "rejected" } }
-                    : a
+                    : a,
                 ),
               }
-            : msg
-        )
+            : msg,
+        ),
       );
       setPendingFileUpdates([]);
     }
@@ -2446,8 +2462,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (pending && pending.pendingCode && activeFile) {
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f
-        )
+          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f,
+        ),
       );
     }
     // Clear per-file pending edits and pending file updates
@@ -2495,8 +2511,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 lastAcceptedContent: pending.pendingInlineCode!,
                 content: pending.pendingInlineCode!,
               }
-            : f
-        )
+            : f,
+        ),
       );
       // Clear inline pending for this file
       setPendingForPath(activeFile!.path, { pendingInlineCode: null });
@@ -2510,7 +2526,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleInlineEdit = async (
     selectedText: string,
-    instruction: string
+    instruction: string,
   ): Promise<string | null> => {
     // Validate inputs
     if (!instruction.trim()) {
@@ -2601,13 +2617,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 prev.map((f) =>
                   f.path === normPath
                     ? { ...f, content: code, timestamp: new Date() }
-                    : f
-                )
+                    : f,
+                ),
               );
             } catch (e) {
               console.error(
                 "Failed to persist inline single-file generation:",
-                e
+                e,
               );
             }
           })();
@@ -2668,7 +2684,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           content: fu.content ?? "",
                           timestamp: new Date(),
                         }
-                      : f
+                      : f,
                   );
                 }
                 const name = normPath.split("/").pop() || "untitled";
@@ -2689,7 +2705,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               console.error(
                 "Failed to write inline LLM file update to disk:",
                 fu.path,
-                e
+                e,
               );
             }
           })();
@@ -2764,7 +2780,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       instructionRef.current.focus();
       instructionRef.current.setSelectionRange(
         newInstruction.length,
-        newInstruction.length
+        newInstruction.length,
       );
     }
   };
@@ -2816,8 +2832,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (webcontainer && isReady) {
         await runCommandAndWait(
           `bash -lc "printf %s ${JSON.stringify(
-            defaultContent
-          )} > ${JSON.stringify(fullPath)}"`
+            defaultContent,
+          )} > ${JSON.stringify(fullPath)}"`,
         );
       }
       if (projectId) {
@@ -2850,7 +2866,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const deleteFile = async (filePathOrId: string) => {
     console.log("deleteFile", filePathOrId);
     const willDelete = files.some(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
+      (f) => f.id === filePathOrId || f.path === filePathOrId,
     );
     const remaining = willDelete ? files.length - 1 : files.length;
     if (remaining < 1) {
@@ -2860,7 +2876,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     console.log("files", files);
     const fileToDelete = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
+      (f) => f.id === filePathOrId || f.path === filePathOrId,
     );
     console.log("fileToDelete", fileToDelete);
     if (!fileToDelete) return;
@@ -2882,7 +2898,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           }
           setFiles((prev) => {
             const filtered = prev.filter(
-              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path
+              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path,
             );
             if (fileToDelete.isActive && filtered.length > 0) {
               filtered[0].isActive = true;
@@ -2893,13 +2909,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           console.error("Failed to delete file:", err);
           toast.error("Failed to delete file from filesystem");
         }
-      }
+      },
     );
   };
 
   const deleteFolder = async (folderPath: string) => {
     const filesInFolder = files.filter(
-      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath
+      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath,
     );
 
     if (filesInFolder.length === 0) {
@@ -2917,9 +2933,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 files
                   .filter(
                     (f) =>
-                      f.path.startsWith(folderPrefix) || f.path === folderPath
+                      f.path.startsWith(folderPrefix) || f.path === folderPath,
                   )
-                  .map((f) => deleteFileInProject(projectId, f.path))
+                  .map((f) => deleteFileInProject(projectId, f.path)),
               );
             } catch (err) {
               console.error("Failed to delete files in folder:", err);
@@ -2949,15 +2965,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               try {
                 await Promise.all(
                   filesInFolder.map((f) =>
-                    deleteFileInProject(projectId, f.path)
-                  )
+                    deleteFileInProject(projectId, f.path),
+                  ),
                 );
               } catch {}
             }
             setFiles((prev) => {
               const filtered = prev.filter(
                 (f) =>
-                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath
+                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath,
               );
               const deletedActiveFile = filesInFolder.some((f) => f.isActive);
               if (deletedActiveFile && filtered.length > 0) {
@@ -2974,12 +2990,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             console.error("Failed to delete folder:", err);
             toast.error("Failed to delete folder");
           }
-        }
+        },
       );
     }
   };
 
-  const selectFile = (filePathOrId: string) => {
+  // Debounce file selection to prevent performance issues with rapid switching
+  const fileSelectionTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const selectFile = useCallback((filePathOrId: string) => {
     console.log("🎯 User selecting file:", filePathOrId);
 
     // Mark user interaction to prevent sync interference
@@ -2988,20 +3007,47 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Log for debugging
     console.log(
       "🛡️ User interaction timestamp set:",
-      userInteractionRef.current
+      userInteractionRef.current,
     );
 
-    setFiles((prev) =>
-      prev.map((f) => ({
-        ...f,
-        isActive: f.id === filePathOrId || f.path === filePathOrId,
-      }))
-    );
-  };
+    // Clear previous timeout
+    if (fileSelectionTimeoutRef.current) {
+      clearTimeout(fileSelectionTimeoutRef.current);
+    }
+
+    // Debounce the actual file selection to prevent rapid switching issues
+    fileSelectionTimeoutRef.current = setTimeout(() => {
+      setFiles((prev) => {
+        // Only update if selection actually changed to prevent unnecessary re-renders
+        const currentActiveFile = prev.find((f) => f.isActive);
+        const targetFile = prev.find(
+          (f) => f.id === filePathOrId || f.path === filePathOrId,
+        );
+
+        if (currentActiveFile === targetFile) {
+          return prev; // No change needed
+        }
+
+        return prev.map((f) => ({
+          ...f,
+          isActive: f.id === filePathOrId || f.path === filePathOrId,
+        }));
+      });
+    }, 50); // 50ms debounce - responsive but prevents rapid switching
+  }, []);
+
+  // Cleanup file selection timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (fileSelectionTimeoutRef.current) {
+        clearTimeout(fileSelectionTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const renameFile = (filePathOrId: string) => {
     const file = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
+      (f) => f.id === filePathOrId || f.path === filePathOrId,
     );
     if (!file) return;
 
@@ -3013,8 +3059,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       prev.map((f) =>
         f.id === filePathOrId || f.path === filePathOrId
           ? { ...f, name: newName, language }
-          : f
-      )
+          : f,
+      ),
     );
   };
 
@@ -3028,7 +3074,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     // Update local state immediately for responsive UI
     const updatedFiles = files.map((f) =>
-      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f
+      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f,
     );
     setFiles(updatedFiles);
 
@@ -3181,7 +3227,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               deleteFolder={deleteFolder}
               deleteFile={deleteFile}
               renameFile={renameFile}
-              dirtyPaths={new Set(pendingFileEdits.map((p) => p.path))}
+              dirtyPaths={dirtyPaths}
             />
           </div>
         </div>
@@ -3281,15 +3327,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     error
                       ? `Error: ${error}`
                       : isReady
-                      ? "WebContainer runtime is ready"
-                      : "Initializing WebContainer runtime..."
+                        ? "WebContainer runtime is ready"
+                        : "Initializing WebContainer runtime..."
                   }
                 >
                   {isReady
                     ? "Runtime Ready"
                     : error
-                    ? "Runtime Error"
-                    : "Starting Runtime..."}
+                      ? "Runtime Error"
+                      : "Starting Runtime..."}
                 </span>
               </div>
 
@@ -3298,7 +3344,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 onClick={() => {
                   console.log(
                     "Terminal button clicked, current state:",
-                    showTerminal
+                    showTerminal,
                   );
                   setShowTerminal(!showTerminal);
                 }}
@@ -3623,7 +3669,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                           {activity.data.commands.map(
                                             (
                                               cmd: SuggestedCommand,
-                                              cmdIdx: number
+                                              cmdIdx: number,
                                             ) => (
                                               <div
                                                 key={cmdIdx}
@@ -3638,7 +3684,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                               >
                                                 {cmd.command}
                                               </div>
-                                            )
+                                            ),
                                           )}
                                         </div>
                                         <div className="flex gap-2">
@@ -3646,7 +3692,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                             onClick={() => {
                                               if (!isReady) {
                                                 setShouldRunCommandsWhenReady(
-                                                  true
+                                                  true,
                                                 );
                                                 setShowTerminal(true);
                                                 // Show summary immediately when queueing commands
@@ -3666,8 +3712,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                             {isExecutingCommands
                                               ? "Running…"
                                               : isReady
-                                              ? "Accept & Run"
-                                              : "Accept & Queue"}
+                                                ? "Accept & Run"
+                                                : "Accept & Queue"}
                                           </Button>
                                           <Button
                                             onClick={() => {
@@ -3691,11 +3737,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                                                         "rejected",
                                                                     },
                                                                   }
-                                                                : a
+                                                                : a,
                                                           ),
                                                       }
-                                                    : msg
-                                                )
+                                                    : msg,
+                                                ),
                                               );
                                               // Don't clear commands on skip - they remain available
                                               // Show pending summary after commands are skipped
@@ -3810,8 +3856,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             {isExecutingCommands
                               ? "Running…"
                               : isReady
-                              ? "Accept & Run"
-                              : "Accept & Queue"}
+                                ? "Accept & Run"
+                                : "Accept & Queue"}
                           </Button>
                         </div>
                       </div>
@@ -3923,7 +3969,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       // Also add any files from pendingFileEdits with the same batch ID
                       // (in case some files were added later or modified)
                       const batchFiles = pendingFileEdits.filter(
-                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId
+                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId,
                       );
                       batchFiles.forEach((f) => allBatchFiles.add(f.path));
 
@@ -4235,7 +4281,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   tooltip="Refresh preview"
                   onClick={() => {
                     const iframe = document.querySelector(
-                      'iframe[title="Preview"]'
+                      'iframe[title="Preview"]',
                     ) as HTMLIFrameElement | null;
                     if (iframe) iframe.src = iframe.src;
                   }}
