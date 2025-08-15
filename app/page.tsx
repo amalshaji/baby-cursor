@@ -140,11 +140,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [discoveredDirectories, setDiscoveredDirectories] = useState<
     Set<string>
   >(new Set());
-  const [pendingCode, setPendingCode] = useState<string | null>(null);
-  const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
-    []
-  );
-  const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-left-sidebar-width");
@@ -170,10 +165,54 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [terminalHeight, setTerminalHeight] = useState(200);
   const [isResizingTerminal, setIsResizingTerminal] = useState(false);
   const [responseType, setResponseType] = useState<string>("explanation");
-  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(
-    null
+  // Pending edits per-file (allows multi-file pending diffs that persist across navigation)
+  const [pendingFileEdits, setPendingFileEdits] = useState<
+    Array<{
+      path: string;
+      pendingCode?: string | null;
+      pendingInlineCode?: string | null;
+      diffBase?: string | null;
+      pendingBatchId?: string | null;
+      prevExisted?: boolean;
+    }>
+  >([]);
+
+  // Helpers for per-file pending edits
+  const getPendingForPath = (path?: string | null) =>
+    path ? pendingFileEdits.find((p) => p.path === path) : undefined;
+
+  const setPendingForPath = (
+    path: string,
+    patch: {
+      pendingCode?: string | null;
+      pendingInlineCode?: string | null;
+      diffBase?: string | null;
+      pendingBatchId?: string | null;
+      prevExisted?: boolean;
+    }
+  ) => {
+    setPendingFileEdits((prev) => {
+      const existing = prev.find((p) => p.path === path);
+      if (existing) {
+        return prev.map((p) => (p.path === path ? { ...p, ...patch } : p));
+      }
+      return [...prev, { path, ...patch }];
+    });
+  };
+
+  const clearPendingForPath = (path?: string | null) => {
+    if (!path) return;
+    setPendingFileEdits((prev) => prev.filter((p) => p.path !== path));
+  };
+  // Multi-file pending updates and batch id for grouping LLM updates
+  const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
+    []
   );
-  const [diffBaseContent, setDiffBaseContent] = useState<string | null>(null);
+  const [pendingFileUpdatesBatchId, setPendingFileUpdatesBatchId] = useState<
+    string | null
+  >(null);
+  // UI: show/hide left file explorer pane
+  const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
@@ -1141,10 +1180,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         // Reset UI state
         setFiles([]);
         setDiscoveredDirectories(new Set());
-        setPendingCode(null);
+        setPendingFileEdits([]);
         setPendingFileUpdates([]);
-        setPendingInlineCode(null);
-        setDiffBaseContent(null);
         setSuggestedCommands([]);
         setResponse("");
         clearTerminalOutput();
@@ -1316,7 +1353,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           await truncateMessagesAfter(projectId, messageId);
           const msgs = await getMessagesSince(projectId, null);
           setChatHistory(msgs);
-          setPendingCode(null);
+          setPendingFileEdits([]);
           setPendingFileUpdates([]);
           setPendingSummary(null);
           setResponse("");
@@ -1416,13 +1453,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const runSingleCommand = React.useCallback(
     async (index: number) => {
       if (!suggestedCommands[index]) return;
+      // If runtime not ready, queue this command to run when ready
       if (!webcontainer || !isReady) {
         setQueuedSingleCommandIndex(index);
-        setShowTerminal(true);
+        setShouldRunCommandsWhenReady(true);
         return;
       }
+
       try {
         setShowTerminal(true);
+        // mark as running
         setCommandStatuses((prev) =>
           prev.map((s, idx) => (idx === index ? "running" : s))
         );
@@ -1485,7 +1525,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setIsExecutingCommands(false);
 
     // Get source code (can be empty for new code generation)
-    const sourceCodeToSend = pendingCode || activeFile?.content || "";
+    const sourceCodeToSend =
+      getPendingForPath(activeFile?.path)?.pendingCode ??
+      activeFile?.content ??
+      "";
 
     // No checkpoints; messages are persisted incrementally
 
@@ -1565,17 +1608,50 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const generatedThisResponse = type === "generation" && !!code;
       if (generatedThisResponse && code) {
         setResponseType(type);
-        setPendingCode(code);
         if (activeFile) {
-          setDiffBaseContent(activeFile.content);
+          setPendingForPath(activeFile.path, {
+            pendingCode: code,
+            diffBase: activeFile.content,
+            // mark whether this path existed before so reject can delete it if necessary
+            prevExisted: true,
+          });
           setFiles((prev) =>
             prev.map((f) =>
               f.id === activeFile.id ? { ...f, content: code } : f
             )
           );
+          // Immediately persist the single-file generation to disk and DB
+          (async () => {
+            try {
+              const normPath = activeFile.path;
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+
+              if (webcontainer && isReady) {
+                await writeFile(activeFile.path, code);
+              }
+              if (projectId) {
+                try {
+                  await saveFile(projectId, activeFile.path, code);
+                } catch {}
+              }
+            } catch (e) {
+              console.error(
+                "Failed to persist generated single-file content:",
+                e
+              );
+            }
+          })();
         }
       } else if (type === "explanation" || type === "unsupported") {
-        setPendingCode(null);
+        // clear only the pending file updates collection
         setPendingFileUpdates([]);
         setSuggestedCommands([]);
         setCanShowCommands(false);
@@ -1594,13 +1670,97 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
 
       if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
+        // Generate a stable batch id for this set of file updates so Accept/Reject
+        // can operate on the whole batch as a unit.
+        const batchId = `batch-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
         setPendingFileUpdates(filesUpdates);
+        setPendingFileUpdatesBatchId(batchId);
+        // For each file update, create a per-file pending entry so the diff/dirty
+        // indicator is present when the user navigates to that file.
+        for (const fu of filesUpdates) {
+          const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          const existingFile = files.find((f) => f.path === normPath);
+
+          // Register pending entry (keeps diffBase for potential rollback)
+          setPendingForPath(normPath, {
+            pendingCode: fu.content ?? "",
+            diffBase: existingFile?.content ?? "",
+            pendingBatchId: batchId,
+            // mark whether this path existed before so reject can delete it if necessary
+            prevExisted: existingFile != null,
+          });
+
+          // Immediately write the LLM-updated content to the WebContainer and project DB
+          (async () => {
+            try {
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+
+              if (webcontainer && isReady) {
+                await writeFile(normPath, fu.content ?? "");
+              }
+
+              if (projectId) {
+                try {
+                  await saveFile(projectId, normPath, fu.content ?? "");
+                } catch {}
+              }
+
+              // Update local UI files list to reflect LLM content immediately.
+              // Preserve lastAcceptedContent so Accept/Reject semantics still work.
+              setFiles((prev) => {
+                const existing = prev.find((f) => f.path === normPath);
+                if (existing) {
+                  return prev.map((f) =>
+                    f.path === normPath
+                      ? {
+                          ...f,
+                          content: fu.content ?? "",
+                          // keep lastAcceptedContent as-is (previous accepted state)
+                          timestamp: new Date(),
+                        }
+                      : f
+                  );
+                }
+
+                const name = normPath.split("/").pop() || "untitled";
+                const language = getLanguageFromFileName(name);
+                const newFile: File = {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                  name,
+                  content: fu.content ?? "",
+                  language,
+                  isActive: false,
+                  timestamp: new Date(),
+                  path: normPath,
+                  lastAcceptedContent: "",
+                };
+                return [...prev, newFile];
+              });
+            } catch (e) {
+              console.error(
+                "Failed to write LLM file update to disk:",
+                fu.path,
+                e
+              );
+            }
+          })();
+        }
         setResponseType("generation");
 
         const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
           const existingFile = files.find((f) => f.path === fu.path);
           const oldContent = existingFile?.content || "";
-          const diffCount = calculateDiffCounts(oldContent, fu.content);
+          const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
           const fileName = fu.path.split("/").pop() || "untitled";
 
           return {
@@ -1682,71 +1842,89 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const handleAcceptCode = async () => {
-    if (pendingCode && activeFile) {
-      // No checkpoints; messages persisted separately
-      // Promote current content to last accepted for reliable rollback
-      setFiles((prev) =>
-        prev.map((f) =>
-          f.id === activeFile.id ? { ...f, lastAcceptedContent: f.content } : f
-        )
-      );
-      // File already contains pendingCode; just clear overlays
-      setPendingCode(null);
-      setDiffBaseContent(null);
-    }
-
-    // Handle multi-file updates
-    if (pendingFileUpdates.length > 0) {
-      // No checkpoints; messages persisted separately
-
-      // Apply all pending file updates
+    // If there's a batch pending, accept/apply the whole batch
+    if (pendingFileUpdatesBatchId) {
+      // Collect all paths that belong to the current batch from two sources:
+      // 1) pendingFileUpdates (original LLM response)
+      // 2) pendingFileEdits entries that have pendingBatchId === pendingFileUpdatesBatchId
+      const batchId = pendingFileUpdatesBatchId;
+      const paths = new Set<string>();
       for (const fu of pendingFileUpdates) {
+        const norm = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+        paths.add(norm);
+      }
+      for (const p of pendingFileEdits) {
+        if (p.pendingBatchId === batchId) paths.add(p.path);
+      }
+
+      // Apply each path: prefer pendingFileEdits content (pendingCode or pendingInlineCode), then pendingFileUpdates content
+      for (const path of Array.from(paths)) {
         try {
-          // Create directory if it doesn't exist
-          const dirParts = fu.path.split("/").slice(0, -1).filter(Boolean);
+          // Determine accepted content
+          const pendingEntry = getPendingForPath(path);
+          const fu = pendingFileUpdates.find((x) => {
+            const xp = x.path.startsWith("/") ? x.path : `/${x.path}`;
+            return xp === path;
+          });
+          const acceptedContent =
+            pendingEntry?.pendingCode ??
+            pendingEntry?.pendingInlineCode ??
+            fu?.content ??
+            "";
+
+          // Ensure directories exist then write
+          const dirParts = path.split("/").slice(0, -1).filter(Boolean);
           if (dirParts.length > 0) {
             const dirPath = "/" + dirParts.join("/");
             if (webcontainer && isReady) {
-              await createDirectory(dirPath);
+              try {
+                await createDirectory(dirPath);
+              } catch {}
             }
           }
-
-          // Write file to WebContainer
           if (webcontainer && isReady) {
-            await writeFile(fu.path, fu.content);
+            await writeFile(path, acceptedContent);
+          }
+          if (projectId) {
+            try {
+              await saveFile(projectId, path, acceptedContent);
+            } catch {}
           }
 
-          // Update files state
+          // Update local files and set lastAcceptedContent
           setFiles((prev) => {
-            const existing = prev.find((f) => f.path === fu.path);
+            const existing = prev.find((f) => f.path === path);
             if (existing) {
               return prev.map((f) =>
-                f.path === fu.path
+                f.path === path
                   ? {
                       ...f,
-                      content: fu.content,
-                      lastAcceptedContent: fu.content,
+                      content: acceptedContent,
+                      lastAcceptedContent: acceptedContent,
                       timestamp: new Date(),
                     }
                   : f
               );
             }
-            const name = fu.path.split("/").pop() || "untitled";
+            const name = path.split("/").pop() || "untitled";
             const language = getLanguageFromFileName(name);
             const newFile: File = {
               id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
               name,
-              content: fu.content,
+              content: acceptedContent,
               language,
               isActive: false,
               timestamp: new Date(),
-              path: fu.path.startsWith("/") ? fu.path : `/${fu.path}`,
-              lastAcceptedContent: fu.content,
+              path,
+              lastAcceptedContent: acceptedContent,
             };
             return [...prev, newFile];
           });
+
+          // Clear pending entry for this path
+          clearPendingForPath(path);
         } catch (e) {
-          console.error("Failed to apply file update", fu.path, e);
+          console.error("Failed to apply file update", path, e);
         }
       }
 
@@ -1766,33 +1944,79 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         )
       );
 
-      // Clear pending file updates
+      // Clear pending file updates and batch id
       setPendingFileUpdates([]);
+      setPendingFileUpdatesBatchId(null);
+      return;
+    }
+
+    // Fallback: single-file accept (active editor)
+    const pending = getPendingForPath(activeFile?.path);
+    if (
+      pending &&
+      (pending.pendingCode || pending.pendingInlineCode) &&
+      activeFile
+    ) {
+      const accepted =
+        pending.pendingCode ?? pending.pendingInlineCode ?? activeFile.content;
+      // Promote accepted content to last accepted and set current content
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === activeFile.id
+            ? { ...f, lastAcceptedContent: accepted, content: accepted }
+            : f
+        )
+      );
+      // Persist to disk/DB too (mirror behavior of batch accept)
+      (async () => {
+        try {
+          const normPath = activeFile.path;
+          const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+          if (dirParts.length > 0) {
+            const dirPath = "/" + dirParts.join("/");
+            if (webcontainer && isReady) {
+              try {
+                await createDirectory(dirPath);
+              } catch {}
+            }
+          }
+          if (webcontainer && isReady) {
+            await writeFile(activeFile.path, accepted);
+          }
+          if (projectId) {
+            try {
+              await saveFile(projectId, activeFile.path, accepted);
+            } catch {}
+          }
+        } catch (e) {
+          console.error("Failed to persist accepted single-file content:", e);
+        }
+      })();
+      // Clear pending for this file
+      clearPendingForPath(activeFile?.path);
     }
   };
 
   const handleUndoCode = () => {
     // Handle single-file revert
-    if (pendingCode) {
+    const pending = getPendingForPath(activeFile?.path);
+    if (pending && pending.pendingCode && activeFile) {
       const currentActive = activeFile;
-      if (currentActive) {
-        const target =
-          currentActive.lastAcceptedContent ??
-          diffBaseContent ??
-          currentActive.content;
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.id === currentActive.id ? { ...f, content: target } : f
-          )
-        );
-      }
-      setPendingCode(null);
-      setDiffBaseContent(null);
+      const target =
+        currentActive.lastAcceptedContent ??
+        pending.diffBase ??
+        currentActive.content;
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === currentActive.id ? { ...f, content: target } : f
+        )
+      );
+      clearPendingForPath(activeFile?.path);
     }
 
     // Handle multi-file revert
-    if (pendingFileUpdates.length > 0) {
-      // Update activity status to rejected in chat history
+    if (pendingFileUpdatesBatchId) {
+      // Reject the whole batch: update activity status to rejected
       setChatHistory((prev) =>
         prev.map((msg) =>
           msg.assistantType === "activity" && msg.activities
@@ -1807,8 +2031,69 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             : msg
         )
       );
+      // Collect all paths belonging to the batch (from pendingFileUpdates and pendingFileEdits)
+      const batchId = pendingFileUpdatesBatchId;
+      const paths = new Set<string>();
+      for (const fu of pendingFileUpdates) {
+        const norm = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+        paths.add(norm);
+      }
+      for (const p of pendingFileEdits) {
+        if (p.pendingBatchId === batchId) paths.add(p.path);
+      }
 
-      // Clear pending file updates
+      // For each path, restore previous content (diffBase or lastAcceptedContent)
+      for (const path of Array.from(paths)) {
+        const pending = getPendingForPath(path);
+        const restoreContent =
+          pending?.diffBase ??
+          files.find((f) => f.path === path)?.lastAcceptedContent ??
+          "";
+
+        (async () => {
+          try {
+            if (webcontainer && isReady) {
+              await writeFile(path, restoreContent);
+            }
+            if (projectId) {
+              try {
+                await saveFile(projectId, path, restoreContent);
+              } catch {}
+            }
+          } catch (e) {
+            console.error("Failed to restore file on reject:", path, e);
+          }
+        })();
+
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.path === path
+              ? { ...f, content: restoreContent, timestamp: new Date() }
+              : f
+          )
+        );
+
+        clearPendingForPath(path);
+      }
+
+      setPendingFileUpdates([]);
+      setPendingFileUpdatesBatchId(null);
+    } else if (pendingFileUpdates.length > 0) {
+      // Backwards compatible: if there's no batch id, just clear the collection
+      setChatHistory((prev) =>
+        prev.map((msg) =>
+          msg.assistantType === "activity" && msg.activities
+            ? {
+                ...msg,
+                activities: msg.activities.map((a) =>
+                  a.type === "file_edit"
+                    ? { ...a, data: { ...a.data, status: "rejected" } }
+                    : a
+                ),
+              }
+            : msg
+        )
+      );
       setPendingFileUpdates([]);
     }
 
@@ -1817,18 +2102,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleNewChat = async () => {
     // Accept any pending merge/diff before clearing history
-    if (pendingCode && activeFile) {
+    const pending = getPendingForPath(activeFile?.path);
+    if (pending && pending.pendingCode && activeFile) {
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === activeFile.id ? { ...f, content: pendingCode } : f
+          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f
         )
       );
     }
-    setPendingInlineCode(null);
-    setPendingCode(null);
+    // Clear per-file pending edits and pending file updates
+    setPendingFileEdits([]);
     setPendingFileUpdates([]);
     setPendingSummary(null);
-    setDiffBaseContent(null);
     setResponse("");
     setResponseType("explanation");
     setSuggestedCommands([]);
@@ -1860,24 +2145,27 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const handleAcceptInlineEdit = () => {
-    if (pendingInlineCode && activeFile) {
+    const pending = getPendingForPath(activeFile?.path);
+    if (pending && pending.pendingInlineCode && activeFile) {
       setFiles((prev) =>
         prev.map((f) =>
           f.id === activeFile.id
             ? {
                 ...f,
-                lastAcceptedContent: pendingInlineCode,
-                content: pendingInlineCode,
+                lastAcceptedContent: pending.pendingInlineCode!,
+                content: pending.pendingInlineCode!,
               }
             : f
         )
       );
-      setPendingInlineCode(null);
+      // Clear inline pending for this file
+      setPendingForPath(activeFile!.path, { pendingInlineCode: null });
     }
   };
 
   const handleRejectInlineEdit = () => {
-    setPendingInlineCode(null);
+    if (activeFile)
+      setPendingForPath(activeFile.path, { pendingInlineCode: null });
   };
 
   const handleInlineEdit = async (
@@ -1939,47 +2227,169 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       };
 
       if (type === "generation" && code) {
-        setPendingInlineCode(code);
+        // store inline pending code for the active file
+        if (activeFile)
+          setPendingForPath(activeFile.path, {
+            pendingInlineCode: code,
+            // store the previous content so inline reject can restore it
+            diffBase: activeFile.content,
+            prevExisted: true,
+          });
+        // Also persist inline single-file generation to disk so files reflect LLM change immediately
+        if (activeFile) {
+          (async () => {
+            try {
+              const normPath = activeFile.path;
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+              if (webcontainer && isReady) {
+                await writeFile(normPath, code);
+              }
+              if (projectId) {
+                try {
+                  await saveFile(projectId, normPath, code);
+                } catch {}
+              }
+              setFiles((prev) =>
+                prev.map((f) =>
+                  f.path === normPath
+                    ? { ...f, content: code, timestamp: new Date() }
+                    : f
+                )
+              );
+            } catch (e) {
+              console.error(
+                "Failed to persist inline single-file generation:",
+                e
+              );
+            }
+          })();
+        }
         return code;
       }
       if (filesUpdates && filesUpdates.length > 0) {
+        // Treat inline multi-file updates as a pending batch - do not apply immediately
+        const batchId = `batch-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
+        setPendingFileUpdates(filesUpdates);
+        setPendingFileUpdatesBatchId(batchId);
+        // Register per-file pending entries so diffs show when files are opened
         for (const fu of filesUpdates) {
-          try {
-            const dirParts = fu.path.split("/").slice(0, -1).filter(Boolean);
-            if (dirParts.length > 0) {
-              const dirPath = "/" + dirParts.join("/");
+          const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          const existingFile = files.find((f) => f.path === normPath);
+
+          // Register per-file pending entries so diffs show when files are opened
+          setPendingForPath(normPath, {
+            pendingCode: fu.content ?? "",
+            diffBase: existingFile?.content ?? "",
+            pendingBatchId: batchId,
+            // mark whether this path existed before so reject can delete it if necessary
+            prevExisted: existingFile != null,
+          });
+
+          // Immediately write the changes to disk (WebContainer + DB) so files on disk reflect the LLM update
+          (async () => {
+            try {
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+
               if (webcontainer && isReady) {
-                await createDirectory(dirPath);
+                await writeFile(normPath, fu.content ?? "");
               }
-            }
-            if (webcontainer && isReady) {
-              await writeFile(fu.path, fu.content);
-            }
-            setFiles((prev) => {
-              const existing = prev.find((f) => f.path === fu.path);
-              if (existing) {
-                return prev.map((f) =>
-                  f.path === fu.path
-                    ? { ...f, content: fu.content, timestamp: new Date() }
-                    : f
-                );
+
+              if (projectId) {
+                try {
+                  await saveFile(projectId, normPath, fu.content ?? "");
+                } catch {}
               }
-              const name = fu.path.split("/").pop() || "untitled";
-              const language = getLanguageFromFileName(name);
-              const newFile: File = {
-                id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                name,
-                content: fu.content,
-                language,
-                isActive: false,
-                timestamp: new Date(),
-                path: fu.path.startsWith("/") ? fu.path : `/${fu.path}`,
-              };
-              return [...prev, newFile];
-            });
-          } catch (e) {
-            console.error("Failed to apply file update (inline)", fu.path, e);
-          }
+
+              setFiles((prev) => {
+                const existing = prev.find((f) => f.path === normPath);
+                if (existing) {
+                  return prev.map((f) =>
+                    f.path === normPath
+                      ? {
+                          ...f,
+                          content: fu.content ?? "",
+                          timestamp: new Date(),
+                        }
+                      : f
+                  );
+                }
+                const name = normPath.split("/").pop() || "untitled";
+                const language = getLanguageFromFileName(name);
+                const newFile: File = {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                  name,
+                  content: fu.content ?? "",
+                  language,
+                  isActive: false,
+                  timestamp: new Date(),
+                  path: normPath,
+                  lastAcceptedContent: "",
+                };
+                return [...prev, newFile];
+              });
+            } catch (e) {
+              console.error(
+                "Failed to write inline LLM file update to disk:",
+                fu.path,
+                e
+              );
+            }
+          })();
+        }
+
+        // Create activity messages for these pending file edits
+        const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
+          const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          const existingFile = files.find((f) => f.path === normPath);
+          const oldContent = existingFile?.content || "";
+          const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
+          const fileName = normPath.split("/").pop() || "untitled";
+
+          return {
+            id: `file-edit-${Date.now()}-${Math.random()
+              .toString(36)
+              .slice(2)}`,
+            type: "file_edit" as const,
+            timestamp: new Date(),
+            data: {
+              type: "file_edit",
+              filePath: normPath,
+              fileName,
+              diffCount,
+              status: "pending",
+            } as FileEditActivity,
+          };
+        });
+
+        if (fileActivities.length > 0) {
+          const activityMessage: ChatMessage = {
+            id: `activity-${Date.now()}`,
+            type: "assistant",
+            content: "",
+            timestamp: new Date(),
+            assistantType: "activity",
+            activities: fileActivities,
+          };
+          setChatHistory((prev) => [...prev, activityMessage]);
+          if (projectId) await appendMessages(projectId, [activityMessage]);
         }
       }
       return null;
@@ -2247,8 +2657,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         isActive: f.id === filePathOrId || f.path === filePathOrId,
       }))
     );
-    setPendingCode(null);
-    setPendingInlineCode(null);
   };
 
   const renameFile = (filePathOrId: string) => {
@@ -2433,6 +2841,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               deleteFolder={deleteFolder}
               deleteFile={deleteFile}
               renameFile={renameFile}
+              dirtyPaths={new Set(pendingFileEdits.map((p) => p.path))}
             />
           </div>
         </div>
@@ -2567,23 +2976,33 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           {/* Code Editor */}
           <div className="flex-1">
             {activeFile ? (
-              <CodeEditor
-                ref={codeEditorRef}
-                language={activeFile.language}
-                path={activeFile.path}
-                height="100%"
-                theme={theme === "light" ? "light" : "dark"}
-                bottomPadding={terminalHeight + 48}
-                onChange={updateFileContent}
-                value={activeFile.content}
-                pendingCode={pendingCode}
-                showDiff={!!pendingCode && responseType === "generation"}
-                diffBase={diffBaseContent}
-                onInlineEdit={handleInlineEdit}
-                pendingInlineCode={pendingInlineCode}
-                onAcceptInlineEdit={handleAcceptInlineEdit}
-                onRejectInlineEdit={handleRejectInlineEdit}
-              />
+              (() => {
+                const pending = getPendingForPath(activeFile.path);
+                const editorPendingCode = pending?.pendingCode ?? null;
+                const editorPendingInline = pending?.pendingInlineCode ?? null;
+                const editorDiffBase = pending?.diffBase ?? null;
+                return (
+                  <CodeEditor
+                    ref={codeEditorRef}
+                    language={activeFile.language}
+                    path={activeFile.path}
+                    height="100%"
+                    theme={theme === "light" ? "light" : "dark"}
+                    bottomPadding={terminalHeight + 48}
+                    onChange={updateFileContent}
+                    value={activeFile.content}
+                    pendingCode={editorPendingCode}
+                    showDiff={
+                      !!editorPendingCode && responseType === "generation"
+                    }
+                    diffBase={editorDiffBase}
+                    onInlineEdit={handleInlineEdit}
+                    pendingInlineCode={editorPendingInline}
+                    onAcceptInlineEdit={handleAcceptInlineEdit}
+                    onRejectInlineEdit={handleRejectInlineEdit}
+                  />
+                );
+              })()
             ) : (
               <div className="flex items-center justify-center h-full text-gray-500">
                 No file selected
@@ -3191,7 +3610,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       </Mention.Portal>
                     </Mention.Root>
                   </div>
-                  {(pendingCode || pendingFileUpdates.length > 0) &&
+                  {(getPendingForPath(activeFile?.path)?.pendingCode != null ||
+                    pendingFileUpdates.length > 0) &&
                     responseType === "generation" && (
                       <div className="flex items-center gap-1.5">
                         <Button
