@@ -109,6 +109,7 @@ function CodeEditorInternal(
   ref: React.Ref<CodeEditorRef>,
 ) {
   const { theme: currentTheme } = useTheme();
+  const [isEditorReady, setIsEditorReady] = useState(false);
   const [internalValue, setInternalValue] = useState(defaultValue);
 
   const [inlineEdit, setInlineEdit] = useState<InlineEditState>({
@@ -152,6 +153,7 @@ function CodeEditorInternal(
     ) => {
       diffEditorRef.current = editor;
       monacoRef.current = monaco;
+      setIsEditorReady(true);
 
       // Only define themes once to avoid performance overhead
       if (!themesInitializedRef.current) {
@@ -219,6 +221,7 @@ function CodeEditorInternal(
     ) => {
       editorRef.current = editor;
       monacoRef.current = monaco;
+      setIsEditorReady(true);
 
       // Configure TS/JS defaults to support React JSX/TSX
       try {
@@ -589,6 +592,23 @@ function CodeEditorInternal(
   const diffCode =
     pendingInlineCode || (pendingCode && showDiff ? pendingCode : null);
 
+  // Track previous state to prevent unnecessary re-initialization
+  const prevDiffState = useRef<boolean>(false);
+  const prevPath = useRef<string | undefined>(undefined);
+
+  // Only reset editor ready state when actually switching modes or files
+  useEffect(() => {
+    const isDiffMode = !!diffCode;
+    const pathChanged = prevPath.current !== path;
+    const modeChanged = prevDiffState.current !== isDiffMode;
+
+    if (pathChanged || modeChanged) {
+      setIsEditorReady(false);
+      prevDiffState.current = isDiffMode;
+      prevPath.current = path;
+    }
+  }, [diffCode, path]);
+
   // Memoize diff editor options to prevent unnecessary re-renders
   const diffEditorOptions = React.useMemo(
     () => ({
@@ -625,79 +645,131 @@ function CodeEditorInternal(
     };
   }, [diffCode, diffBase, currentValue, language]);
 
-  if (memoizedDiffContent) {
-    return (
-      <div className="relative w-full h-full">
-        <DiffEditor
-          key={`diff-${path || "default"}-${language}`}
-          height={height}
-          language={memoizedDiffContent.language}
-          original={memoizedDiffContent.original}
-          modified={memoizedDiffContent.modified}
-          theme={diffTheme}
-          onMount={handleDiffEditorDidMount}
-          options={diffEditorOptions}
-        />
+  // Update language without remounting editor to prevent flashing
+  useEffect(() => {
+    if (!isEditorReady) return;
 
-        {/* Accept/Reject buttons for inline edits */}
-        {pendingInlineCode && (
-          <div className="absolute top-4 right-4 flex items-center gap-2 z-10">
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => {
-                onRejectInlineEdit?.();
-                setInlineEdit((prev) => ({ ...prev, isOpen: false }));
-                setInstruction("");
-              }}
-            >
-              <X className="h-3.5 w-3.5 mr-1" /> Reject
-            </Button>
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => {
-                onAcceptInlineEdit?.();
-                setInlineEdit((prev) => ({ ...prev, isOpen: false }));
-                setInstruction("");
-              }}
-            >
-              <Check className="h-3.5 w-3.5 mr-1" /> Accept
-            </Button>
-          </div>
-        )}
-
-        {/* Inline Edit Dialog hidden during diff to avoid layout clash */}
-      </div>
-    );
-  }
+    if (editorRef.current && monacoRef.current && !memoizedDiffContent) {
+      const model = editorRef.current.getModel();
+      if (model && language) {
+        try {
+          monacoRef.current.editor.setModelLanguage(model, language);
+        } catch (error) {
+          console.warn("Failed to update editor language:", error);
+        }
+      }
+    }
+    if (diffEditorRef.current && monacoRef.current && memoizedDiffContent) {
+      try {
+        const originalModel = diffEditorRef.current
+          .getOriginalEditor()
+          .getModel();
+        const modifiedModel = diffEditorRef.current
+          .getModifiedEditor()
+          .getModel();
+        if (originalModel && language) {
+          monacoRef.current.editor.setModelLanguage(originalModel, language);
+        }
+        if (modifiedModel && language) {
+          monacoRef.current.editor.setModelLanguage(modifiedModel, language);
+        }
+      } catch (error) {
+        console.warn("Failed to update diff editor language:", error);
+      }
+    }
+  }, [language, memoizedDiffContent, isEditorReady]);
 
   return (
-    <div className="relative w-full h-full">
-      <Editor
-        key="main-editor" // Ensure stable key for main editor
-        height={height}
-        path={path}
-        language={language}
-        value={currentValue}
-        theme={currentTheme === "dark" ? "subtle-dark" : "subtle-light"}
-        onChange={handleEditorChange}
-        onMount={handleEditorDidMount}
-        options={{
-          minimap: { enabled: false },
-          fontSize: 14,
-          fontFamily:
-            "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-          lineNumbers: "on",
-          roundedSelection: false,
-          scrollBeyondLastLine: true,
-          automaticLayout: true,
-          padding: { top: 0, bottom: Math.max(0, bottomPadding) },
-        }}
-      />
+    <div
+      className="relative w-full h-full"
+      style={{
+        backgroundColor: currentTheme === "dark" ? "#1e1e1e" : "#ffffff",
+      }}
+    >
+      {/* Loading overlay to prevent flashing - match Monaco editor background */}
+      {!isEditorReady && (
+        <div
+          className="absolute inset-0 flex items-center justify-center z-10 transition-opacity duration-100"
+          style={{
+            backgroundColor: currentTheme === "dark" ? "#1e1e1e" : "#ffffff",
+          }}
+        >
+          <div className="text-sm text-gray-500 dark:text-gray-400 animate-pulse">
+            Loading editor...
+          </div>
+        </div>
+      )}
+
+      {/* Stable container to prevent flashing */}
+      <div
+        className={`absolute inset-0 transition-opacity duration-150 ease-in-out ${isEditorReady ? "opacity-100" : "opacity-0"}`}
+      >
+        {memoizedDiffContent ? (
+          <DiffEditor
+            key={`diff-${path || "default"}`} // Stable key per file path
+            height={height}
+            language={memoizedDiffContent.language}
+            original={memoizedDiffContent.original}
+            modified={memoizedDiffContent.modified}
+            theme={diffTheme}
+            onMount={handleDiffEditorDidMount}
+            options={diffEditorOptions}
+          />
+        ) : (
+          <Editor
+            key={`editor-${path || "default"}`} // Stable key per file path
+            height={height}
+            path={path}
+            language={language}
+            value={currentValue}
+            theme={currentTheme === "dark" ? "subtle-dark" : "subtle-light"}
+            onChange={handleEditorChange}
+            onMount={handleEditorDidMount}
+            options={{
+              minimap: { enabled: false },
+              fontSize: 14,
+              fontFamily:
+                "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+              lineNumbers: "on",
+              roundedSelection: false,
+              scrollBeyondLastLine: true,
+              automaticLayout: true,
+              padding: { top: 0, bottom: Math.max(0, bottomPadding) },
+            }}
+          />
+        )}
+      </div>
+
+      {/* Accept/Reject buttons for inline edits */}
+      {pendingInlineCode && memoizedDiffContent && (
+        <div className="absolute top-4 right-4 flex items-center gap-2 z-10">
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => {
+              onRejectInlineEdit?.();
+              setInlineEdit((prev) => ({ ...prev, isOpen: false }));
+              setInstruction("");
+            }}
+          >
+            <X className="h-3.5 w-3.5 mr-1" /> Reject
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() => {
+              onAcceptInlineEdit?.();
+              setInlineEdit((prev) => ({ ...prev, isOpen: false }));
+              setInstruction("");
+            }}
+          >
+            <Check className="h-3.5 w-3.5 mr-1" /> Accept
+          </Button>
+        </div>
+      )}
 
       {/* Inline Edit Dialog */}
-      {inlineEdit.isOpen && (
+      {inlineEdit.isOpen && !memoizedDiffContent && (
         <div
           className="absolute z-50 bg-white dark:bg-[#252526] border border-gray-300 dark:border-[#3e3e3e] rounded-lg shadow-lg p-4"
           style={{
