@@ -276,68 +276,59 @@ Please create new code based on these instructions. Since no source code was pro
       additionalProperties: false,
     } as const;
 
-    // Retry logic for structured outputs
-    let completion;
-    let retryCount = 0;
-    const maxRetries = 3;
+    const completion = await cerebras.chat.completions.create({
+      messages,
+      model: selectedModel,
+      stream: false,
+      max_completion_tokens: 65536,
+      temperature: 0.7,
+      top_p: 1,
+      ...(selectedModel.startsWith("gpt-oss")
+        ? { reasoning_effort: "medium" as const }
+        : {}),
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "editor_response",
+          strict: false,
+          schema: editorResponseSchema,
+        },
+      },
+    });
 
-    while (retryCount <= maxRetries) {
-      try {
-        completion = await cerebras.chat.completions.create({
-          messages,
-          model: selectedModel,
-          stream: false,
-          max_completion_tokens: 65536,
-          temperature: 0.7,
-          top_p: 1,
-          ...(selectedModel.startsWith("gpt-oss")
-            ? { reasoning_effort: "medium" as const }
-            : {}),
-          response_format: {
-            type: "json_schema",
-            json_schema: {
-              name: "editor_response",
-              strict: false,
-              schema: editorResponseSchema,
-            },
-          },
-        });
+    const content = (completion as unknown as CerebrasChatCompletionResponse)
+      ?.choices?.[0]?.message?.content;
 
-        const content = (
-          completion as unknown as CerebrasChatCompletionResponse
-        )?.choices?.[0]?.message?.content;
-
-        if (!content || typeof content !== "string") {
-          throw new Error("Empty response from model");
-        }
-
-        // Try to parse JSON
-        const parsed = JSON.parse(content);
-
-        // If we get here, parsing succeeded
-        return new Response(JSON.stringify(parsed), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      } catch (error) {
-        retryCount++;
-        console.error(`Attempt ${retryCount} failed:`, error);
-
-        if (retryCount > maxRetries) {
-          return new Response(
-            JSON.stringify({
-              error: "Failed to generate valid response after retries",
-              details: error instanceof Error ? error.message : "Unknown error",
-              attempts: retryCount,
-            }),
-            { status: 500, headers: { "Content-Type": "application/json" } },
-          );
-        }
-
-        // Wait briefly before retry
-        await new Promise((resolve) => setTimeout(resolve, 1000 * retryCount));
-      }
+    if (!content || typeof content !== "string") {
+      return new Response(
+        JSON.stringify({ error: "Empty response from model" }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      );
     }
+
+    let parsed;
+    try {
+      console.log("Parsing structured output content");
+      parsed = JSON.parse(content);
+    } catch (error) {
+      console.error("JSON parse error:", error);
+      console.error("Raw content:", content);
+
+      return new Response(
+        JSON.stringify({
+          error: "Failed to parse structured output",
+          details:
+            error instanceof Error ? error.message : "Unknown parsing error",
+          rawContent: content,
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    return new Response(JSON.stringify(parsed), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
   } catch (error) {
     console.error("Error generating code:", error);
     return new Response(JSON.stringify({ error: "Failed to generate code" }), {
