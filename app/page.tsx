@@ -37,7 +37,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Image from "next/image";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+} from "react";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import MarkdownRenderer from "./components/MarkdownRenderer";
@@ -78,6 +84,7 @@ import { stripAnsi } from "./lib/ansi";
 import {
   appendMessages,
   getMessagesSince,
+  markFileDeleted,
   truncateMessagesAfter,
 } from "./lib/projects-db";
 
@@ -135,16 +142,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   ]);
   const [folderTree, setFolderTree] = useState<FolderTreeItem[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
-    new Set()
+    new Set(),
   );
   const [discoveredDirectories, setDiscoveredDirectories] = useState<
     Set<string>
   >(new Set());
-  const [pendingCode, setPendingCode] = useState<string | null>(null);
-  const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
-    []
-  );
-  const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-left-sidebar-width");
@@ -170,10 +172,57 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [terminalHeight, setTerminalHeight] = useState(200);
   const [isResizingTerminal, setIsResizingTerminal] = useState(false);
   const [responseType, setResponseType] = useState<string>("explanation");
-  const [pendingInlineCode, setPendingInlineCode] = useState<string | null>(
-    null
+  // Pending edits per-file (allows multi-file pending diffs that persist across navigation)
+  const [pendingFileEdits, setPendingFileEdits] = useState<
+    Array<{
+      path: string;
+      pendingCode?: string | null;
+      pendingInlineCode?: string | null;
+      diffBase?: string | null;
+      pendingBatchId?: string | null;
+      prevExisted?: boolean;
+    }>
+  >([]);
+
+  // Helpers for per-file pending edits
+  const getPendingForPath = useCallback(
+    (path?: string | null) =>
+      path ? pendingFileEdits.find((p) => p.path === path) : undefined,
+    [pendingFileEdits],
   );
-  const [diffBaseContent, setDiffBaseContent] = useState<string | null>(null);
+
+  const setPendingForPath = (
+    path: string,
+    patch: {
+      pendingCode?: string | null;
+      pendingInlineCode?: string | null;
+      diffBase?: string | null;
+      pendingBatchId?: string | null;
+      prevExisted?: boolean;
+    },
+  ) => {
+    setPendingFileEdits((prev) => {
+      const existing = prev.find((p) => p.path === path);
+      if (existing) {
+        return prev.map((p) => (p.path === path ? { ...p, ...patch } : p));
+      }
+      return [...prev, { path, ...patch }];
+    });
+  };
+
+  const clearPendingForPath = (path?: string | null) => {
+    if (!path) return;
+    setPendingFileEdits((prev) => prev.filter((p) => p.path !== path));
+  };
+  // Multi-file pending updates and batch id for grouping LLM updates
+  const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
+    [],
+  );
+  const [pendingFileUpdatesBatchId, setPendingFileUpdatesBatchId] = useState<
+    string | null
+  >(null);
+  // UI: show/hide left file explorer pane
+  const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [instruction, setInstruction] = useState("");
   const [response, setResponse] = useState("");
@@ -227,7 +276,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const openConfirm = (
     title: string,
     description: string,
-    onConfirm: () => void
+    onConfirm: () => void,
   ) => {
     let handled = false;
     const once = () => {
@@ -303,7 +352,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   // Utility function to build folder tree from files and discovered directories
   const buildFolderTree = (
     fileList: File[],
-    directories: Set<string>
+    directories: Set<string>,
   ): FolderTreeItem[] => {
     const tree: FolderTreeItem[] = [];
     const pathMap = new Map<string, FolderTreeItem>();
@@ -387,12 +436,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setFolderTree(tree);
     try {
       window.dispatchEvent(
-        new CustomEvent("app:folder-tree", { detail: { items: tree } })
+        new CustomEvent("app:folder-tree", { detail: { items: tree } }),
       );
       const active = files.find((f) => f.isActive);
       if (active) {
         window.dispatchEvent(
-          new CustomEvent("app:active-file", { detail: { path: active.path } })
+          new CustomEvent("app:active-file", { detail: { path: active.path } }),
         );
       }
     } catch {
@@ -471,7 +520,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const createNewFolder = async () => {
     const folderPath = prompt(
-      "Enter folder path (e.g., 'src' or 'src/components'):"
+      "Enter folder path (e.g., 'src' or 'src/components'):",
     );
     if (!folderPath) return;
     const normalizedPath = folderPath.startsWith("/")
@@ -660,8 +709,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setIsResizingTerminal(true);
   };
 
-  // Get current active file
-  const activeFile = files.find((f) => f.isActive) || files[0];
+  // Memoize active file to prevent unnecessary re-renders
+  const activeFile = useMemo(() => {
+    return files.find((f) => f.isActive) || files[0];
+  }, [files]);
+
+  // Memoize dirty paths to prevent unnecessary re-renders
+  const dirtyPaths = useMemo(() => {
+    return new Set(pendingFileEdits.map((p) => p.path));
+  }, [pendingFileEdits]);
 
   // Sync state management
   const syncingFromWebContainer = useRef(false);
@@ -707,7 +763,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               // Directory might already exist, ignore error
               console.debug(
                 `Directory ${dirPath} might already exist:`,
-                createErr
+                createErr,
               );
             }
           }
@@ -716,7 +772,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
         console.log(
           "📝 Synced to WebContainer:",
-          filesToSync.map((f) => f.path)
+          filesToSync.map((f) => f.path),
         );
       }
     } catch (syncErr) {
@@ -749,7 +805,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     dirPath: string = "/",
     files: File[],
     existingFiles: File[],
-    directories: Set<string>
+    directories: Set<string>,
   ): Promise<File[]> => {
     try {
       const entries = await listDirectory(dirPath);
@@ -799,18 +855,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 err.message.includes("no such file")
               ) {
                 console.debug(
-                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`
+                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`,
                 );
                 continue;
               }
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err.message
+                err.message,
               );
             } else {
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err
+                err,
               );
             }
             // Try to preserve existing file if it exists
@@ -827,7 +883,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             fullPath,
             files,
             existingFiles,
-            directories
+            directories,
           );
         }
       }
@@ -846,13 +902,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
     if (timeSinceUserInteraction < 2000) {
       console.debug(
-        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`
+        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`,
       );
       return;
     }
 
     console.log(
-      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`
+      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`,
     );
     syncingFromWebContainer.current = true;
     try {
@@ -868,7 +924,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         "/",
         newFiles,
         currentFiles,
-        newDirectories
+        newDirectories,
       );
 
       // Update discovered directories
@@ -880,7 +936,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (!hasActiveFile && newFiles.length > 0 && currentActiveFilePath) {
         // Try to restore previously active file if it still exists
         const previousActive = newFiles.find(
-          (f) => f.path === currentActiveFilePath
+          (f) => f.path === currentActiveFilePath,
         );
         if (previousActive) {
           previousActive.isActive = true;
@@ -923,7 +979,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         currentFiles.some((existingFile) => {
           // Check if any existing file was deleted
           return !newFiles.some(
-            (newFile) => newFile.path === existingFile.path
+            (newFile) => newFile.path === existingFile.path,
           );
         });
 
@@ -948,7 +1004,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             Date.now() - userInteractionRef.current;
           if (timeSinceUserInteraction < 1000) {
             const fileToRestore = newFiles.find(
-              (f) => f.path === activeBeforeSync
+              (f) => f.path === activeBeforeSync,
             );
             if (fileToRestore) {
               newFiles.forEach((f) => (f.isActive = f === fileToRestore));
@@ -1009,7 +1065,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             });
             if (toDelete.length > 0) {
               await Promise.all(
-                toDelete.map((df) => deleteFileInProject(projectId, df.path))
+                toDelete.map((df) => deleteFileInProject(projectId, df.path)),
               ).catch(() => undefined);
             }
           }
@@ -1074,7 +1130,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     if (!serverUrl) return;
     const iframe = document.querySelector(
-      'iframe[title="Server Preview"]'
+      'iframe[title="Server Preview"]',
     ) as HTMLIFrameElement | null;
     if (iframe) {
       iframe.src = iframe.src;
@@ -1121,7 +1177,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const rec = await getProjectById(projectId);
       if (!cancelled) {
         setActiveProjectMeta(
-          rec ? { name: rec.name, description: rec.description } : null
+          rec ? { name: rec.name, description: rec.description } : null,
         );
       }
     })();
@@ -1141,10 +1197,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         // Reset UI state
         setFiles([]);
         setDiscoveredDirectories(new Set());
-        setPendingCode(null);
+        setPendingFileEdits([]);
         setPendingFileUpdates([]);
-        setPendingInlineCode(null);
-        setDiffBaseContent(null);
         setSuggestedCommands([]);
         setResponse("");
         clearTerminalOutput();
@@ -1165,7 +1219,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const filesToWrite = filterOutIgnoredPaths(
           dbFiles
             .filter((f) => !isIgnoredPath(f.path))
-            .map((f) => ({ path: f.path, content: f.content }))
+            .map((f) => ({ path: f.path, content: f.content })),
         );
         // Avoid writing any file whose path is a parent of other files (e.g., '/src' vs '/src/App.tsx').
         // Additionally, coerce any folder marker files like '/src' (with empty content) into directories.
@@ -1261,7 +1315,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         status: "rejected",
                       },
                     }
-                  : a
+                  : a,
               ),
             };
           }
@@ -1300,7 +1354,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     localStorage.setItem(
       "baby-cursor-left-sidebar-width",
-      leftSidebarWidth.toString()
+      leftSidebarWidth.toString(),
     );
   }, [leftSidebarWidth]);
 
@@ -1309,15 +1363,284 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const rollbackToMessage = (messageId: string) => {
     openConfirm(
       "Restore to this point?",
-      "This will delete all messages after this point.",
+      "This will delete all messages after this point and restore files to their previous state.",
       async () => {
         try {
           if (!projectId) return;
-          await truncateMessagesAfter(projectId, messageId);
+
+          // Get all messages to find which ones are after the rollback point
+          const allMessages = await getMessagesSince(projectId, null);
+          const rollbackIndex = allMessages.findIndex(
+            (m) => m.id === messageId,
+          );
+
+          if (rollbackIndex === -1) {
+            console.error("Rollback message not found");
+            return;
+          }
+
+          // Messages to be removed (including the rollback point and everything after)
+          const messagesToRemove = allMessages.slice(rollbackIndex);
+
+          // Find the user message (should be the message at the rollback point or before it)
+          const rollbackMessage = allMessages[rollbackIndex];
+
+          // The user message might be the rollback message itself (if user clicked rollback on their own message)
+          // or it might be the previous message (if user clicked rollback on an assistant response)
+          let userMessageToRestore: ChatMessage | undefined;
+
+          if (rollbackMessage?.type === "user") {
+            // User clicked rollback on their own message
+            userMessageToRestore = rollbackMessage;
+          } else {
+            // User clicked rollback on assistant response, find the preceding user message
+            for (let i = rollbackIndex - 1; i >= 0; i--) {
+              if (allMessages[i].type === "user") {
+                userMessageToRestore = allMessages[i];
+                break;
+              }
+            }
+          }
+
+          console.log(
+            "🔄 Rollback Debug - Messages to remove:",
+            messagesToRemove.length,
+          );
+          console.log(
+            "🔄 Rollback Debug - Messages to remove:",
+            messagesToRemove.map((m) => ({
+              id: m.id,
+              type: m.assistantType,
+              activities: m.activities?.length || 0,
+            })),
+          );
+
+          // Find all file activities that will be removed and need to be reverted
+          const filePathsToRevert = new Set<string>();
+          const fileContentsToRevert = new Map<string, string>();
+
+          for (const msg of messagesToRemove) {
+            console.log(`🔄 Checking message ${msg.id}:`, {
+              assistantType: msg.assistantType,
+              hasActivities: !!msg.activities,
+              activitiesCount: msg.activities?.length || 0,
+              activities: msg.activities?.map((a) => ({
+                id: a.id,
+                type: a.type,
+                status: a.data?.status,
+                filePath: a.data?.filePath,
+              })),
+            });
+
+            if (msg.assistantType === "activity" && msg.activities) {
+              for (const activity of msg.activities) {
+                console.log(`🔄 Activity check:`, {
+                  type: activity.type,
+                  status: activity.data?.status,
+                  filePath: activity.data?.filePath,
+                });
+
+                if (activity.type === "file_edit") {
+                  // Check for any file_edit activity, not just completed ones
+                  // Since rollback should revert any changes that were made
+                  const filePath = activity.data.filePath;
+                  console.log(
+                    "🔄 Found file edit activity to revert (any status):",
+                    filePath,
+                    "status:",
+                    activity.data?.status,
+                  );
+                  filePathsToRevert.add(filePath);
+                }
+              }
+            }
+          }
+
+          console.log("🔄 Current pending file edits:", pendingFileEdits);
+          console.log(
+            "🔄 Current files state:",
+            files.map((f) => ({
+              path: f.path,
+              hasLastAccepted: f.lastAcceptedContent !== undefined,
+            })),
+          );
+
+          // Also check for any pending file edits that belong to batches being rolled back
+          // Look at pendingFileEdits to see if any have batch IDs that correspond to messages being removed
+          const currentPendingPaths = new Set<string>();
+          for (const pending of pendingFileEdits) {
+            if (pending.pendingBatchId) {
+              // Check if this batch ID belongs to a message being removed
+              const batchBelongsToRemovedMessage = messagesToRemove.some(
+                (msg) =>
+                  msg.assistantType === "activity" &&
+                  msg.activities?.some((a) =>
+                    a.id.includes(pending.pendingBatchId || ""),
+                  ),
+              );
+              if (batchBelongsToRemovedMessage) {
+                console.log(
+                  "🔄 Found pending file in removed batch:",
+                  pending.path,
+                );
+                currentPendingPaths.add(pending.path);
+              }
+            }
+          }
+
+          // Add pending paths to files that need reverting
+          for (const path of currentPendingPaths) {
+            filePathsToRevert.add(path);
+          }
+
+          // Also check if any current files have been modified since the rollback point
+          // by looking at files that have content different from lastAcceptedContent
+          for (const file of files) {
+            if (
+              file.lastAcceptedContent !== undefined &&
+              file.content !== file.lastAcceptedContent
+            ) {
+              console.log(
+                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`,
+              );
+              filePathsToRevert.add(file.path);
+            }
+          }
+
+          console.log(
+            "🔄 Total files to revert:",
+            Array.from(filePathsToRevert),
+          );
+
+          // For each file that needs to be reverted, restore to lastAcceptedContent or diffBase
+          for (const filePath of filePathsToRevert) {
+            const currentFile = files.find((f) => f.path === filePath);
+            const pendingEntry = pendingFileEdits.find(
+              (p) => p.path === filePath,
+            );
+
+            console.log(`🔄 Processing file ${filePath}:`, {
+              hasCurrentFile: !!currentFile,
+              hasPendingEntry: !!pendingEntry,
+              lastAcceptedContent: currentFile?.lastAcceptedContent,
+              diffBase: pendingEntry?.diffBase,
+            });
+
+            if (currentFile) {
+              // Priority: lastAcceptedContent > diffBase from pending > remove if newly created
+              let revertContent: string | null = null;
+
+              if (currentFile.lastAcceptedContent !== undefined) {
+                // File had previous accepted content - restore to that
+                revertContent = currentFile.lastAcceptedContent;
+                console.log(`🔄 Reverting ${filePath} to lastAcceptedContent`);
+              } else if (
+                pendingEntry?.diffBase !== undefined &&
+                pendingEntry.diffBase !== null
+              ) {
+                // File has a diffBase from pending edits - restore to that
+                revertContent = pendingEntry.diffBase;
+                console.log(`🔄 Reverting ${filePath} to diffBase`);
+              } else {
+                // File was newly created, mark for deletion
+                revertContent = "";
+                console.log(
+                  `🔄 Marking ${filePath} for deletion (newly created)`,
+                );
+              }
+
+              fileContentsToRevert.set(filePath, revertContent);
+            } else if (pendingEntry) {
+              // File exists in pending but not in current files (might be a new file being created)
+              if (
+                pendingEntry.diffBase !== undefined &&
+                pendingEntry.diffBase !== null
+              ) {
+                fileContentsToRevert.set(filePath, pendingEntry.diffBase);
+                console.log(
+                  `🔄 Reverting pending-only ${filePath} to diffBase`,
+                );
+              } else {
+                // New file being created, mark for deletion
+                fileContentsToRevert.set(filePath, "");
+                console.log(`🔄 Marking pending-only ${filePath} for deletion`);
+              }
+            }
+          }
+
+          console.log(
+            "🔄 Files to revert with content:",
+            Array.from(fileContentsToRevert.entries()).map(
+              ([path, content]) => ({
+                path,
+                contentLength: content.length,
+                isDelete: content === "",
+              }),
+            ),
+          );
+
+          // Find the user message that triggered this response (should be the first message in messagesToRemove)
+          console.log(
+            "🔄 Messages to remove for user message detection:",
+            messagesToRemove.map((m) => ({
+              id: m.id,
+              type: m.type,
+              content: m.content?.substring(0, 50) + "...",
+              assistantType: m.assistantType,
+            })),
+          );
+
+          console.log(
+            "🔄 User message to restore:",
+            userMessageToRestore
+              ? {
+                  id: userMessageToRestore.id,
+                  content:
+                    userMessageToRestore.content?.substring(0, 100) + "...",
+                }
+              : "None found",
+          );
+
+          // Find the message before the user message to use as truncation point
+          let truncateAfterMessageId: string | null = null;
+          if (userMessageToRestore) {
+            const userMessageIndex = allMessages.findIndex(
+              (m) => m.id === userMessageToRestore.id,
+            );
+            if (userMessageIndex > 0) {
+              // Use the message before the user message as truncation point
+              truncateAfterMessageId = allMessages[userMessageIndex - 1].id;
+            }
+            // If userMessageIndex is 0, we'll truncate all messages (null)
+          }
+
+          console.log(
+            "🔄 Truncating after message ID:",
+            truncateAfterMessageId,
+          );
+
+          // Truncate messages (this will remove the user message and all responses after it)
+          await truncateMessagesAfter(projectId, truncateAfterMessageId);
+
+          // Reload chat history
           const msgs = await getMessagesSince(projectId, null);
           setChatHistory(msgs);
-          setPendingCode(null);
+
+          // Restore the user message to the instruction input if found
+          if (userMessageToRestore && userMessageToRestore.content) {
+            console.log(
+              "🔄 Restoring user message to instruction input:",
+              userMessageToRestore.content,
+            );
+            setInstruction(userMessageToRestore.content);
+          } else {
+            console.log("🔄 No user message found to restore");
+          }
+
+          // Clear pending states
+          setPendingFileEdits([]);
           setPendingFileUpdates([]);
+          setPendingFileUpdatesBatchId(null);
           setPendingSummary(null);
           setResponse("");
           setSuggestedCommands([]);
@@ -1325,10 +1648,74 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           setCanShowCommands(false);
           setQueuedSingleCommandIndex(null);
           setIsExecutingCommands(false);
+
+          // Revert file contents
+          if (fileContentsToRevert.size > 0) {
+            // Update files in UI
+            setFiles((prev) =>
+              prev
+                .map((f) => {
+                  if (fileContentsToRevert.has(f.path)) {
+                    const revertedContent =
+                      fileContentsToRevert.get(f.path) || "";
+                    return {
+                      ...f,
+                      content: revertedContent,
+                      timestamp: new Date(),
+                    };
+                  }
+                  return f;
+                })
+                .filter((f) => {
+                  // Remove files that were newly created (empty reverted content)
+                  return !(
+                    fileContentsToRevert.has(f.path) &&
+                    fileContentsToRevert.get(f.path) === ""
+                  );
+                }),
+            );
+
+            // Update WebContainer and database
+            console.log("🔄 Starting WebContainer and database updates...");
+            for (const [filePath, content] of fileContentsToRevert) {
+              try {
+                if (content === "") {
+                  // Delete the file
+                  console.log(`🔄 Deleting file: ${filePath}`);
+                  if (webcontainer && isReady) {
+                    await webcontainer.fs.rm(filePath).catch(() => {});
+                    console.log(`✅ Deleted from WebContainer: ${filePath}`);
+                  }
+                  if (projectId) {
+                    await markFileDeleted(projectId, filePath);
+                    console.log(`✅ Marked as deleted in DB: ${filePath}`);
+                  }
+                } else {
+                  // Restore the file content
+                  console.log(
+                    `🔄 Restoring file: ${filePath} (${content.length} chars)`,
+                  );
+                  if (webcontainer && isReady) {
+                    await writeFile(filePath, content);
+                    console.log(`✅ Restored to WebContainer: ${filePath}`);
+                  }
+                  if (projectId) {
+                    await saveFile(projectId, filePath, content);
+                    console.log(`✅ Saved to DB: ${filePath}`);
+                  }
+                }
+              } catch (e) {
+                console.error("❌ Failed to revert file:", filePath, e);
+              }
+            }
+            console.log("🔄 WebContainer and database updates completed");
+          } else {
+            console.log("🔄 No files to revert");
+          }
         } catch (e) {
           console.error("Failed to rollback messages:", e);
         }
-      }
+      },
     );
   };
 
@@ -1347,11 +1734,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               activities: msg.activities.map((a) =>
                 a.type === "commands"
                   ? { ...a, data: { ...a.data, status: "accepted" } }
-                  : a
+                  : a,
               ),
             }
-          : msg
-      )
+          : msg,
+      ),
     );
 
     try {
@@ -1365,14 +1752,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         onStepStart: (i, cmd) => {
           console.log(`Running command ${i + 1}/${commands.length}:`, cmd);
           setCommandStatuses((prev) =>
-            prev.map((s, idx) => (idx === i ? "running" : s))
+            prev.map((s, idx) => (idx === i ? "running" : s)),
           );
         },
         onStepComplete: (i, _cmd, exitCode) => {
           setCommandStatuses((prev) =>
             prev.map((s, idx) =>
-              idx === i ? (exitCode === 0 ? "done" : "error") : s
-            )
+              idx === i ? (exitCode === 0 ? "done" : "error") : s,
+            ),
           );
         },
         onChunk: (data) => {
@@ -1416,31 +1803,34 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const runSingleCommand = React.useCallback(
     async (index: number) => {
       if (!suggestedCommands[index]) return;
+      // If runtime not ready, queue this command to run when ready
       if (!webcontainer || !isReady) {
         setQueuedSingleCommandIndex(index);
-        setShowTerminal(true);
+        setShouldRunCommandsWhenReady(true);
         return;
       }
+
       try {
         setShowTerminal(true);
+        // mark as running
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "running" : s))
+          prev.map((s, idx) => (idx === index ? "running" : s)),
         );
         const cmd = suggestedCommands[index].command;
         const code = await runCommandAndWait(cmd);
         setCommandStatuses((prev) =>
           prev.map((s, idx) =>
-            idx === index ? (code === 0 ? "done" : "error") : s
-          )
+            idx === index ? (code === 0 ? "done" : "error") : s,
+          ),
         );
       } catch (e) {
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "error" : s))
+          prev.map((s, idx) => (idx === index ? "error" : s)),
         );
         console.error("Failed to run command:", e);
       }
     },
-    [suggestedCommands, webcontainer, isReady, runCommandAndWait]
+    [suggestedCommands, webcontainer, isReady, runCommandAndWait],
   );
 
   useEffect(() => {
@@ -1472,11 +1862,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               activities: msg.activities.map((a) =>
                 a.type === "commands" && a.data?.status === "pending"
                   ? { ...a, data: { ...a.data, status: "rejected" } }
-                  : a
+                  : a,
               ),
             }
-          : msg
-      )
+          : msg,
+      ),
     );
     setSuggestedCommands([]);
     setCommandStatuses([]);
@@ -1485,7 +1875,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setIsExecutingCommands(false);
 
     // Get source code (can be empty for new code generation)
-    const sourceCodeToSend = pendingCode || activeFile?.content || "";
+    const sourceCodeToSend =
+      getPendingForPath(activeFile?.path)?.pendingCode ??
+      activeFile?.content ??
+      "";
 
     // No checkpoints; messages are persisted incrementally
 
@@ -1565,17 +1958,50 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const generatedThisResponse = type === "generation" && !!code;
       if (generatedThisResponse && code) {
         setResponseType(type);
-        setPendingCode(code);
         if (activeFile) {
-          setDiffBaseContent(activeFile.content);
+          setPendingForPath(activeFile.path, {
+            pendingCode: code,
+            diffBase: activeFile.content,
+            // mark whether this path existed before so reject can delete it if necessary
+            prevExisted: true,
+          });
           setFiles((prev) =>
             prev.map((f) =>
-              f.id === activeFile.id ? { ...f, content: code } : f
-            )
+              f.id === activeFile.id ? { ...f, content: code } : f,
+            ),
           );
+          // Immediately persist the single-file generation to disk and DB
+          (async () => {
+            try {
+              const normPath = activeFile.path;
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+
+              if (webcontainer && isReady) {
+                await writeFile(activeFile.path, code);
+              }
+              if (projectId) {
+                try {
+                  await saveFile(projectId, activeFile.path, code);
+                } catch {}
+              }
+            } catch (e) {
+              console.error(
+                "Failed to persist generated single-file content:",
+                e,
+              );
+            }
+          })();
         }
       } else if (type === "explanation" || type === "unsupported") {
-        setPendingCode(null);
+        // clear only the pending file updates collection
         setPendingFileUpdates([]);
         setSuggestedCommands([]);
         setCanShowCommands(false);
@@ -1594,13 +2020,98 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
 
       if (type === "generation" && filesUpdates && filesUpdates.length > 0) {
+        // Generate a stable batch id for this set of file updates so Accept/Reject
+        // can operate on the whole batch as a unit.
+        const batchId = `batch-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
+
         setPendingFileUpdates(filesUpdates);
+        setPendingFileUpdatesBatchId(batchId);
+        // For each file update, create a per-file pending entry so the diff/dirty
+        // indicator is present when the user navigates to that file.
+        for (const fu of filesUpdates) {
+          const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          const existingFile = files.find((f) => f.path === normPath);
+
+          // Register pending entry (keeps diffBase for potential rollback)
+          setPendingForPath(normPath, {
+            pendingCode: fu.content ?? "",
+            diffBase: existingFile?.content ?? "",
+            pendingBatchId: batchId,
+            // mark whether this path existed before so reject can delete it if necessary
+            prevExisted: existingFile != null,
+          });
+
+          // Immediately write the LLM-updated content to the WebContainer and project DB
+          (async () => {
+            try {
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+
+              if (webcontainer && isReady) {
+                await writeFile(normPath, fu.content ?? "");
+              }
+
+              if (projectId) {
+                try {
+                  await saveFile(projectId, normPath, fu.content ?? "");
+                } catch {}
+              }
+
+              // Update local UI files list to reflect LLM content immediately.
+              // Preserve lastAcceptedContent so Accept/Reject semantics still work.
+              setFiles((prev) => {
+                const existing = prev.find((f) => f.path === normPath);
+                if (existing) {
+                  return prev.map((f) =>
+                    f.path === normPath
+                      ? {
+                          ...f,
+                          content: fu.content ?? "",
+                          // keep lastAcceptedContent as-is (previous accepted state)
+                          timestamp: new Date(),
+                        }
+                      : f,
+                  );
+                }
+
+                const name = normPath.split("/").pop() || "untitled";
+                const language = getLanguageFromFileName(name);
+                const newFile: File = {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                  name,
+                  content: fu.content ?? "",
+                  language,
+                  isActive: false,
+                  timestamp: new Date(),
+                  path: normPath,
+                  lastAcceptedContent: "",
+                };
+                return [...prev, newFile];
+              });
+            } catch (e) {
+              console.error(
+                "Failed to write LLM file update to disk:",
+                fu.path,
+                e,
+              );
+            }
+          })();
+        }
         setResponseType("generation");
 
         const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
           const existingFile = files.find((f) => f.path === fu.path);
           const oldContent = existingFile?.content || "";
-          const diffCount = calculateDiffCounts(oldContent, fu.content);
+          const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
           const fileName = fu.path.split("/").pop() || "untitled";
 
           return {
@@ -1634,7 +2145,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       }
 
       setSuggestedCommands(
-        type === "generation" || type === "execution" ? commands || [] : []
+        type === "generation" || type === "execution" ? commands || [] : [],
       );
       if ((type === "generation" || type === "execution") && explanation) {
         setPendingSummary(explanation);
@@ -1682,71 +2193,94 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const handleAcceptCode = async () => {
-    if (pendingCode && activeFile) {
-      // No checkpoints; messages persisted separately
-      // Promote current content to last accepted for reliable rollback
-      setFiles((prev) =>
-        prev.map((f) =>
-          f.id === activeFile.id ? { ...f, lastAcceptedContent: f.content } : f
-        )
-      );
-      // File already contains pendingCode; just clear overlays
-      setPendingCode(null);
-      setDiffBaseContent(null);
-    }
-
-    // Handle multi-file updates
-    if (pendingFileUpdates.length > 0) {
-      // No checkpoints; messages persisted separately
-
-      // Apply all pending file updates
+    // If there's a batch pending, accept/apply the whole batch
+    if (pendingFileUpdatesBatchId) {
+      // Collect all paths that belong to the current batch from two sources:
+      // 1) pendingFileUpdates (original LLM response)
+      // 2) pendingFileEdits entries that have pendingBatchId === pendingFileUpdatesBatchId
+      const batchId = pendingFileUpdatesBatchId;
+      const paths = new Set<string>();
       for (const fu of pendingFileUpdates) {
+        const norm = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+        paths.add(norm);
+      }
+      for (const p of pendingFileEdits) {
+        if (p.pendingBatchId === batchId) paths.add(p.path);
+      }
+
+      // Apply each path: prefer pendingFileEdits content (pendingCode or pendingInlineCode), then pendingFileUpdates content
+      for (const path of Array.from(paths)) {
         try {
-          // Create directory if it doesn't exist
-          const dirParts = fu.path.split("/").slice(0, -1).filter(Boolean);
+          // Determine accepted content
+          const pendingEntry = getPendingForPath(path);
+          const fu = pendingFileUpdates.find((x) => {
+            const xp = x.path.startsWith("/") ? x.path : `/${x.path}`;
+            return xp === path;
+          });
+          const acceptedContent =
+            pendingEntry?.pendingCode ??
+            pendingEntry?.pendingInlineCode ??
+            fu?.content ??
+            "";
+
+          // Ensure directories exist then write
+          const dirParts = path.split("/").slice(0, -1).filter(Boolean);
           if (dirParts.length > 0) {
             const dirPath = "/" + dirParts.join("/");
             if (webcontainer && isReady) {
-              await createDirectory(dirPath);
+              try {
+                await createDirectory(dirPath);
+              } catch {}
             }
           }
-
-          // Write file to WebContainer
           if (webcontainer && isReady) {
-            await writeFile(fu.path, fu.content);
+            await writeFile(path, acceptedContent);
+          }
+          if (projectId) {
+            try {
+              await saveFile(projectId, path, acceptedContent);
+            } catch {}
           }
 
-          // Update files state
+          // Update local files and set lastAcceptedContent to diffBase (previous content)
           setFiles((prev) => {
-            const existing = prev.find((f) => f.path === fu.path);
+            const existing = prev.find((f) => f.path === path);
             if (existing) {
               return prev.map((f) =>
-                f.path === fu.path
+                f.path === path
                   ? {
                       ...f,
-                      content: fu.content,
-                      lastAcceptedContent: fu.content,
+                      content: acceptedContent,
+                      // Use diffBase as the previous content for rollback, fallback to current lastAcceptedContent or current content
+                      lastAcceptedContent:
+                        pendingEntry?.diffBase ??
+                        f.lastAcceptedContent ??
+                        f.content,
                       timestamp: new Date(),
                     }
-                  : f
+                  : f,
               );
             }
-            const name = fu.path.split("/").pop() || "untitled";
+            const name = path.split("/").pop() || "untitled";
             const language = getLanguageFromFileName(name);
             const newFile: File = {
               id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
               name,
-              content: fu.content,
+              content: acceptedContent,
               language,
               isActive: false,
               timestamp: new Date(),
-              path: fu.path.startsWith("/") ? fu.path : `/${fu.path}`,
-              lastAcceptedContent: fu.content,
+              path,
+              // For new files, use diffBase if available (empty string for truly new files)
+              lastAcceptedContent: pendingEntry?.diffBase ?? "",
             };
             return [...prev, newFile];
           });
+
+          // Clear pending entry for this path
+          clearPendingForPath(path);
         } catch (e) {
-          console.error("Failed to apply file update", fu.path, e);
+          console.error("Failed to apply file update", path, e);
         }
       }
 
@@ -1759,40 +2293,86 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 activities: msg.activities.map((a) =>
                   a.type === "file_edit"
                     ? { ...a, data: { ...a.data, status: "completed" } }
-                    : a
+                    : a,
                 ),
               }
-            : msg
-        )
+            : msg,
+        ),
       );
 
-      // Clear pending file updates
+      // Clear pending file updates and batch id
       setPendingFileUpdates([]);
+      setPendingFileUpdatesBatchId(null);
+      return;
+    }
+
+    // Fallback: single-file accept (active editor)
+    const pending = getPendingForPath(activeFile?.path);
+    if (
+      pending &&
+      (pending.pendingCode || pending.pendingInlineCode) &&
+      activeFile
+    ) {
+      const accepted =
+        pending.pendingCode ?? pending.pendingInlineCode ?? activeFile.content;
+      // Promote accepted content to last accepted and set current content
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === activeFile.id
+            ? { ...f, lastAcceptedContent: accepted, content: accepted }
+            : f,
+        ),
+      );
+      // Persist to disk/DB too (mirror behavior of batch accept)
+      (async () => {
+        try {
+          const normPath = activeFile.path;
+          const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+          if (dirParts.length > 0) {
+            const dirPath = "/" + dirParts.join("/");
+            if (webcontainer && isReady) {
+              try {
+                await createDirectory(dirPath);
+              } catch {}
+            }
+          }
+          if (webcontainer && isReady) {
+            await writeFile(activeFile.path, accepted);
+          }
+          if (projectId) {
+            try {
+              await saveFile(projectId, activeFile.path, accepted);
+            } catch {}
+          }
+        } catch (e) {
+          console.error("Failed to persist accepted single-file content:", e);
+        }
+      })();
+      // Clear pending for this file
+      clearPendingForPath(activeFile?.path);
     }
   };
 
   const handleUndoCode = () => {
     // Handle single-file revert
-    if (pendingCode) {
+    const pending = getPendingForPath(activeFile?.path);
+    if (pending && pending.pendingCode && activeFile) {
       const currentActive = activeFile;
-      if (currentActive) {
-        const target =
-          currentActive.lastAcceptedContent ??
-          diffBaseContent ??
-          currentActive.content;
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.id === currentActive.id ? { ...f, content: target } : f
-          )
-        );
-      }
-      setPendingCode(null);
-      setDiffBaseContent(null);
+      const target =
+        currentActive.lastAcceptedContent ??
+        pending.diffBase ??
+        currentActive.content;
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === currentActive.id ? { ...f, content: target } : f,
+        ),
+      );
+      clearPendingForPath(activeFile?.path);
     }
 
     // Handle multi-file revert
-    if (pendingFileUpdates.length > 0) {
-      // Update activity status to rejected in chat history
+    if (pendingFileUpdatesBatchId) {
+      // Reject the whole batch: update activity status to rejected
       setChatHistory((prev) =>
         prev.map((msg) =>
           msg.assistantType === "activity" && msg.activities
@@ -1801,14 +2381,75 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 activities: msg.activities.map((a) =>
                   a.type === "file_edit"
                     ? { ...a, data: { ...a.data, status: "rejected" } }
-                    : a
+                    : a,
                 ),
               }
-            : msg
-        )
+            : msg,
+        ),
       );
+      // Collect all paths belonging to the batch (from pendingFileUpdates and pendingFileEdits)
+      const batchId = pendingFileUpdatesBatchId;
+      const paths = new Set<string>();
+      for (const fu of pendingFileUpdates) {
+        const norm = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+        paths.add(norm);
+      }
+      for (const p of pendingFileEdits) {
+        if (p.pendingBatchId === batchId) paths.add(p.path);
+      }
 
-      // Clear pending file updates
+      // For each path, restore previous content (diffBase or lastAcceptedContent)
+      for (const path of Array.from(paths)) {
+        const pending = getPendingForPath(path);
+        const restoreContent =
+          pending?.diffBase ??
+          files.find((f) => f.path === path)?.lastAcceptedContent ??
+          "";
+
+        (async () => {
+          try {
+            if (webcontainer && isReady) {
+              await writeFile(path, restoreContent);
+            }
+            if (projectId) {
+              try {
+                await saveFile(projectId, path, restoreContent);
+              } catch {}
+            }
+          } catch (e) {
+            console.error("Failed to restore file on reject:", path, e);
+          }
+        })();
+
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.path === path
+              ? { ...f, content: restoreContent, timestamp: new Date() }
+              : f,
+          ),
+        );
+
+        clearPendingForPath(path);
+      }
+
+      setPendingFileUpdates([]);
+      setPendingFileUpdatesBatchId(null);
+    } else if (pendingFileUpdates.length > 0) {
+      // Backwards compatible: if there's no batch id, just clear the collection
+      setChatHistory((prev) =>
+        prev.map((msg) =>
+          msg.assistantType === "activity" && msg.activities
+            ? {
+                ...msg,
+                activities: msg.activities.map((a) =>
+                  a.type === "file_edit"
+                    ? { ...a, data: { ...a.data, status: "rejected" } }
+                    : a,
+                ),
+              }
+            : msg,
+        ),
+      );
       setPendingFileUpdates([]);
     }
 
@@ -1817,18 +2458,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleNewChat = async () => {
     // Accept any pending merge/diff before clearing history
-    if (pendingCode && activeFile) {
+    const pending = getPendingForPath(activeFile?.path);
+    if (pending && pending.pendingCode && activeFile) {
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === activeFile.id ? { ...f, content: pendingCode } : f
-        )
+          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f,
+        ),
       );
     }
-    setPendingInlineCode(null);
-    setPendingCode(null);
+    // Clear per-file pending edits and pending file updates
+    setPendingFileEdits([]);
     setPendingFileUpdates([]);
     setPendingSummary(null);
-    setDiffBaseContent(null);
     setResponse("");
     setResponseType("explanation");
     setSuggestedCommands([]);
@@ -1860,29 +2501,32 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   const handleAcceptInlineEdit = () => {
-    if (pendingInlineCode && activeFile) {
+    const pending = getPendingForPath(activeFile?.path);
+    if (pending && pending.pendingInlineCode && activeFile) {
       setFiles((prev) =>
         prev.map((f) =>
           f.id === activeFile.id
             ? {
                 ...f,
-                lastAcceptedContent: pendingInlineCode,
-                content: pendingInlineCode,
+                lastAcceptedContent: pending.pendingInlineCode!,
+                content: pending.pendingInlineCode!,
               }
-            : f
-        )
+            : f,
+        ),
       );
-      setPendingInlineCode(null);
+      // Clear inline pending for this file
+      setPendingForPath(activeFile!.path, { pendingInlineCode: null });
     }
   };
 
   const handleRejectInlineEdit = () => {
-    setPendingInlineCode(null);
+    if (activeFile)
+      setPendingForPath(activeFile.path, { pendingInlineCode: null });
   };
 
   const handleInlineEdit = async (
     selectedText: string,
-    instruction: string
+    instruction: string,
   ): Promise<string | null> => {
     // Validate inputs
     if (!instruction.trim()) {
@@ -1939,47 +2583,169 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       };
 
       if (type === "generation" && code) {
-        setPendingInlineCode(code);
+        // store inline pending code for the active file
+        if (activeFile)
+          setPendingForPath(activeFile.path, {
+            pendingInlineCode: code,
+            // store the previous content so inline reject can restore it
+            diffBase: activeFile.content,
+            prevExisted: true,
+          });
+        // Also persist inline single-file generation to disk so files reflect LLM change immediately
+        if (activeFile) {
+          (async () => {
+            try {
+              const normPath = activeFile.path;
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+              if (webcontainer && isReady) {
+                await writeFile(normPath, code);
+              }
+              if (projectId) {
+                try {
+                  await saveFile(projectId, normPath, code);
+                } catch {}
+              }
+              setFiles((prev) =>
+                prev.map((f) =>
+                  f.path === normPath
+                    ? { ...f, content: code, timestamp: new Date() }
+                    : f,
+                ),
+              );
+            } catch (e) {
+              console.error(
+                "Failed to persist inline single-file generation:",
+                e,
+              );
+            }
+          })();
+        }
         return code;
       }
       if (filesUpdates && filesUpdates.length > 0) {
+        // Treat inline multi-file updates as a pending batch - do not apply immediately
+        const batchId = `batch-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
+        setPendingFileUpdates(filesUpdates);
+        setPendingFileUpdatesBatchId(batchId);
+        // Register per-file pending entries so diffs show when files are opened
         for (const fu of filesUpdates) {
-          try {
-            const dirParts = fu.path.split("/").slice(0, -1).filter(Boolean);
-            if (dirParts.length > 0) {
-              const dirPath = "/" + dirParts.join("/");
+          const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          const existingFile = files.find((f) => f.path === normPath);
+
+          // Register per-file pending entries so diffs show when files are opened
+          setPendingForPath(normPath, {
+            pendingCode: fu.content ?? "",
+            diffBase: existingFile?.content ?? "",
+            pendingBatchId: batchId,
+            // mark whether this path existed before so reject can delete it if necessary
+            prevExisted: existingFile != null,
+          });
+
+          // Immediately write the changes to disk (WebContainer + DB) so files on disk reflect the LLM update
+          (async () => {
+            try {
+              const dirParts = normPath.split("/").slice(0, -1).filter(Boolean);
+              if (dirParts.length > 0) {
+                const dirPath = "/" + dirParts.join("/");
+                if (webcontainer && isReady) {
+                  try {
+                    await createDirectory(dirPath);
+                  } catch {}
+                }
+              }
+
               if (webcontainer && isReady) {
-                await createDirectory(dirPath);
+                await writeFile(normPath, fu.content ?? "");
               }
-            }
-            if (webcontainer && isReady) {
-              await writeFile(fu.path, fu.content);
-            }
-            setFiles((prev) => {
-              const existing = prev.find((f) => f.path === fu.path);
-              if (existing) {
-                return prev.map((f) =>
-                  f.path === fu.path
-                    ? { ...f, content: fu.content, timestamp: new Date() }
-                    : f
-                );
+
+              if (projectId) {
+                try {
+                  await saveFile(projectId, normPath, fu.content ?? "");
+                } catch {}
               }
-              const name = fu.path.split("/").pop() || "untitled";
-              const language = getLanguageFromFileName(name);
-              const newFile: File = {
-                id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-                name,
-                content: fu.content,
-                language,
-                isActive: false,
-                timestamp: new Date(),
-                path: fu.path.startsWith("/") ? fu.path : `/${fu.path}`,
-              };
-              return [...prev, newFile];
-            });
-          } catch (e) {
-            console.error("Failed to apply file update (inline)", fu.path, e);
-          }
+
+              setFiles((prev) => {
+                const existing = prev.find((f) => f.path === normPath);
+                if (existing) {
+                  return prev.map((f) =>
+                    f.path === normPath
+                      ? {
+                          ...f,
+                          content: fu.content ?? "",
+                          timestamp: new Date(),
+                        }
+                      : f,
+                  );
+                }
+                const name = normPath.split("/").pop() || "untitled";
+                const language = getLanguageFromFileName(name);
+                const newFile: File = {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                  name,
+                  content: fu.content ?? "",
+                  language,
+                  isActive: false,
+                  timestamp: new Date(),
+                  path: normPath,
+                  lastAcceptedContent: "",
+                };
+                return [...prev, newFile];
+              });
+            } catch (e) {
+              console.error(
+                "Failed to write inline LLM file update to disk:",
+                fu.path,
+                e,
+              );
+            }
+          })();
+        }
+
+        // Create activity messages for these pending file edits
+        const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
+          const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          const existingFile = files.find((f) => f.path === normPath);
+          const oldContent = existingFile?.content || "";
+          const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
+          const fileName = normPath.split("/").pop() || "untitled";
+
+          return {
+            id: `file-edit-${Date.now()}-${Math.random()
+              .toString(36)
+              .slice(2)}`,
+            type: "file_edit" as const,
+            timestamp: new Date(),
+            data: {
+              type: "file_edit",
+              filePath: normPath,
+              fileName,
+              diffCount,
+              status: "pending",
+            } as FileEditActivity,
+          };
+        });
+
+        if (fileActivities.length > 0) {
+          const activityMessage: ChatMessage = {
+            id: `activity-${Date.now()}`,
+            type: "assistant",
+            content: "",
+            timestamp: new Date(),
+            assistantType: "activity",
+            activities: fileActivities,
+          };
+          setChatHistory((prev) => [...prev, activityMessage]);
+          if (projectId) await appendMessages(projectId, [activityMessage]);
         }
       }
       return null;
@@ -2014,7 +2780,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       instructionRef.current.focus();
       instructionRef.current.setSelectionRange(
         newInstruction.length,
-        newInstruction.length
+        newInstruction.length,
       );
     }
   };
@@ -2066,8 +2832,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (webcontainer && isReady) {
         await runCommandAndWait(
           `bash -lc "printf %s ${JSON.stringify(
-            defaultContent
-          )} > ${JSON.stringify(fullPath)}"`
+            defaultContent,
+          )} > ${JSON.stringify(fullPath)}"`,
         );
       }
       if (projectId) {
@@ -2100,7 +2866,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const deleteFile = async (filePathOrId: string) => {
     console.log("deleteFile", filePathOrId);
     const willDelete = files.some(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
+      (f) => f.id === filePathOrId || f.path === filePathOrId,
     );
     const remaining = willDelete ? files.length - 1 : files.length;
     if (remaining < 1) {
@@ -2110,7 +2876,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     console.log("files", files);
     const fileToDelete = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
+      (f) => f.id === filePathOrId || f.path === filePathOrId,
     );
     console.log("fileToDelete", fileToDelete);
     if (!fileToDelete) return;
@@ -2132,7 +2898,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           }
           setFiles((prev) => {
             const filtered = prev.filter(
-              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path
+              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path,
             );
             if (fileToDelete.isActive && filtered.length > 0) {
               filtered[0].isActive = true;
@@ -2143,13 +2909,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           console.error("Failed to delete file:", err);
           toast.error("Failed to delete file from filesystem");
         }
-      }
+      },
     );
   };
 
   const deleteFolder = async (folderPath: string) => {
     const filesInFolder = files.filter(
-      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath
+      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath,
     );
 
     if (filesInFolder.length === 0) {
@@ -2167,9 +2933,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 files
                   .filter(
                     (f) =>
-                      f.path.startsWith(folderPrefix) || f.path === folderPath
+                      f.path.startsWith(folderPrefix) || f.path === folderPath,
                   )
-                  .map((f) => deleteFileInProject(projectId, f.path))
+                  .map((f) => deleteFileInProject(projectId, f.path)),
               );
             } catch (err) {
               console.error("Failed to delete files in folder:", err);
@@ -2199,15 +2965,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               try {
                 await Promise.all(
                   filesInFolder.map((f) =>
-                    deleteFileInProject(projectId, f.path)
-                  )
+                    deleteFileInProject(projectId, f.path),
+                  ),
                 );
               } catch {}
             }
             setFiles((prev) => {
               const filtered = prev.filter(
                 (f) =>
-                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath
+                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath,
               );
               const deletedActiveFile = filesInFolder.some((f) => f.isActive);
               if (deletedActiveFile && filtered.length > 0) {
@@ -2224,12 +2990,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             console.error("Failed to delete folder:", err);
             toast.error("Failed to delete folder");
           }
-        }
+        },
       );
     }
   };
 
-  const selectFile = (filePathOrId: string) => {
+  // Debounce file selection to prevent performance issues with rapid switching
+  const fileSelectionTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const selectFile = useCallback((filePathOrId: string) => {
     console.log("🎯 User selecting file:", filePathOrId);
 
     // Mark user interaction to prevent sync interference
@@ -2238,22 +3007,47 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Log for debugging
     console.log(
       "🛡️ User interaction timestamp set:",
-      userInteractionRef.current
+      userInteractionRef.current,
     );
 
-    setFiles((prev) =>
-      prev.map((f) => ({
-        ...f,
-        isActive: f.id === filePathOrId || f.path === filePathOrId,
-      }))
-    );
-    setPendingCode(null);
-    setPendingInlineCode(null);
-  };
+    // Clear previous timeout
+    if (fileSelectionTimeoutRef.current) {
+      clearTimeout(fileSelectionTimeoutRef.current);
+    }
+
+    // Debounce the actual file selection to prevent rapid switching issues
+    fileSelectionTimeoutRef.current = setTimeout(() => {
+      setFiles((prev) => {
+        // Only update if selection actually changed to prevent unnecessary re-renders
+        const currentActiveFile = prev.find((f) => f.isActive);
+        const targetFile = prev.find(
+          (f) => f.id === filePathOrId || f.path === filePathOrId,
+        );
+
+        if (currentActiveFile === targetFile) {
+          return prev; // No change needed
+        }
+
+        return prev.map((f) => ({
+          ...f,
+          isActive: f.id === filePathOrId || f.path === filePathOrId,
+        }));
+      });
+    }, 50); // 50ms debounce - responsive but prevents rapid switching
+  }, []);
+
+  // Cleanup file selection timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (fileSelectionTimeoutRef.current) {
+        clearTimeout(fileSelectionTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const renameFile = (filePathOrId: string) => {
     const file = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
+      (f) => f.id === filePathOrId || f.path === filePathOrId,
     );
     if (!file) return;
 
@@ -2265,8 +3059,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       prev.map((f) =>
         f.id === filePathOrId || f.path === filePathOrId
           ? { ...f, name: newName, language }
-          : f
-      )
+          : f,
+      ),
     );
   };
 
@@ -2280,7 +3074,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     // Update local state immediately for responsive UI
     const updatedFiles = files.map((f) =>
-      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f
+      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f,
     );
     setFiles(updatedFiles);
 
@@ -2433,6 +3227,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               deleteFolder={deleteFolder}
               deleteFile={deleteFile}
               renameFile={renameFile}
+              dirtyPaths={dirtyPaths}
             />
           </div>
         </div>
@@ -2532,15 +3327,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     error
                       ? `Error: ${error}`
                       : isReady
-                      ? "WebContainer runtime is ready"
-                      : "Initializing WebContainer runtime..."
+                        ? "WebContainer runtime is ready"
+                        : "Initializing WebContainer runtime..."
                   }
                 >
                   {isReady
                     ? "Runtime Ready"
                     : error
-                    ? "Runtime Error"
-                    : "Starting Runtime..."}
+                      ? "Runtime Error"
+                      : "Starting Runtime..."}
                 </span>
               </div>
 
@@ -2549,7 +3344,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 onClick={() => {
                   console.log(
                     "Terminal button clicked, current state:",
-                    showTerminal
+                    showTerminal,
                   );
                   setShowTerminal(!showTerminal);
                 }}
@@ -2567,23 +3362,33 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           {/* Code Editor */}
           <div className="flex-1">
             {activeFile ? (
-              <CodeEditor
-                ref={codeEditorRef}
-                language={activeFile.language}
-                path={activeFile.path}
-                height="100%"
-                theme={theme === "light" ? "light" : "dark"}
-                bottomPadding={terminalHeight + 48}
-                onChange={updateFileContent}
-                value={activeFile.content}
-                pendingCode={pendingCode}
-                showDiff={!!pendingCode && responseType === "generation"}
-                diffBase={diffBaseContent}
-                onInlineEdit={handleInlineEdit}
-                pendingInlineCode={pendingInlineCode}
-                onAcceptInlineEdit={handleAcceptInlineEdit}
-                onRejectInlineEdit={handleRejectInlineEdit}
-              />
+              (() => {
+                const pending = getPendingForPath(activeFile.path);
+                const editorPendingCode = pending?.pendingCode ?? null;
+                const editorPendingInline = pending?.pendingInlineCode ?? null;
+                const editorDiffBase = pending?.diffBase ?? null;
+                return (
+                  <CodeEditor
+                    ref={codeEditorRef}
+                    language={activeFile.language}
+                    path={activeFile.path}
+                    height="100%"
+                    theme={theme === "light" ? "light" : "dark"}
+                    bottomPadding={terminalHeight + 48}
+                    onChange={updateFileContent}
+                    value={activeFile.content}
+                    pendingCode={editorPendingCode}
+                    showDiff={
+                      !!editorPendingCode && responseType === "generation"
+                    }
+                    diffBase={editorDiffBase}
+                    onInlineEdit={handleInlineEdit}
+                    pendingInlineCode={editorPendingInline}
+                    onAcceptInlineEdit={handleAcceptInlineEdit}
+                    onRejectInlineEdit={handleRejectInlineEdit}
+                  />
+                );
+              })()
             ) : (
               <div className="flex items-center justify-center h-full text-gray-500">
                 No file selected
@@ -2864,7 +3669,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                           {activity.data.commands.map(
                                             (
                                               cmd: SuggestedCommand,
-                                              cmdIdx: number
+                                              cmdIdx: number,
                                             ) => (
                                               <div
                                                 key={cmdIdx}
@@ -2879,7 +3684,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                               >
                                                 {cmd.command}
                                               </div>
-                                            )
+                                            ),
                                           )}
                                         </div>
                                         <div className="flex gap-2">
@@ -2887,7 +3692,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                             onClick={() => {
                                               if (!isReady) {
                                                 setShouldRunCommandsWhenReady(
-                                                  true
+                                                  true,
                                                 );
                                                 setShowTerminal(true);
                                                 // Show summary immediately when queueing commands
@@ -2907,8 +3712,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                             {isExecutingCommands
                                               ? "Running…"
                                               : isReady
-                                              ? "Accept & Run"
-                                              : "Accept & Queue"}
+                                                ? "Accept & Run"
+                                                : "Accept & Queue"}
                                           </Button>
                                           <Button
                                             onClick={() => {
@@ -2932,11 +3737,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                                                         "rejected",
                                                                     },
                                                                   }
-                                                                : a
+                                                                : a,
                                                           ),
                                                       }
-                                                    : msg
-                                                )
+                                                    : msg,
+                                                ),
                                               );
                                               // Don't clear commands on skip - they remain available
                                               // Show pending summary after commands are skipped
@@ -3051,8 +3856,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             {isExecutingCommands
                               ? "Running…"
                               : isReady
-                              ? "Accept & Run"
-                              : "Accept & Queue"}
+                                ? "Accept & Run"
+                                : "Accept & Queue"}
                           </Button>
                         </div>
                       </div>
@@ -3128,7 +3933,99 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 </div>
               )}
             </div>
+            {/* Batch Accept/Reject UI */}
+            {pendingFileUpdatesBatchId && (
+              <div className="flex-shrink-0 px-4 pb-4">
+                <div
+                  className="p-4 border rounded-lg"
+                  style={{
+                    backgroundColor: "var(--sidebar-message-bg)",
+                    borderColor: "var(--sidebar-border)",
+                  }}
+                >
+                  <div className="flex items-center gap-2 mb-3">
+                    <div className="w-2 h-2 bg-orange-500 rounded-full"></div>
+                    <span
+                      className="text-sm font-medium"
+                      style={{ color: "var(--sidebar-text)" }}
+                    >
+                      Pending Changes
+                    </span>
+                  </div>
 
+                  <div className="mb-3">
+                    {(() => {
+                      // Primary source: pendingFileUpdates (set synchronously with all files)
+                      const allBatchFiles = new Set<string>();
+
+                      // Add files from pendingFileUpdates (this is the authoritative source)
+                      pendingFileUpdates.forEach((fu) => {
+                        const normPath = fu.path.startsWith("/")
+                          ? fu.path
+                          : `/${fu.path}`;
+                        allBatchFiles.add(normPath);
+                      });
+
+                      // Also add any files from pendingFileEdits with the same batch ID
+                      // (in case some files were added later or modified)
+                      const batchFiles = pendingFileEdits.filter(
+                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId,
+                      );
+                      batchFiles.forEach((f) => allBatchFiles.add(f.path));
+
+                      const filesArray = Array.from(allBatchFiles);
+
+                      return (
+                        <>
+                          <div
+                            className="text-sm mb-2"
+                            style={{ color: "var(--sidebar-text)" }}
+                          >
+                            {filesArray.length} file
+                            {filesArray.length !== 1 ? "s" : ""} will be
+                            modified:
+                          </div>
+                          <div className="space-y-1">
+                            {filesArray.map((filePath, idx) => (
+                              <div
+                                key={idx}
+                                className="text-xs px-2 py-1 rounded border"
+                                style={{
+                                  backgroundColor:
+                                    theme === "dark" ? "#2a2a2a" : "#f5f5f5",
+                                  borderColor: "var(--sidebar-border)",
+                                  color: "var(--sidebar-text-secondary)",
+                                }}
+                              >
+                                {String(filePath)}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={handleAcceptCode}
+                      className="h-7 px-3 text-sm"
+                    >
+                      Accept All Changes
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={handleUndoCode}
+                      className="h-7 px-3 text-sm"
+                    >
+                      Reject All Changes
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}{" "}
             {/* Sample Prompts - Show when no messages */}
             {chatHistory.length === 0 && (
               <div className="flex-shrink-0 px-4 pb-2">
@@ -3151,7 +4048,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 </div>
               </div>
             )}
-
             {/* Instructions Input - Moved to bottom */}
             <div
               className="flex-shrink-0 p-4 border-t"
@@ -3191,7 +4087,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       </Mention.Portal>
                     </Mention.Root>
                   </div>
-                  {(pendingCode || pendingFileUpdates.length > 0) &&
+                  {/* Only show accept/reject for individual file edits, not batch updates */}
+                  {getPendingForPath(activeFile?.path)?.pendingCode != null &&
+                    !pendingFileUpdatesBatchId && // Don't show for batch updates
                     responseType === "generation" && (
                       <div className="flex items-center gap-1.5">
                         <Button
@@ -3383,7 +4281,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   tooltip="Refresh preview"
                   onClick={() => {
                     const iframe = document.querySelector(
-                      'iframe[title="Preview"]'
+                      'iframe[title="Preview"]',
                     ) as HTMLIFrameElement | null;
                     if (iframe) iframe.src = iframe.src;
                   }}

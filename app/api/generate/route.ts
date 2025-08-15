@@ -36,10 +36,10 @@ export async function POST(request: NextRequest) {
 2. Follow the user's instructions precisely
 3. Determine if the request requires code generation, execution (if the user is asking to run a script or project), or is just asking for explanation
 4. If source code is empty, create new code based on the instructions
-5. Return the response in FIVE distinct sections: TYPE, CODE (if applicable), EXPLANATION, COMMANDS, and AGENT.
-   - If TYPE is "explanation", do NOT include CODE or COMMANDS content that implies code changes are pending. Focus on a clear summary in EXPLANATION.
-   - If TYPE is "generation", INCLUDE CODE (full file content) and, when applicable, COMMANDS.
-   - If TYPE is "execution", focus on returning only COMMANDS necessary to achieve the task. Keep CODE and EXPLANATION empty unless essential. Choose exeution type if the user is asking to run a script or project.
+5. Return the response in FOUR distinct sections: TYPE, FILES (for code changes), EXPLANATION, COMMANDS, and AGENT.
+   - If TYPE is "explanation", do NOT include FILES or COMMANDS content that implies code changes are pending. Focus on a clear summary in EXPLANATION.
+   - If TYPE is "generation", INCLUDE FILES (with all modified files) and, when applicable, COMMANDS.
+   - If TYPE is "execution", focus on returning only COMMANDS necessary to achieve the task. Keep FILES and EXPLANATION empty unless essential. Choose execution type if the user is asking to run a script or project.
 6. Ensure any generated code is syntactically correct and follows best practices
 7. If the instruction is unclear, ask for clarification
 
@@ -59,9 +59,10 @@ IMPORTANT RESTRICTIONS:
 
 MULTI-FILE CONTEXT AND EDITS:
 - You may be provided multiple files as context. Each will be labeled with its file name and path.
-- You can plan and describe edits across multiple files when needed to satisfy the instruction.
-- However, the CODE section must contain only the full updated content for the current active file indicated in Context. Do not include other files in the CODE section.
-- For any additional file changes, clearly describe the necessary edits with filenames and code snippets in the EXPLANATION section.
+- When your response needs to modify files, use the FILES array in your response to include all changed files.
+- Each file in the FILES array should contain the complete updated content for that file.
+- For multi-file changes, include ALL modified files in the FILES array.
+- The FILES array is the primary mechanism for applying code changes.
 
 PACKAGE MANAGEMENT:
 - When your code changes require new packages, ALWAYS include package.json in the FILES section with the updated dependencies.
@@ -198,7 +199,6 @@ Please create new code based on these instructions. Since no source code was pro
       type: 'object',
       properties: {
         type: { type: 'string', enum: ['generation', 'explanation', 'execution', 'unsupported'] },
-        code: { anyOf: [{ type: 'string' }, { type: 'null' }] },
         explanation: { anyOf: [{ type: 'string' }, { type: 'null' }] },
         commands: {
           anyOf: [
@@ -243,7 +243,7 @@ Please create new code based on these instructions. Since no source code was pro
           additionalProperties: false
         },
       },
-      required: ['type', 'code', 'explanation', 'commands', 'files', 'agent'],
+      required: ['type', 'explanation', 'commands', 'files', 'agent'],
       additionalProperties: false
     } as const;
 
