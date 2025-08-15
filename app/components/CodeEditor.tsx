@@ -212,11 +212,11 @@ function CodeEditorInternal(
     }
   }, [currentTheme]);
 
-  // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-  // @ts-ignore - Monaco editor types not available in production build environment
   const handleEditorDidMount = useCallback(
     (
       editor: editor.IStandaloneCodeEditor,
+      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+      // @ts-ignore - Monaco editor types not available in production build environment
       monaco: typeof import("monaco-editor"),
     ) => {
       editorRef.current = editor;
