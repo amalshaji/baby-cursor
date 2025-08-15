@@ -34,6 +34,7 @@ import {
   TerminalIcon,
   Undo2,
   Zap,
+  Search,
 } from "lucide-react";
 import { toast } from "sonner";
 import Image from "next/image";
@@ -44,9 +45,17 @@ import MarkdownRenderer from "./components/MarkdownRenderer";
 import TerminalPane from "./components/TerminalPane";
 import ThemeSwitcher from "./components/ThemeSwitcher";
 import { useTheme } from "./contexts/ThemeContext";
+import {
+  CommandDialog,
+  CommandInput,
+  CommandList,
+  CommandGroup,
+  CommandItem,
+  CommandEmpty,
+} from "@/components/ui/command";
 import { useWebContainer } from "./hooks/useWebContainer";
 import ActivityPill from "./components/ActivityPill";
-import FolderTree from "./components/FolderTree";
+// FolderTree (file explorer) removed per request
 import ConfirmDialog, {
   type ConfirmState,
 } from "./components/dialogs/ConfirmDialog";
@@ -65,7 +74,6 @@ import type {
   File,
   FileEditActivity,
   FileUpdate,
-  FolderTreeItem,
   SuggestedCommand,
 } from "./types";
 import {
@@ -86,7 +94,7 @@ import {
 // ActivityPill moved to ./components/ActivityPill
 
 export default function Home() {
-  const { theme } = useTheme();
+  const { theme, toggleTheme } = useTheme();
   const [files, setFiles] = useState<File[]>([
     {
       id: "1",
@@ -133,25 +141,12 @@ console.log('10 / 5 =', calculate(10, 5, 'divide'));
 console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     },
   ]);
-  const [folderTree, setFolderTree] = useState<FolderTreeItem[]>([]);
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
-    new Set()
-  );
-  const [discoveredDirectories, setDiscoveredDirectories] = useState<
-    Set<string>
-  >(new Set());
+  const [, setDiscoveredDirectories] = useState<Set<string>>(new Set());
   const [pendingCode, setPendingCode] = useState<string | null>(null);
   const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
     []
   );
-  const [showFileExplorer, setShowFileExplorer] = useState(false);
-  const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("baby-cursor-left-sidebar-width");
-      return saved ? parseInt(saved, 10) : 280;
-    }
-    return 280;
-  });
+  // sidebar width (chat/sidebar) remains
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-sidebar-width");
@@ -165,7 +160,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return 320;
   });
   const [isResizing, setIsResizing] = useState(false);
-  const [isResizingLeft, setIsResizingLeft] = useState(false);
   const [showTerminal, setShowTerminal] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(200);
   const [isResizingTerminal, setIsResizingTerminal] = useState(false);
@@ -259,7 +253,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const instructionRef = useRef<HTMLTextAreaElement>(null);
-  const leftSidebarRef = useRef<HTMLDivElement>(null);
+  // left sidebar (file explorer) removed
   const sidebarRef = useRef<HTMLDivElement>(null);
   const resizeRef = useRef<HTMLDivElement>(null);
   const terminalResizeRef = useRef<HTMLDivElement>(null);
@@ -299,209 +293,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     description?: string;
   } | null>(null);
   const [projectsDialogOpen, setProjectsDialogOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
 
-  // Utility function to build folder tree from files and discovered directories
-  const buildFolderTree = (
-    fileList: File[],
-    directories: Set<string>
-  ): FolderTreeItem[] => {
-    const tree: FolderTreeItem[] = [];
-    const pathMap = new Map<string, FolderTreeItem>();
+  // Folder tree generation and broadcasting removed (file explorer removed)
 
-    // First, create folder structure from discovered directories
-    directories.forEach((dirPath) => {
-      const pathParts = dirPath.split("/").filter((part) => part !== "");
-      let currentPath = "";
-      let currentLevel = tree;
+  // (Removed window event listeners for file explorer actions)
 
-      pathParts.forEach((part) => {
-        currentPath = currentPath ? `${currentPath}/${part}` : `/${part}`;
-
-        let existingItem = pathMap.get(currentPath);
-
-        if (!existingItem) {
-          const newItem: FolderTreeItem = {
-            name: part,
-            path: currentPath,
-            type: "folder",
-            isExpanded: expandedFolders.has(currentPath),
-            children: [],
-            file: undefined,
-          };
-
-          pathMap.set(currentPath, newItem);
-          currentLevel.push(newItem);
-          existingItem = newItem;
-        }
-
-        currentLevel = existingItem.children!;
-      });
-    });
-
-    // Then, add files to the tree structure
-    fileList.forEach((file) => {
-      const pathParts = file.path.split("/").filter((part) => part !== "");
-      let currentPath = "";
-      let currentLevel = tree;
-
-      pathParts.forEach((part, index) => {
-        currentPath = currentPath ? `${currentPath}/${part}` : `/${part}`;
-        const isFile = index === pathParts.length - 1;
-
-        let existingItem = pathMap.get(currentPath);
-
-        if (!existingItem) {
-          const newItem: FolderTreeItem = {
-            name: part,
-            path: currentPath,
-            type: isFile ? "file" : "folder",
-            isExpanded: expandedFolders.has(currentPath),
-            children: isFile ? undefined : [],
-            file: isFile ? file : undefined,
-          };
-
-          pathMap.set(currentPath, newItem);
-          currentLevel.push(newItem);
-          existingItem = newItem;
-        } else if (isFile) {
-          existingItem.file = file;
-        }
-
-        if (!isFile) {
-          currentLevel = existingItem.children!;
-        }
-      });
-    });
-
-    return tree.sort((a, b) => {
-      if (a.type !== b.type) {
-        return a.type === "folder" ? -1 : 1; // Folders first
-      }
-      return a.name.localeCompare(b.name);
-    });
-  };
-
-  // Update folder tree whenever files or directories change and broadcast to layout sidebar
-  React.useEffect(() => {
-    const tree = buildFolderTree(files, discoveredDirectories);
-    setFolderTree(tree);
-    try {
-      window.dispatchEvent(
-        new CustomEvent("app:folder-tree", { detail: { items: tree } })
-      );
-      const active = files.find((f) => f.isActive);
-      if (active) {
-        window.dispatchEvent(
-          new CustomEvent("app:active-file", { detail: { path: active.path } })
-        );
-      }
-    } catch {
-      /* ignore */
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [files, discoveredDirectories, expandedFolders]);
-
-  // Listen for sidebar actions (selection and file ops)
-  React.useEffect(() => {
-    const handleSelectFile = (e: Event) => {
-      const ce = e as CustomEvent<{ path?: string }>;
-      const path = ce.detail?.path;
-      if (!path) return;
-      const file = filesRef.current.find((f) => f.path === path);
-      if (file) selectFile(file.id);
-    };
-    const handleCreateFile = (e: Event) => {
-      const ce = e as CustomEvent<{ folderPath?: string; name?: string }>;
-      if (!ce.detail?.name) return;
-      void createNewFile(ce.detail.folderPath, ce.detail.name);
-    };
-    const handleCreateFolder = (e: Event) => {
-      const ce = e as CustomEvent<{ folderPath?: string }>;
-      const target = ce.detail?.folderPath;
-      if (!target) return;
-      (async () => {
-        const normalized = target.startsWith("/") ? target : `/${target}`;
-        try {
-          if (webcontainer && isReady) {
-            await createDirectory(normalized);
-          }
-          setExpandedFolders((prev) => new Set([...prev, normalized]));
-        } catch {}
-      })();
-    };
-    const handleDeleteFile = (e: Event) => {
-      const ce = e as CustomEvent<{ path?: string }>;
-      const path = ce.detail?.path;
-      if (!path) return;
-      const file = filesRef.current.find((f) => f.path === path);
-      if (file) void deleteFile(file.id);
-    };
-    const handleDeleteFolder = (e: Event) => {
-      const ce = e as CustomEvent<{ folderPath?: string }>;
-      const folderPath = ce.detail?.folderPath;
-      if (folderPath) void deleteFolder(folderPath);
-    };
-    window.addEventListener("app:select-file", handleSelectFile);
-    window.addEventListener("app:create-file", handleCreateFile);
-    window.addEventListener("app:create-folder", handleCreateFolder);
-    window.addEventListener("app:delete-file", handleDeleteFile);
-    window.addEventListener("app:delete-folder", handleDeleteFolder);
-    return () => {
-      window.removeEventListener("app:select-file", handleSelectFile);
-      window.removeEventListener("app:create-file", handleCreateFile);
-      window.removeEventListener("app:create-folder", handleCreateFolder);
-      window.removeEventListener("app:delete-file", handleDeleteFile);
-      window.removeEventListener("app:delete-folder", handleDeleteFolder);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isReady, webcontainer]);
-
-  // Folder management functions
-  const toggleFolderExpansion = (folderPath: string) => {
-    setExpandedFolders((prev) => {
-      const newSet = new Set(prev);
-      if (newSet.has(folderPath)) {
-        newSet.delete(folderPath);
-      } else {
-        newSet.add(folderPath);
-      }
-      return newSet;
-    });
-  };
-
-  const createNewFolder = async () => {
-    const folderPath = prompt(
-      "Enter folder path (e.g., 'src' or 'src/components'):"
-    );
-    if (!folderPath) return;
-    const normalizedPath = folderPath.startsWith("/")
-      ? folderPath
-      : `/${folderPath}`;
-    openConfirm(`Create folder at ${normalizedPath}?`, "", async () => {
-      try {
-        if (webcontainer && isReady) {
-          // Use shell via runCommandAndWait so WC owns the operation
-          await runCommandAndWait(`mkdir -p ${JSON.stringify(normalizedPath)}`);
-        }
-        setExpandedFolders((prev) => new Set([...prev, normalizedPath]));
-      } catch (err) {
-        console.error("Failed to create folder:", err);
-        toast.error("Failed to create folder");
-      }
-    });
-  };
-
-  // Helper function to check if a folder is a system/dependency folder
-  const isSystemFolder = (folderName: string): boolean => {
-    return [
-      "node_modules",
-      "dist",
-      "build",
-      ".next",
-      ".git",
-      "__pycache__",
-    ].includes(folderName);
-  };
+  // Folder tree and related helpers removed (file explorer removed)
 
   // Auto-scroll to bottom when chat history changes or when loading
   useEffect(() => {
@@ -583,47 +381,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setIsResizing(true);
   };
 
-  // Handle left sidebar resizing
-  useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isResizingLeft || !leftSidebarRef.current) return;
-
-      const containerRect =
-        leftSidebarRef.current.parentElement?.getBoundingClientRect();
-      if (!containerRect) return;
-
-      const newWidth = e.clientX - containerRect.left;
-      const minWidth = 200;
-      const rightWidth = sidebarRef.current
-        ? sidebarRef.current.getBoundingClientRect().width
-        : 0;
-      const maxWidth = Math.max(0, containerRect.width - rightWidth); // fill remaining space
-
-      setLeftSidebarWidth(Math.max(minWidth, Math.min(maxWidth, newWidth)));
-    };
-
-    const handleMouseUp = () => {
-      setIsResizingLeft(false);
-      document.body.style.cursor = "default";
-      document.body.style.userSelect = "auto";
-    };
-
-    if (isResizingLeft) {
-      document.addEventListener("mousemove", handleMouseMove);
-      document.addEventListener("mouseup", handleMouseUp);
-      document.body.style.cursor = "ew-resize";
-      document.body.style.userSelect = "none";
-    }
-
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isResizingLeft]);
-
-  const handleLeftResizeStart = () => {
-    setIsResizingLeft(true);
-  };
+  // Left sidebar (file explorer) resizing logic removed
 
   // Handle terminal resizing
   useEffect(() => {
@@ -1296,13 +1054,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     localStorage.setItem("baby-cursor-sidebar-width", sidebarWidth.toString());
   }, [sidebarWidth]);
 
-  // Save left sidebar width to localStorage
-  useEffect(() => {
-    localStorage.setItem(
-      "baby-cursor-left-sidebar-width",
-      leftSidebarWidth.toString()
-    );
-  }, [leftSidebarWidth]);
+  // left sidebar removed
 
   // Removed: createCheckpoint
 
@@ -2019,6 +1771,21 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   };
 
+  // Global command palette shortcut (Cmd/Ctrl+J)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // (Focus editor event listener removed)
+
   // Speech recording functionality
   const {
     state: speechState,
@@ -2052,223 +1819,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return `${mins}:${secs.toString().padStart(2, "0")}`;
   };
 
-  // File management functions
-  const createNewFile = async (folderPath?: string, providedName?: string) => {
-    const fileName = providedName ?? prompt("Enter file name:", "untitled.js");
-    if (!fileName) return;
-    const language = getLanguageFromFileName(fileName);
-    const defaultContent = `// ${fileName}\n`;
-    const fullPath =
-      folderPath && folderPath !== "/"
-        ? `${folderPath.replace(/\/$/, "")}/${fileName}`
-        : `/${fileName}`;
-    try {
-      if (webcontainer && isReady) {
-        await runCommandAndWait(
-          `bash -lc "printf %s ${JSON.stringify(
-            defaultContent
-          )} > ${JSON.stringify(fullPath)}"`
-        );
-      }
-      if (projectId) {
-        try {
-          await saveFile(projectId, fullPath, defaultContent);
-        } catch {}
-      }
-      const newFile: File = {
-        id: fullPath,
-        name: fileName,
-        content: defaultContent,
-        language,
-        isActive: false,
-        timestamp: new Date(),
-        path: fullPath,
-      };
-      setFiles((prev) => {
-        const updated = prev.map((f) => ({ ...f, isActive: false }));
-        return [...updated, { ...newFile, isActive: true }];
-      });
-      if (folderPath && folderPath !== "/") {
-        setExpandedFolders((prev) => new Set([...prev, folderPath]));
-      }
-    } catch (err) {
-      console.error("Failed to create file:", err);
-      toast.error("Failed to create file");
-    }
-  };
+  // createNewFile removed (file explorer/file creation UI removed)
 
-  const deleteFile = async (filePathOrId: string) => {
-    console.log("deleteFile", filePathOrId);
-    const willDelete = files.some(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
-    );
-    const remaining = willDelete ? files.length - 1 : files.length;
-    if (remaining < 1) {
-      toast.error("Cannot delete the last file");
-      return;
-    }
+  // deleteFile removed (file explorer/file deletion UI removed)
 
-    console.log("files", files);
-    const fileToDelete = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
-    );
-    console.log("fileToDelete", fileToDelete);
-    if (!fileToDelete) return;
-    openConfirm(
-      `Delete ${fileToDelete.path}?`,
-      "This action cannot be undone.",
-      async () => {
-        try {
-          if (webcontainer && isReady) {
-            await runCommandAndWait(`rm ${JSON.stringify(fileToDelete.path)}`);
-          }
-          if (projectId) {
-            try {
-              await deleteFileInProject(projectId, fileToDelete.path);
-            } catch (err) {
-              console.error("Failed to delete file in project:", err);
-              toast.error("Failed to delete file in project");
-            }
-          }
-          setFiles((prev) => {
-            const filtered = prev.filter(
-              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path
-            );
-            if (fileToDelete.isActive && filtered.length > 0) {
-              filtered[0].isActive = true;
-            }
-            return filtered;
-          });
-        } catch (err) {
-          console.error("Failed to delete file:", err);
-          toast.error("Failed to delete file from filesystem");
-        }
-      }
-    );
-  };
+  // deleteFolder removed (file explorer/folder deletion UI removed)
 
-  const deleteFolder = async (folderPath: string) => {
-    const filesInFolder = files.filter(
-      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath
-    );
+  // selectFile removed (file explorer selection removed)
 
-    if (filesInFolder.length === 0) {
-      openConfirm(`Delete empty folder ${folderPath}?`, "", async () => {
-        try {
-          if (webcontainer && isReady) {
-            await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
-          }
-          if (projectId) {
-            try {
-              const folderPrefix = folderPath.endsWith("/")
-                ? folderPath
-                : `${folderPath}/`;
-              await Promise.all(
-                files
-                  .filter(
-                    (f) =>
-                      f.path.startsWith(folderPrefix) || f.path === folderPath
-                  )
-                  .map((f) => deleteFileInProject(projectId, f.path))
-              );
-            } catch (err) {
-              console.error("Failed to delete files in folder:", err);
-              toast.error("Failed to delete files in folder");
-            }
-          }
-          setExpandedFolders((prev) => {
-            const newSet = new Set(prev);
-            newSet.delete(folderPath);
-            return newSet;
-          });
-        } catch (err) {
-          console.error("Failed to delete folder:", err);
-          toast.error("Failed to delete folder");
-        }
-      });
-    } else {
-      openConfirm(
-        `Delete folder ${folderPath}?`,
-        `This will delete ${filesInFolder.length} file(s) inside.`,
-        async () => {
-          try {
-            if (webcontainer && isReady) {
-              await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
-            }
-            if (projectId) {
-              try {
-                await Promise.all(
-                  filesInFolder.map((f) =>
-                    deleteFileInProject(projectId, f.path)
-                  )
-                );
-              } catch {}
-            }
-            setFiles((prev) => {
-              const filtered = prev.filter(
-                (f) =>
-                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath
-              );
-              const deletedActiveFile = filesInFolder.some((f) => f.isActive);
-              if (deletedActiveFile && filtered.length > 0) {
-                filtered[0].isActive = true;
-              }
-              return filtered;
-            });
-            setExpandedFolders((prev) => {
-              const newSet = new Set(prev);
-              newSet.delete(folderPath);
-              return newSet;
-            });
-          } catch (err) {
-            console.error("Failed to delete folder:", err);
-            toast.error("Failed to delete folder");
-          }
-        }
-      );
-    }
-  };
-
-  const selectFile = (filePathOrId: string) => {
-    console.log("🎯 User selecting file:", filePathOrId);
-
-    // Mark user interaction to prevent sync interference
-    userInteractionRef.current = Date.now();
-
-    // Log for debugging
-    console.log(
-      "🛡️ User interaction timestamp set:",
-      userInteractionRef.current
-    );
-
-    setFiles((prev) =>
-      prev.map((f) => ({
-        ...f,
-        isActive: f.id === filePathOrId || f.path === filePathOrId,
-      }))
-    );
-    setPendingCode(null);
-    setPendingInlineCode(null);
-  };
-
-  const renameFile = (filePathOrId: string) => {
-    const file = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId
-    );
-    if (!file) return;
-
-    const newName = prompt("Enter new name:", file.name);
-    if (!newName || newName === file.name) return;
-
-    const language = getLanguageFromFileName(newName);
-    setFiles((prev) =>
-      prev.map((f) =>
-        f.id === filePathOrId || f.path === filePathOrId
-          ? { ...f, name: newName, language }
-          : f
-      )
-    );
-  };
+  // renameFile removed (file explorer rename removed)
 
   // moved to ./lib/editor-utils
 
@@ -2359,84 +1918,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           })()}
         </div>
       )}
-      {/* File Explorer */}
-      {projectGuard === "valid" && showFileExplorer && (
-        <div
-          ref={leftSidebarRef}
-          className="h-full border-r flex flex-col relative"
-          style={{
-            backgroundColor: "var(--sidebar-bg)",
-            borderRightColor: "var(--sidebar-border)",
-            width: `${leftSidebarWidth}px`,
-          }}
-        >
-          <div
-            className={`absolute top-0 right-0 w-1 h-full cursor-ew-resize transition-all z-10 ${
-              isResizingLeft
-                ? "bg-blue-500 opacity-100"
-                : "hover:bg-blue-500 hover:opacity-50"
-            }`}
-            onMouseDown={handleLeftResizeStart}
-            title="Drag to resize file explorer"
-          />
-          {/* File Explorer Header */}
-          <div
-            className="flex-shrink-0 p-3 border-b flex items-center justify-between"
-            style={{
-              backgroundColor: "var(--sidebar-header-bg)",
-              borderBottomColor: "var(--sidebar-border)",
-            }}
-          >
-            <div
-              className="text-sm font-medium"
-              style={{ color: "var(--sidebar-text)" }}
-            >
-              Files
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => createNewFile()}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
-                title="New File"
-                style={{ color: "var(--sidebar-text)" }}
-              >
-                📄
-              </button>
-              <button
-                onClick={createNewFolder}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
-                title="New Folder"
-                style={{ color: "var(--sidebar-text)" }}
-              >
-                📁
-              </button>
-              <button
-                onClick={() => setShowFileExplorer(false)}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
-                title="Hide Explorer"
-                style={{ color: "var(--sidebar-text)" }}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-
-          {/* Folder Tree */}
-          <div className="flex-1 overflow-y-auto p-2">
-            <FolderTree
-              items={folderTree}
-              theme={theme}
-              isSystemFolder={isSystemFolder}
-              toggleFolderExpansion={toggleFolderExpansion}
-              selectFile={selectFile}
-              createNewFile={createNewFile}
-              deleteFolder={deleteFolder}
-              deleteFile={deleteFile}
-              renameFile={renameFile}
-            />
-          </div>
-        </div>
-      )}
+      {/* File Explorer removed */}
 
       {/* Main Content Area */}
       <div
@@ -2678,6 +2160,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               variant="default"
             >
               New Chat
+            </Button>
+            <Button
+              onClick={() => setCommandOpen(true)}
+              variant="ghost"
+              size="sm"
+              className="text-xs"
+              title="Open command palette (⌘J)"
+            >
+              <div className="flex items-center gap-2">
+                <Search className="size-4" />
+                <span className="text-xs text-muted-foreground">⌘J</span>
+              </div>
             </Button>
           </div>
         </div>
@@ -3413,6 +2907,50 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           }, 100);
         }}
       />
+      {/* Command Palette */}
+      <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
+        <CommandInput placeholder="Type a command or search..." />
+        <CommandList>
+          <CommandEmpty>No results.</CommandEmpty>
+          <CommandGroup heading="General">
+            <CommandItem
+              onSelect={() => {
+                setProjectsDialogOpen(true);
+                setCommandOpen(false);
+              }}
+            >
+              Manage Projects
+            </CommandItem>
+            <CommandItem
+              onSelect={() => {
+                setShowTerminal(true);
+                setCommandOpen(false);
+              }}
+            >
+              Open Terminal
+            </CommandItem>
+            <CommandItem
+              onSelect={() => {
+                toggleTheme();
+                setCommandOpen(false);
+              }}
+            >
+              Switch Theme
+            </CommandItem>
+            <CommandItem
+              onSelect={() => {
+                handleNewChat();
+                setCommandOpen(false);
+              }}
+            >
+              New Chat
+            </CommandItem>
+            {/* File creation and explorer toggling commands removed */}
+            {/* Clear Terminal command removed per request */}
+          </CommandGroup>
+          {/* Navigation group removed (Focus Editor command removed) */}
+        </CommandList>
+      </CommandDialog>
     </div>
   );
 }

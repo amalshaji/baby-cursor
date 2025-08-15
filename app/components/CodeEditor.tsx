@@ -1,7 +1,14 @@
 "use client";
 
 import { Editor, DiffEditor } from "@monaco-editor/react";
-import React, { useState, useRef, useCallback, forwardRef, useImperativeHandle, useEffect } from "react";
+import React, {
+  useState,
+  useRef,
+  useCallback,
+  forwardRef,
+  useImperativeHandle,
+  useEffect,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Check, X } from "lucide-react";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -13,7 +20,9 @@ import { useTheme } from "../contexts/ThemeContext";
 // Minimal TypeScript worker interfaces to avoid using 'any'
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore - Monaco editor types not available in production build environment
-type TypeScriptWorkerAccessor = (uri: import("monaco-editor").Uri) => Promise<TypeScriptWorkerService>;
+type TypeScriptWorkerAccessor = (
+  uri: import("monaco-editor").Uri
+) => Promise<TypeScriptWorkerService>;
 interface TypeScriptWorkerService {
   getSyntacticDiagnostics(fileName: string): Promise<readonly TSDiagnostic[]>;
   getSemanticDiagnostics(fileName: string): Promise<readonly TSDiagnostic[]>;
@@ -74,25 +83,31 @@ type MonacoMarker = {
 
 export interface CodeEditorRef {
   getDiagnostics: () => MonacoMarker[];
-  getDiagnosticsForCode: (code: string, language: string) => Promise<MonacoMarker[]>;
+  getDiagnosticsForCode: (
+    code: string,
+    language: string
+  ) => Promise<MonacoMarker[]>;
 }
 
-function CodeEditorInternal({
-  language = "typescript",
-  defaultValue = '// Welcome to Monaco Editor\nconsole.log("Hello, World!");',
-  height = "400px",
-  path,
-  onChange,
-  value: externalValue,
-  pendingCode,
-  showDiff = false,
-  diffBase = null,
-  onInlineEdit,
-  pendingInlineCode,
-  onAcceptInlineEdit,
-  onRejectInlineEdit,
-  bottomPadding = 0,
-}: CodeEditorProps, ref: React.Ref<CodeEditorRef>) {
+function CodeEditorInternal(
+  {
+    language = "typescript",
+    defaultValue = '// Welcome to Monaco Editor\nconsole.log("Hello, World!");',
+    height = "400px",
+    path,
+    onChange,
+    value: externalValue,
+    pendingCode,
+    showDiff = false,
+    diffBase = null,
+    onInlineEdit,
+    pendingInlineCode,
+    onAcceptInlineEdit,
+    onRejectInlineEdit,
+    bottomPadding = 0,
+  }: CodeEditorProps,
+  ref: React.Ref<CodeEditorRef>
+) {
   const { theme: currentTheme } = useTheme();
   const [internalValue, setInternalValue] = useState(defaultValue);
 
@@ -105,7 +120,9 @@ function CodeEditorInternal({
     width: 400,
   });
   const inlineEditRef = useRef(inlineEdit);
-  useEffect(() => { inlineEditRef.current = inlineEdit; }, [inlineEdit]);
+  useEffect(() => {
+    inlineEditRef.current = inlineEdit;
+  }, [inlineEdit]);
   const editorDisposablesRef = useRef<Array<{ dispose: () => void }>>([]);
   const [instruction, setInstruction] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
@@ -126,54 +143,62 @@ function CodeEditorInternal({
   };
 
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-  // @ts-ignore - Monaco editor types not available in production build environment  
-  const handleDiffEditorDidMount = useCallback((editor: editor.IStandaloneDiffEditor, monaco: typeof import("monaco-editor")) => {
-    diffEditorRef.current = editor;
-    monacoRef.current = monaco;
+  // @ts-ignore - Monaco editor types not available in production build environment
+  const handleDiffEditorDidMount = useCallback(
+    (
+      editor: editor.IStandaloneDiffEditor,
+      monaco: typeof import("monaco-editor")
+    ) => {
+      diffEditorRef.current = editor;
+      monacoRef.current = monaco;
 
-    // Configure lighter diff colors for dark theme
-    monaco.editor.defineTheme('subtle-dark', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [],
-      colors: {
-        'diffEditor.insertedTextBackground': '#28a74528', // Lighter green
-        'diffEditor.removedTextBackground': '#f8514928', // Lighter red
-        'diffEditor.insertedLineBackground': '#28a74518', // Lighter green for full lines
-        'diffEditor.removedLineBackground': '#f8514918', // Lighter red for full lines
-        'diffEditor.border': '#3e3e3e',
-      }
-    });
+      // Configure lighter diff colors for dark theme
+      monaco.editor.defineTheme("subtle-dark", {
+        base: "vs-dark",
+        inherit: true,
+        rules: [],
+        colors: {
+          "diffEditor.insertedTextBackground": "#28a74528", // Lighter green
+          "diffEditor.removedTextBackground": "#f8514928", // Lighter red
+          "diffEditor.insertedLineBackground": "#28a74518", // Lighter green for full lines
+          "diffEditor.removedLineBackground": "#f8514918", // Lighter red for full lines
+          "diffEditor.border": "#3e3e3e",
+        },
+      });
 
-    // Configure lighter diff colors for light theme
-    monaco.editor.defineTheme('subtle-light', {
-      base: 'vs',
-      inherit: true,
-      rules: [],
-      colors: {
-        'diffEditor.insertedTextBackground': '#28a74520', // Light green
-        'diffEditor.removedTextBackground': '#f8514920', // Light red
-        'diffEditor.insertedLineBackground': '#28a74510', // Very light green for full lines
-        'diffEditor.removedLineBackground': '#f8514910', // Very light red for full lines
-        'diffEditor.border': '#e1e4e8',
-      }
-    });
+      // Configure lighter diff colors for light theme
+      monaco.editor.defineTheme("subtle-light", {
+        base: "vs",
+        inherit: true,
+        rules: [],
+        colors: {
+          "diffEditor.insertedTextBackground": "#28a74520", // Light green
+          "diffEditor.removedTextBackground": "#f8514920", // Light red
+          "diffEditor.insertedLineBackground": "#28a74510", // Very light green for full lines
+          "diffEditor.removedLineBackground": "#f8514910", // Very light red for full lines
+          "diffEditor.border": "#e1e4e8",
+        },
+      });
 
-    // Set initial theme
-    monaco.editor.setTheme(currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light');
-  }, [currentTheme]);
+      // Set initial theme
+      monaco.editor.setTheme(
+        currentTheme === "dark" ? "subtle-dark" : "subtle-light"
+      );
+    },
+    [currentTheme]
+  );
 
   // Update Monaco editor theme when currentTheme changes
   useEffect(() => {
     if (monacoRef.current) {
       try {
         // Always use subtle themes for consistency, whether diff or regular editor
-        const theme = currentTheme === 'dark' ? 'subtle-dark' : 'subtle-light';
+        const theme = currentTheme === "dark" ? "subtle-dark" : "subtle-light";
         monacoRef.current.editor.setTheme(theme);
       } catch (error) {
-        console.warn('Failed to update Monaco theme:', error);
+        console.warn("Failed to update Monaco theme:", error);
         // Fallback to standard themes
-        const fallbackTheme = currentTheme === 'dark' ? 'vs-dark' : 'vs-light';
+        const fallbackTheme = currentTheme === "dark" ? "vs-dark" : "vs-light";
         monacoRef.current.editor.setTheme(fallbackTheme);
       }
     }
@@ -181,231 +206,183 @@ function CodeEditorInternal({
 
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-ignore - Monaco editor types not available in production build environment
-  const handleEditorDidMount = useCallback((editor: editor.IStandaloneCodeEditor, monaco: typeof import("monaco-editor")) => {
-    editorRef.current = editor;
-    monacoRef.current = monaco;
+  const handleEditorDidMount = useCallback(
+    (
+      editor: editor.IStandaloneCodeEditor,
+      monaco: typeof import("monaco-editor")
+    ) => {
+      editorRef.current = editor;
+      monacoRef.current = monaco;
 
-    // Configure TS/JS defaults to support React JSX/TSX
-    try {
-      const tsns = monaco.languages.typescript;
-      tsns.typescriptDefaults.setCompilerOptions({
-        jsx: tsns.JsxEmit.React,
+      // Configure TS/JS defaults to support React JSX/TSX
+      try {
+        const tsns = monaco.languages.typescript;
+        tsns.typescriptDefaults.setCompilerOptions({
+          jsx: tsns.JsxEmit.React,
+        });
+        tsns.javascriptDefaults.setCompilerOptions({
+          // Enable JSX parsing in JS files too
+          jsx: tsns.JsxEmit.React,
+          allowJs: true,
+          checkJs: false,
+        });
+      } catch {}
+
+      // Define custom themes for regular editor as well
+      monaco.editor.defineTheme("subtle-dark", {
+        base: "vs-dark",
+        inherit: true,
+        rules: [],
+        colors: {
+          "diffEditor.insertedTextBackground": "#28a74528",
+          "diffEditor.removedTextBackground": "#f8514928",
+          "diffEditor.insertedLineBackground": "#28a74518",
+          "diffEditor.removedLineBackground": "#f8514918",
+          "diffEditor.border": "#3e3e3e",
+        },
       });
-      tsns.javascriptDefaults.setCompilerOptions({
-        // Enable JSX parsing in JS files too
-        jsx: tsns.JsxEmit.React,
-        allowJs: true,
-        checkJs: false,
+
+      monaco.editor.defineTheme("subtle-light", {
+        base: "vs",
+        inherit: true,
+        rules: [],
+        colors: {
+          "diffEditor.insertedTextBackground": "#28a74520",
+          "diffEditor.removedTextBackground": "#f8514920",
+          "diffEditor.insertedLineBackground": "#28a74510",
+          "diffEditor.removedLineBackground": "#f8514910",
+          "diffEditor.border": "#e1e4e8",
+        },
       });
-    } catch { }
 
-    // Define custom themes for regular editor as well
-    monaco.editor.defineTheme('subtle-dark', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [],
-      colors: {
-        'diffEditor.insertedTextBackground': '#28a74528',
-        'diffEditor.removedTextBackground': '#f8514928',
-        'diffEditor.insertedLineBackground': '#28a74518',
-        'diffEditor.removedLineBackground': '#f8514918',
-        'diffEditor.border': '#3e3e3e',
-      }
-    });
+      // Helper to compute and update dialog position based on current selection or cursor
+      const updateDialogPosition = () => {
+        const model = editor.getModel();
+        const selection = editor.getSelection();
+        if (!model || !selection) return;
+        const hasSelection = !selection.isEmpty();
+        const start = hasSelection
+          ? selection.getStartPosition()
+          : selection.getPosition();
+        const end = hasSelection
+          ? selection.getEndPosition()
+          : selection.getPosition();
 
-    monaco.editor.defineTheme('subtle-light', {
-      base: 'vs',
-      inherit: true,
-      rules: [],
-      colors: {
-        'diffEditor.insertedTextBackground': '#28a74520',
-        'diffEditor.removedTextBackground': '#f8514920',
-        'diffEditor.insertedLineBackground': '#28a74510',
-        'diffEditor.removedLineBackground': '#f8514910',
-        'diffEditor.border': '#e1e4e8',
-      }
-    });
+        const startPosition = editor.getScrolledVisiblePosition(start);
+        const endPosition = editor.getScrolledVisiblePosition(end);
+        const editorElement = editor.getDomNode();
+        const editorBounds = editorElement?.getBoundingClientRect();
+        if (!startPosition || !endPosition || !editorBounds) return;
 
-    // Helper to compute and update dialog position based on current selection or cursor
-    const updateDialogPosition = () => {
-      const model = editor.getModel();
-      const selection = editor.getSelection();
-      if (!model || !selection) return;
-      const hasSelection = !selection.isEmpty();
-      const start = hasSelection ? selection.getStartPosition() : selection.getPosition();
-      const end = hasSelection ? selection.getEndPosition() : selection.getPosition();
+        const dialogHeight = 200;
+        const spaceAbove = (editorBounds.top || 0) + (startPosition.top || 0);
+        const spaceBelow =
+          window.innerHeight - (editorBounds.top + endPosition.top + 20);
+        const useAbove = spaceBelow < dialogHeight && spaceAbove > dialogHeight;
+        const dialogY = useAbove
+          ? editorBounds.top + startPosition.top - dialogHeight - 10
+          : editorBounds.top + endPosition.top + 30;
+        const editorWidth = editorBounds.width || 800;
+        const dialogWidth = Math.max(360, Math.min(560, editorWidth / 2));
 
-      const startPosition = editor.getScrolledVisiblePosition(start);
-      const endPosition = editor.getScrolledVisiblePosition(end);
-      const editorElement = editor.getDomNode();
-      const editorBounds = editorElement?.getBoundingClientRect();
-      if (!startPosition || !endPosition || !editorBounds) return;
+        setInlineEdit((prev) => ({
+          ...prev,
+          dialogPosition: {
+            x: editorBounds.left + startPosition.left,
+            y: dialogY,
+          },
+          width: dialogWidth,
+        }));
+      };
 
-      const dialogHeight = 200;
-      const spaceAbove = (editorBounds.top || 0) + (startPosition.top || 0);
-      const spaceBelow = window.innerHeight - (editorBounds.top + endPosition.top + 20);
-      const useAbove = spaceBelow < dialogHeight && spaceAbove > dialogHeight;
-      const dialogY = useAbove
-        ? editorBounds.top + startPosition.top - dialogHeight - 10
-        : editorBounds.top + endPosition.top + 30;
-      const editorWidth = editorBounds.width || 800;
-      const dialogWidth = Math.max(360, Math.min(560, editorWidth / 2));
+      // Add Cmd+K keyboard shortcut (works with or without selection)
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
+        const selection = editor.getSelection();
+        const model = editor.getModel();
+        if (!selection || !model) return;
 
-      setInlineEdit(prev => ({
-        ...prev,
-        dialogPosition: { x: editorBounds.left + startPosition.left, y: dialogY },
-        width: dialogWidth,
-      }));
-    };
+        const hasSelection = !selection.isEmpty();
+        const selectedText = hasSelection
+          ? model.getValueInRange(selection)
+          : "";
+        const anchor = hasSelection
+          ? selection.getStartPosition()
+          : selection.getPosition();
+        const startPos = model.getOffsetAt(anchor);
+        const endPos = hasSelection
+          ? model.getOffsetAt(selection.getEndPosition())
+          : startPos;
 
-    // Add Cmd+K keyboard shortcut (works with or without selection)
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
-      const selection = editor.getSelection();
-      const model = editor.getModel();
-      if (!selection || !model) return;
-
-      const hasSelection = !selection.isEmpty();
-      const selectedText = hasSelection ? model.getValueInRange(selection) : "";
-      const anchor = hasSelection ? selection.getStartPosition() : selection.getPosition();
-      const startPos = model.getOffsetAt(anchor);
-      const endPos = hasSelection ? model.getOffsetAt(selection.getEndPosition()) : startPos;
-
-      // Initialize position then open
-      updateDialogPosition();
-      setInlineEdit({
-        isOpen: true,
-        selectedText,
-        startPos,
-        endPos,
-        dialogPosition: { x: 0, y: 0 }, // will be immediately updated by updateDialogPosition
-        width: 400,
+        // Initialize position then open
+        updateDialogPosition();
+        setInlineEdit({
+          isOpen: true,
+          selectedText,
+          startPos,
+          endPos,
+          dialogPosition: { x: 0, y: 0 }, // will be immediately updated by updateDialogPosition
+          width: 400,
+        });
+        setInstruction("");
+        // Ensure position is set after state flush
+        setTimeout(updateDialogPosition, 0);
       });
-      setInstruction("");
-      // Ensure position is set after state flush
-      setTimeout(updateDialogPosition, 0);
-    });
 
-    // Keep dialog anchored while scrolling, cursor changes, or resizing
-    editorDisposablesRef.current.forEach(d => d.dispose());
-    editorDisposablesRef.current = [];
-    const d1 = editor.onDidScrollChange(() => {
-      if (inlineEditRef.current.isOpen) updateDialogPosition();
-    });
-    const d2 = editor.onDidChangeCursorSelection(() => {
-      if (inlineEditRef.current.isOpen) updateDialogPosition();
-    });
-    const onResize = () => {
-      if (inlineEditRef.current.isOpen) updateDialogPosition();
-    };
-    window.addEventListener('resize', onResize);
-    editorDisposablesRef.current.push(d1 as unknown as { dispose: () => void });
-    editorDisposablesRef.current.push(d2 as unknown as { dispose: () => void });
-    editorDisposablesRef.current.push({ dispose: () => window.removeEventListener('resize', onResize) });
-  }, []);
+      // Keep dialog anchored while scrolling, cursor changes, or resizing
+      editorDisposablesRef.current.forEach((d) => d.dispose());
+      editorDisposablesRef.current = [];
+      const d1 = editor.onDidScrollChange(() => {
+        if (inlineEditRef.current.isOpen) updateDialogPosition();
+      });
+      const d2 = editor.onDidChangeCursorSelection(() => {
+        if (inlineEditRef.current.isOpen) updateDialogPosition();
+      });
+      const onResize = () => {
+        if (inlineEditRef.current.isOpen) updateDialogPosition();
+      };
+      window.addEventListener("resize", onResize);
+      editorDisposablesRef.current.push(
+        d1 as unknown as { dispose: () => void }
+      );
+      editorDisposablesRef.current.push(
+        d2 as unknown as { dispose: () => void }
+      );
+      editorDisposablesRef.current.push({
+        dispose: () => window.removeEventListener("resize", onResize),
+      });
+    },
+    []
+  );
 
   // Cleanup editor disposables on unmount
   useEffect(() => {
     return () => {
-      editorDisposablesRef.current.forEach(d => {
-        try { d.dispose(); } catch { }
+      editorDisposablesRef.current.forEach((d) => {
+        try {
+          d.dispose();
+        } catch {}
       });
       editorDisposablesRef.current = [];
     };
   }, []);
 
-  useImperativeHandle(ref, () => ({
-    getDiagnostics: () => {
-      const monaco = monacoRef.current;
-      if (!monaco) return [];
-      // Prefer diagnostics for modified editor when diff is open
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore - Monaco editor types not available in production build environment
-      let model: import("monaco-editor").editor.ITextModel | null = null;
-      if (diffEditorRef.current) {
-        const modified = diffEditorRef.current.getModifiedEditor();
-        model = modified.getModel();
-      } else if (editorRef.current) {
-        model = editorRef.current.getModel();
-      }
-      if (!model) return [];
-      const markers = monaco.editor.getModelMarkers({ resource: model.uri });
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return markers.map((m: any) => ({
-        message: m.message,
-        severity: m.severity,
-        startLineNumber: m.startLineNumber,
-        startColumn: m.startColumn,
-        endLineNumber: m.endLineNumber,
-        endColumn: m.endColumn,
-      }));
-    },
-    getDiagnosticsForCode: async (code: string, language: string) => {
-      const monaco = monacoRef.current;
-      if (!monaco) return [];
-      const mode = language === 'typescript' ? 'typescript' : 'javascript';
-      const ext = mode === 'typescript' ? 'ts' : 'js';
-      const uri = monaco.Uri.parse(`inmemory://model/${Date.now()}.${ext}`);
-      const model = monaco.editor.createModel(code, mode, uri);
-      try {
-        // Prefer using TS/JS worker for reliable diagnostics
+  useImperativeHandle(
+    ref,
+    () => ({
+      getDiagnostics: () => {
+        const monaco = monacoRef.current;
+        if (!monaco) return [];
+        // Prefer diagnostics for modified editor when diff is open
         // eslint-disable-next-line @typescript-eslint/ban-ts-comment
         // @ts-ignore - Monaco editor types not available in production build environment
-        const languagesUnknown = (monaco as typeof import("monaco-editor")).languages as unknown;
-        const tsNs: TSNamespace | undefined = (languagesUnknown && (languagesUnknown as { typescript?: TSNamespace }).typescript) || undefined;
-        const getWorkerPromise: Promise<TypeScriptWorkerAccessor> | undefined = mode === 'typescript'
-          ? tsNs?.getTypeScriptWorker?.()
-          : tsNs?.getJavaScriptWorker?.();
-        if (getWorkerPromise) {
-          const workerFactory = await getWorkerPromise;
-          const svc = await workerFactory(model.uri);
-          const fileName = model.uri.toString();
-          const syntactic: readonly TSDiagnostic[] = await svc.getSyntacticDiagnostics(fileName);
-          const semantic: readonly TSDiagnostic[] = await svc.getSemanticDiagnostics(fileName);
-          const suggestions: readonly TSDiagnostic[] = svc.getSuggestionDiagnostics
-            ? await svc.getSuggestionDiagnostics(fileName)
-            : [];
-          const all: readonly TSDiagnostic[] = [
-            ...(syntactic || []),
-            ...(semantic || []),
-            ...(suggestions || [])
-          ];
-          const flatten = (msg: unknown): string => {
-            if (!msg) return '';
-            if (typeof msg === 'string') return msg;
-            if (typeof msg === 'object') {
-              const m = msg as { messageText?: unknown; next?: Array<{ messageText?: unknown }> };
-              if (typeof m.messageText === 'string') return m.messageText;
-              if (m.messageText) return flatten(m.messageText);
-              if (Array.isArray(m.next)) {
-                const parts = m.next.map((n) => flatten(n.messageText));
-                return parts.filter(Boolean).join(' ');
-              }
-            }
-            return '';
-          };
-          return all.map((d: TSDiagnostic) => {
-            const start: number = typeof d.start === 'number' ? d.start : 0;
-            const length: number = typeof d.length === 'number' ? d.length : 0;
-            const startPos = model.getPositionAt(start);
-            const endPos = model.getPositionAt(start + length);
-            const message = flatten(d);
-            // Map TS DiagnosticCategory to Monaco severities (8=Error,4=Warning,2=Info,1=Hint)
-            let severity = 2;
-            if (d.category === 1) severity = 8;
-            else if (d.category === 0) severity = 4;
-            else if (d.category === 2) severity = 1; // Suggestion
-            return {
-              message,
-              severity,
-              startLineNumber: startPos.lineNumber,
-              startColumn: startPos.column,
-              endLineNumber: endPos.lineNumber,
-              endColumn: endPos.column,
-            } as MonacoMarker;
-          });
+        let model: import("monaco-editor").editor.ITextModel | null = null;
+        if (diffEditorRef.current) {
+          const modified = diffEditorRef.current.getModifiedEditor();
+          model = modified.getModel();
+        } else if (editorRef.current) {
+          model = editorRef.current.getModel();
         }
-        // Fallback to model markers (may require a brief tick for worker to run)
-        await new Promise((r) => setTimeout(r, 50));
+        if (!model) return [];
         const markers = monaco.editor.getModelMarkers({ resource: model.uri });
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         return markers.map((m: any) => ({
@@ -416,11 +393,122 @@ function CodeEditorInternal({
           endLineNumber: m.endLineNumber,
           endColumn: m.endColumn,
         }));
-      } finally {
-        model.dispose();
-      }
-    }
-  }), []);
+      },
+      getDiagnosticsForCode: async (code: string, language: string) => {
+        const monaco = monacoRef.current;
+        if (!monaco) return [];
+        const mode = language === "typescript" ? "typescript" : "javascript";
+        const ext = mode === "typescript" ? "ts" : "js";
+        const uri = monaco.Uri.parse(`inmemory://model/${Date.now()}.${ext}`);
+        const model = monaco.editor.createModel(code, mode, uri);
+        try {
+          // Prefer using TS/JS worker for reliable diagnostics
+          // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+          // @ts-ignore - Monaco editor types not available in production build environment
+          const languagesUnknown = (monaco as typeof import("monaco-editor"))
+            .languages as unknown;
+          const tsNs: TSNamespace | undefined =
+            (languagesUnknown &&
+              (languagesUnknown as { typescript?: TSNamespace }).typescript) ||
+            undefined;
+          const getWorkerPromise:
+            | Promise<TypeScriptWorkerAccessor>
+            | undefined =
+            mode === "typescript"
+              ? tsNs?.getTypeScriptWorker?.()
+              : tsNs?.getJavaScriptWorker?.();
+          if (getWorkerPromise) {
+            const workerFactory = await getWorkerPromise;
+            const svc = await workerFactory(model.uri);
+            const fileName = model.uri.toString();
+            const syntactic: readonly TSDiagnostic[] =
+              await svc.getSyntacticDiagnostics(fileName);
+            const semantic: readonly TSDiagnostic[] =
+              await svc.getSemanticDiagnostics(fileName);
+            const suggestions: readonly TSDiagnostic[] =
+              svc.getSuggestionDiagnostics
+                ? await svc.getSuggestionDiagnostics(fileName)
+                : [];
+            const all: readonly TSDiagnostic[] = [
+              ...(syntactic || []),
+              ...(semantic || []),
+              ...(suggestions || []),
+            ];
+            const flatten = (msg: unknown): string => {
+              if (!msg) return "";
+              if (typeof msg === "string") return msg;
+              if (typeof msg === "object") {
+                const m = msg as {
+                  messageText?: unknown;
+                  next?: Array<{ messageText?: unknown }>;
+                };
+                if (typeof m.messageText === "string") return m.messageText;
+                if (m.messageText) return flatten(m.messageText);
+                if (Array.isArray(m.next)) {
+                  const parts = m.next.map((n) => flatten(n.messageText));
+                  return parts.filter(Boolean).join(" ");
+                }
+              }
+              return "";
+            };
+            return all.map((d: TSDiagnostic) => {
+              const start: number = typeof d.start === "number" ? d.start : 0;
+              const length: number =
+                typeof d.length === "number" ? d.length : 0;
+              const startPos = model.getPositionAt(start);
+              const endPos = model.getPositionAt(start + length);
+              const message = flatten(d);
+              // Map TS DiagnosticCategory to Monaco severities (8=Error,4=Warning,2=Info,1=Hint)
+              let severity = 2;
+              if (d.category === 1) severity = 8;
+              else if (d.category === 0) severity = 4;
+              else if (d.category === 2) severity = 1; // Suggestion
+              return {
+                message,
+                severity,
+                startLineNumber: startPos.lineNumber,
+                startColumn: startPos.column,
+                endLineNumber: endPos.lineNumber,
+                endColumn: endPos.column,
+              } as MonacoMarker;
+            });
+          }
+          // Fallback to model markers (may require a brief tick for worker to run)
+          await new Promise((r) => setTimeout(r, 50));
+          const markers = monaco.editor.getModelMarkers({
+            resource: model.uri,
+          });
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return markers.map((m: any) => ({
+            message: m.message,
+            severity: m.severity,
+            startLineNumber: m.startLineNumber,
+            startColumn: m.startColumn,
+            endLineNumber: m.endLineNumber,
+            endColumn: m.endColumn,
+          }));
+        } finally {
+          model.dispose();
+        }
+      },
+      focus: () => {
+        try {
+          // Prefer focusing the modified editor when in diff mode
+          if (diffEditorRef.current) {
+            const modified = diffEditorRef.current.getModifiedEditor();
+            modified.focus();
+            return;
+          }
+          if (editorRef.current) {
+            editorRef.current.focus();
+          }
+        } catch (err) {
+          console.warn("Failed to focus editor:", err);
+        }
+      },
+    }),
+    []
+  );
 
   const handleInlineEditSubmit = async () => {
     if (onInlineEdit && instruction.trim() && !isProcessing) {
@@ -440,30 +528,37 @@ function CodeEditorInternal({
           const model = editor.getModel();
           if (model) {
             // Find where the changes end by looking at the modified code
-            const lines = result.split('\n');
-            const originalLines = currentValue.split('\n');
+            const lines = result.split("\n");
+            const originalLines = currentValue.split("\n");
             let lastChangedLine = 0;
 
             // Find the last line that differs
-            for (let i = 0; i < Math.max(lines.length, originalLines.length); i++) {
+            for (
+              let i = 0;
+              i < Math.max(lines.length, originalLines.length);
+              i++
+            ) {
               if (lines[i] !== originalLines[i]) {
                 lastChangedLine = i;
               }
             }
 
             // Position dialog near the end of changes
-            const endPosition = { lineNumber: Math.min(lastChangedLine + 2, lines.length), column: 1 };
+            const endPosition = {
+              lineNumber: Math.min(lastChangedLine + 2, lines.length),
+              column: 1,
+            };
             const position = editor.getScrolledVisiblePosition(endPosition);
             const editorElement = editor.getDomNode();
             const editorBounds = editorElement?.getBoundingClientRect();
 
             if (position && editorBounds) {
-              setInlineEdit(prev => ({
+              setInlineEdit((prev) => ({
                 ...prev,
                 dialogPosition: {
                   x: (editorBounds.left || 0) + (position.left || 0),
-                  y: (editorBounds.top || 0) + (position.top || 0) + 30
-                }
+                  y: (editorBounds.top || 0) + (position.top || 0) + 30,
+                },
               }));
             }
           }
@@ -505,7 +600,8 @@ function CodeEditorInternal({
           options={{
             minimap: { enabled: false },
             fontSize: 14,
-            fontFamily: "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+            fontFamily:
+              "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
             lineNumbers: "on",
             roundedSelection: false,
             scrollBeyondLastLine: true,
@@ -565,7 +661,8 @@ function CodeEditorInternal({
         options={{
           minimap: { enabled: false },
           fontSize: 14,
-          fontFamily: "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+          fontFamily:
+            "var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
           lineNumbers: "on",
           roundedSelection: false,
           scrollBeyondLastLine: true,
@@ -613,25 +710,43 @@ function CodeEditorInternal({
               {isProcessing
                 ? "Processing..."
                 : pendingInlineCode
-                  ? "Review diff in editor"
-                  : "⌘↵ to apply • Esc to close"}
+                ? "Review diff in editor"
+                : "⌘↵ to apply • Esc to close"}
             </div>
             <div className="flex items-center gap-2">
               {pendingInlineCode ? (
                 <>
-                  <Button variant="destructive" size="sm" onClick={onRejectInlineEdit}>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={onRejectInlineEdit}
+                  >
                     <X className="h-3.5 w-3.5 mr-1" /> Reject
                   </Button>
-                  <Button variant="default" size="sm" onClick={onAcceptInlineEdit}>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={onAcceptInlineEdit}
+                  >
                     <Check className="h-3.5 w-3.5 mr-1" /> Accept
                   </Button>
                 </>
               ) : (
                 <>
-                  <Button variant="secondary" size="sm" onClick={handleInlineEditCancel} disabled={isProcessing}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleInlineEditCancel}
+                    disabled={isProcessing}
+                  >
                     Close
                   </Button>
-                  <Button variant="default" size="sm" onClick={handleInlineEditSubmit} disabled={!instruction.trim() || isProcessing}>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={handleInlineEditSubmit}
+                    disabled={!instruction.trim() || isProcessing}
+                  >
                     {isProcessing ? "Applying..." : "Apply"}
                   </Button>
                 </>
@@ -646,6 +761,8 @@ function CodeEditorInternal({
 
 const CodeEditor = forwardRef(CodeEditorInternal);
 
-export default CodeEditor as React.ForwardRefExoticComponent<CodeEditorProps & React.RefAttributes<CodeEditorRef>>;
+export default CodeEditor as React.ForwardRefExoticComponent<
+  CodeEditorProps & React.RefAttributes<CodeEditorRef>
+>;
 
 export type { MonacoMarker };
