@@ -3116,6 +3116,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     );
   };
 
+  const handleFileClick = useCallback(
+    (filePath: string) => {
+      console.log("🎯 Opening file from activity pill:", filePath);
+      const file = files.find((f) => f.path === filePath);
+      if (file) {
+        selectFile(file.id);
+      }
+    },
+    [files, selectFile],
+  );
+
   // moved to ./lib/editor-utils
 
   const updateFileContent = async (content: string | undefined) => {
@@ -3689,7 +3700,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                     className="flex flex-col gap-2"
                                   >
                                     {activity.type !== "commands" && (
-                                      <ActivityPill activity={activity} />
+                                      <ActivityPill
+                                        activity={activity}
+                                        onFileClick={handleFileClick}
+                                      />
                                     )}
 
                                     {/* Show commands interface if this is a commands activity */}
