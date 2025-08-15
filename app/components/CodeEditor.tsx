@@ -18,9 +18,9 @@ import type { editor } from "monaco-editor";
 import { useTheme } from "../contexts/ThemeContext";
 
 // Minimal TypeScript worker interfaces to avoid using 'any'
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore - Monaco editor types not available in production build environment
 type TypeScriptWorkerAccessor = (
+  // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+  // @ts-ignore - Monaco editor types not available in production build environment
   uri: import("monaco-editor").Uri,
 ) => Promise<TypeScriptWorkerService>;
 interface TypeScriptWorkerService {
