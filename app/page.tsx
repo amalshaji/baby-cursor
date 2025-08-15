@@ -1675,6 +1675,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const batchId = `batch-${Date.now()}-${Math.random()
           .toString(36)
           .slice(2)}`;
+
         setPendingFileUpdates(filesUpdates);
         setPendingFileUpdatesBatchId(batchId);
         // For each file update, create a per-file pending entry so the diff/dirty
@@ -3547,7 +3548,99 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 </div>
               )}
             </div>
+            {/* Batch Accept/Reject UI */}
+            {pendingFileUpdatesBatchId && (
+              <div className="flex-shrink-0 px-4 pb-4">
+                <div
+                  className="p-4 border rounded-lg"
+                  style={{
+                    backgroundColor: "var(--sidebar-message-bg)",
+                    borderColor: "var(--sidebar-border)",
+                  }}
+                >
+                  <div className="flex items-center gap-2 mb-3">
+                    <div className="w-2 h-2 bg-orange-500 rounded-full"></div>
+                    <span
+                      className="text-sm font-medium"
+                      style={{ color: "var(--sidebar-text)" }}
+                    >
+                      Pending Changes
+                    </span>
+                  </div>
 
+                  <div className="mb-3">
+                    {(() => {
+                      // Primary source: pendingFileUpdates (set synchronously with all files)
+                      const allBatchFiles = new Set<string>();
+
+                      // Add files from pendingFileUpdates (this is the authoritative source)
+                      pendingFileUpdates.forEach((fu) => {
+                        const normPath = fu.path.startsWith("/")
+                          ? fu.path
+                          : `/${fu.path}`;
+                        allBatchFiles.add(normPath);
+                      });
+
+                      // Also add any files from pendingFileEdits with the same batch ID
+                      // (in case some files were added later or modified)
+                      const batchFiles = pendingFileEdits.filter(
+                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId
+                      );
+                      batchFiles.forEach((f) => allBatchFiles.add(f.path));
+
+                      const filesArray = Array.from(allBatchFiles);
+
+                      return (
+                        <>
+                          <div
+                            className="text-sm mb-2"
+                            style={{ color: "var(--sidebar-text)" }}
+                          >
+                            {filesArray.length} file
+                            {filesArray.length !== 1 ? "s" : ""} will be
+                            modified:
+                          </div>
+                          <div className="space-y-1">
+                            {filesArray.map((filePath, idx) => (
+                              <div
+                                key={idx}
+                                className="text-xs px-2 py-1 rounded border"
+                                style={{
+                                  backgroundColor:
+                                    theme === "dark" ? "#2a2a2a" : "#f5f5f5",
+                                  borderColor: "var(--sidebar-border)",
+                                  color: "var(--sidebar-text-secondary)",
+                                }}
+                              >
+                                {String(filePath)}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={handleAcceptCode}
+                      className="h-7 px-3 text-sm"
+                    >
+                      Accept All Changes
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={handleUndoCode}
+                      className="h-7 px-3 text-sm"
+                    >
+                      Reject All Changes
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}{" "}
             {/* Sample Prompts - Show when no messages */}
             {chatHistory.length === 0 && (
               <div className="flex-shrink-0 px-4 pb-2">
@@ -3570,7 +3663,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 </div>
               </div>
             )}
-
             {/* Instructions Input - Moved to bottom */}
             <div
               className="flex-shrink-0 p-4 border-t"
@@ -3610,8 +3702,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       </Mention.Portal>
                     </Mention.Root>
                   </div>
-                  {(getPendingForPath(activeFile?.path)?.pendingCode != null ||
-                    pendingFileUpdates.length > 0) &&
+                  {/* Only show accept/reject for individual file edits, not batch updates */}
+                  {getPendingForPath(activeFile?.path)?.pendingCode != null &&
+                    !pendingFileUpdatesBatchId && // Don't show for batch updates
                     responseType === "generation" && (
                       <div className="flex items-center gap-1.5">
                         <Button
