@@ -78,6 +78,7 @@ import { stripAnsi } from "./lib/ansi";
 import {
   appendMessages,
   getMessagesSince,
+  markFileDeleted,
   truncateMessagesAfter,
 } from "./lib/projects-db";
 
@@ -1346,15 +1347,284 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const rollbackToMessage = (messageId: string) => {
     openConfirm(
       "Restore to this point?",
-      "This will delete all messages after this point.",
+      "This will delete all messages after this point and restore files to their previous state.",
       async () => {
         try {
           if (!projectId) return;
-          await truncateMessagesAfter(projectId, messageId);
+
+          // Get all messages to find which ones are after the rollback point
+          const allMessages = await getMessagesSince(projectId, null);
+          const rollbackIndex = allMessages.findIndex(
+            (m) => m.id === messageId
+          );
+
+          if (rollbackIndex === -1) {
+            console.error("Rollback message not found");
+            return;
+          }
+
+          // Messages to be removed (including the rollback point and everything after)
+          const messagesToRemove = allMessages.slice(rollbackIndex);
+
+          // Find the user message (should be the message at the rollback point or before it)
+          const rollbackMessage = allMessages[rollbackIndex];
+
+          // The user message might be the rollback message itself (if user clicked rollback on their own message)
+          // or it might be the previous message (if user clicked rollback on an assistant response)
+          let userMessageToRestore: ChatMessage | undefined;
+
+          if (rollbackMessage?.type === "user") {
+            // User clicked rollback on their own message
+            userMessageToRestore = rollbackMessage;
+          } else {
+            // User clicked rollback on assistant response, find the preceding user message
+            for (let i = rollbackIndex - 1; i >= 0; i--) {
+              if (allMessages[i].type === "user") {
+                userMessageToRestore = allMessages[i];
+                break;
+              }
+            }
+          }
+
+          console.log(
+            "🔄 Rollback Debug - Messages to remove:",
+            messagesToRemove.length
+          );
+          console.log(
+            "🔄 Rollback Debug - Messages to remove:",
+            messagesToRemove.map((m) => ({
+              id: m.id,
+              type: m.assistantType,
+              activities: m.activities?.length || 0,
+            }))
+          );
+
+          // Find all file activities that will be removed and need to be reverted
+          const filePathsToRevert = new Set<string>();
+          const fileContentsToRevert = new Map<string, string>();
+
+          for (const msg of messagesToRemove) {
+            console.log(`🔄 Checking message ${msg.id}:`, {
+              assistantType: msg.assistantType,
+              hasActivities: !!msg.activities,
+              activitiesCount: msg.activities?.length || 0,
+              activities: msg.activities?.map((a) => ({
+                id: a.id,
+                type: a.type,
+                status: a.data?.status,
+                filePath: a.data?.filePath,
+              })),
+            });
+
+            if (msg.assistantType === "activity" && msg.activities) {
+              for (const activity of msg.activities) {
+                console.log(`🔄 Activity check:`, {
+                  type: activity.type,
+                  status: activity.data?.status,
+                  filePath: activity.data?.filePath,
+                });
+
+                if (activity.type === "file_edit") {
+                  // Check for any file_edit activity, not just completed ones
+                  // Since rollback should revert any changes that were made
+                  const filePath = activity.data.filePath;
+                  console.log(
+                    "🔄 Found file edit activity to revert (any status):",
+                    filePath,
+                    "status:",
+                    activity.data?.status
+                  );
+                  filePathsToRevert.add(filePath);
+                }
+              }
+            }
+          }
+
+          console.log("🔄 Current pending file edits:", pendingFileEdits);
+          console.log(
+            "🔄 Current files state:",
+            files.map((f) => ({
+              path: f.path,
+              hasLastAccepted: f.lastAcceptedContent !== undefined,
+            }))
+          );
+
+          // Also check for any pending file edits that belong to batches being rolled back
+          // Look at pendingFileEdits to see if any have batch IDs that correspond to messages being removed
+          const currentPendingPaths = new Set<string>();
+          for (const pending of pendingFileEdits) {
+            if (pending.pendingBatchId) {
+              // Check if this batch ID belongs to a message being removed
+              const batchBelongsToRemovedMessage = messagesToRemove.some(
+                (msg) =>
+                  msg.assistantType === "activity" &&
+                  msg.activities?.some((a) =>
+                    a.id.includes(pending.pendingBatchId || "")
+                  )
+              );
+              if (batchBelongsToRemovedMessage) {
+                console.log(
+                  "🔄 Found pending file in removed batch:",
+                  pending.path
+                );
+                currentPendingPaths.add(pending.path);
+              }
+            }
+          }
+
+          // Add pending paths to files that need reverting
+          for (const path of currentPendingPaths) {
+            filePathsToRevert.add(path);
+          }
+
+          // Also check if any current files have been modified since the rollback point
+          // by looking at files that have content different from lastAcceptedContent
+          for (const file of files) {
+            if (
+              file.lastAcceptedContent !== undefined &&
+              file.content !== file.lastAcceptedContent
+            ) {
+              console.log(
+                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`
+              );
+              filePathsToRevert.add(file.path);
+            }
+          }
+
+          console.log(
+            "🔄 Total files to revert:",
+            Array.from(filePathsToRevert)
+          );
+
+          // For each file that needs to be reverted, restore to lastAcceptedContent or diffBase
+          for (const filePath of filePathsToRevert) {
+            const currentFile = files.find((f) => f.path === filePath);
+            const pendingEntry = pendingFileEdits.find(
+              (p) => p.path === filePath
+            );
+
+            console.log(`🔄 Processing file ${filePath}:`, {
+              hasCurrentFile: !!currentFile,
+              hasPendingEntry: !!pendingEntry,
+              lastAcceptedContent: currentFile?.lastAcceptedContent,
+              diffBase: pendingEntry?.diffBase,
+            });
+
+            if (currentFile) {
+              // Priority: lastAcceptedContent > diffBase from pending > remove if newly created
+              let revertContent: string | null = null;
+
+              if (currentFile.lastAcceptedContent !== undefined) {
+                // File had previous accepted content - restore to that
+                revertContent = currentFile.lastAcceptedContent;
+                console.log(`🔄 Reverting ${filePath} to lastAcceptedContent`);
+              } else if (
+                pendingEntry?.diffBase !== undefined &&
+                pendingEntry.diffBase !== null
+              ) {
+                // File has a diffBase from pending edits - restore to that
+                revertContent = pendingEntry.diffBase;
+                console.log(`🔄 Reverting ${filePath} to diffBase`);
+              } else {
+                // File was newly created, mark for deletion
+                revertContent = "";
+                console.log(
+                  `🔄 Marking ${filePath} for deletion (newly created)`
+                );
+              }
+
+              fileContentsToRevert.set(filePath, revertContent);
+            } else if (pendingEntry) {
+              // File exists in pending but not in current files (might be a new file being created)
+              if (
+                pendingEntry.diffBase !== undefined &&
+                pendingEntry.diffBase !== null
+              ) {
+                fileContentsToRevert.set(filePath, pendingEntry.diffBase);
+                console.log(
+                  `🔄 Reverting pending-only ${filePath} to diffBase`
+                );
+              } else {
+                // New file being created, mark for deletion
+                fileContentsToRevert.set(filePath, "");
+                console.log(`🔄 Marking pending-only ${filePath} for deletion`);
+              }
+            }
+          }
+
+          console.log(
+            "🔄 Files to revert with content:",
+            Array.from(fileContentsToRevert.entries()).map(
+              ([path, content]) => ({
+                path,
+                contentLength: content.length,
+                isDelete: content === "",
+              })
+            )
+          );
+
+          // Find the user message that triggered this response (should be the first message in messagesToRemove)
+          console.log(
+            "🔄 Messages to remove for user message detection:",
+            messagesToRemove.map((m) => ({
+              id: m.id,
+              type: m.type,
+              content: m.content?.substring(0, 50) + "...",
+              assistantType: m.assistantType,
+            }))
+          );
+
+          console.log(
+            "🔄 User message to restore:",
+            userMessageToRestore
+              ? {
+                  id: userMessageToRestore.id,
+                  content:
+                    userMessageToRestore.content?.substring(0, 100) + "...",
+                }
+              : "None found"
+          );
+
+          // Find the message before the user message to use as truncation point
+          let truncateAfterMessageId: string | null = null;
+          if (userMessageToRestore) {
+            const userMessageIndex = allMessages.findIndex(
+              (m) => m.id === userMessageToRestore.id
+            );
+            if (userMessageIndex > 0) {
+              // Use the message before the user message as truncation point
+              truncateAfterMessageId = allMessages[userMessageIndex - 1].id;
+            }
+            // If userMessageIndex is 0, we'll truncate all messages (null)
+          }
+
+          console.log(
+            "🔄 Truncating after message ID:",
+            truncateAfterMessageId
+          );
+
+          // Truncate messages (this will remove the user message and all responses after it)
+          await truncateMessagesAfter(projectId, truncateAfterMessageId);
+
+          // Reload chat history
           const msgs = await getMessagesSince(projectId, null);
           setChatHistory(msgs);
+
+          // Restore the user message to the instruction input if found
+          if (userMessageToRestore && userMessageToRestore.content) {
+            console.log(
+              "🔄 Restoring user message to instruction input:",
+              userMessageToRestore.content
+            );
+            setInstruction(userMessageToRestore.content);
+          } else {
+            console.log("🔄 No user message found to restore");
+          }
+
+          // Clear pending states
           setPendingFileEdits([]);
           setPendingFileUpdates([]);
+          setPendingFileUpdatesBatchId(null);
           setPendingSummary(null);
           setResponse("");
           setSuggestedCommands([]);
@@ -1362,6 +1632,70 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           setCanShowCommands(false);
           setQueuedSingleCommandIndex(null);
           setIsExecutingCommands(false);
+
+          // Revert file contents
+          if (fileContentsToRevert.size > 0) {
+            // Update files in UI
+            setFiles((prev) =>
+              prev
+                .map((f) => {
+                  if (fileContentsToRevert.has(f.path)) {
+                    const revertedContent =
+                      fileContentsToRevert.get(f.path) || "";
+                    return {
+                      ...f,
+                      content: revertedContent,
+                      timestamp: new Date(),
+                    };
+                  }
+                  return f;
+                })
+                .filter((f) => {
+                  // Remove files that were newly created (empty reverted content)
+                  return !(
+                    fileContentsToRevert.has(f.path) &&
+                    fileContentsToRevert.get(f.path) === ""
+                  );
+                })
+            );
+
+            // Update WebContainer and database
+            console.log("🔄 Starting WebContainer and database updates...");
+            for (const [filePath, content] of fileContentsToRevert) {
+              try {
+                if (content === "") {
+                  // Delete the file
+                  console.log(`🔄 Deleting file: ${filePath}`);
+                  if (webcontainer && isReady) {
+                    await webcontainer.fs.rm(filePath).catch(() => {});
+                    console.log(`✅ Deleted from WebContainer: ${filePath}`);
+                  }
+                  if (projectId) {
+                    await markFileDeleted(projectId, filePath);
+                    console.log(`✅ Marked as deleted in DB: ${filePath}`);
+                  }
+                } else {
+                  // Restore the file content
+                  console.log(
+                    `🔄 Restoring file: ${filePath} (${content.length} chars)`
+                  );
+                  if (webcontainer && isReady) {
+                    await writeFile(filePath, content);
+                    console.log(`✅ Restored to WebContainer: ${filePath}`);
+                  }
+                  if (projectId) {
+                    await saveFile(projectId, filePath, content);
+                    console.log(`✅ Saved to DB: ${filePath}`);
+                  }
+                }
+              } catch (e) {
+                console.error("❌ Failed to revert file:", filePath, e);
+              }
+            }
+            console.log("🔄 WebContainer and database updates completed");
+          } else {
+            console.log("🔄 No files to revert");
+          }
         } catch (e) {
           console.error("Failed to rollback messages:", e);
         }
@@ -1892,7 +2226,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             } catch {}
           }
 
-          // Update local files and set lastAcceptedContent
+          // Update local files and set lastAcceptedContent to diffBase (previous content)
           setFiles((prev) => {
             const existing = prev.find((f) => f.path === path);
             if (existing) {
@@ -1901,7 +2235,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   ? {
                       ...f,
                       content: acceptedContent,
-                      lastAcceptedContent: acceptedContent,
+                      // Use diffBase as the previous content for rollback, fallback to current lastAcceptedContent or current content
+                      lastAcceptedContent:
+                        pendingEntry?.diffBase ??
+                        f.lastAcceptedContent ??
+                        f.content,
                       timestamp: new Date(),
                     }
                   : f
@@ -1917,7 +2255,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               isActive: false,
               timestamp: new Date(),
               path,
-              lastAcceptedContent: acceptedContent,
+              // For new files, use diffBase if available (empty string for truly new files)
+              lastAcceptedContent: pendingEntry?.diffBase ?? "",
             };
             return [...prev, newFile];
           });
