@@ -144,11 +144,11 @@ function CodeEditorInternal(
     onChange?.(value);
   };
 
-  // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-  // @ts-ignore - Monaco editor types not available in production build environment
   const handleDiffEditorDidMount = useCallback(
     (
       editor: editor.IStandaloneDiffEditor,
+      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+      // @ts-ignore - Monaco editor types not available in production build environment
       monaco: typeof import("monaco-editor"),
     ) => {
       diffEditorRef.current = editor;
