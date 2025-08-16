@@ -3600,7 +3600,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               title={!serverUrl ? "No server running" : "View live preview"}
             >
               <Eye className="h-4 w-4 mr-2" />
-              Preview {!serverUrl && "(disabled)"}
+              Preview {!serverUrl && "(start server first)"}
             </Button>
           </div>
         </div>
