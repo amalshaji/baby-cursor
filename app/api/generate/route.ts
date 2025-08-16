@@ -1,47 +1,47 @@
 import Cerebras from "@cerebras/cerebras_cloud_sdk";
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 
 export const runtime = "edge";
 
 const cerebras = new Cerebras({
-  apiKey: process.env["CEREBRAS_API_KEY"],
+	apiKey: process.env.CEREBRAS_API_KEY,
 });
 
 type CerebrasChatCompletionResponse = {
-  choices?: Array<{
-    message?: {
-      content?: string | null;
-    } | null;
-  }>;
+	choices?: Array<{
+		message?: {
+			content?: string | null;
+		} | null;
+	}>;
 };
 
 export async function POST(request: NextRequest) {
-  try {
-    const {
-      sourceCode,
-      instruction,
-      chatHistory = [],
-      selectedText,
-      isInlineEdit = false,
-      fileName,
-      filePath,
-      additionalFiles = [],
-      currentDirectoryFiles = [],
-      model,
-    } = await request.json();
+	try {
+		const {
+			sourceCode,
+			instruction,
+			chatHistory = [],
+			selectedText,
+			isInlineEdit = false,
+			fileName,
+			filePath,
+			additionalFiles = [],
+			currentDirectoryFiles = [],
+			model,
+		} = await request.json();
 
-    // Only instruction is required, source code can be empty for new file generation
-    if (!instruction) {
-      return new Response(
-        JSON.stringify({ error: "Instruction is required" }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        },
-      );
-    }
+		// Only instruction is required, source code can be empty for new file generation
+		if (!instruction) {
+			return new Response(
+				JSON.stringify({ error: "Instruction is required" }),
+				{
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				}
+			);
+		}
 
-    const systemPrompt = `You are an expert code editor assistant specialized in JavaScript, TypeScript, and HTML development. You will receive source code (which may be empty), optional additional files context, and instructions for modifications. Your task is to:
+		const systemPrompt = `You are an expert code editor assistant specialized in JavaScript, TypeScript, and HTML development. You will receive source code (which may be empty), optional additional files context, and instructions for modifications. Your task is to:
 
 1. Analyze the provided source code (if any)
 2. Follow the user's instructions precisely
@@ -110,23 +110,23 @@ AGENT SECTION RULES:
 - IMPORTANT: When "agent_completed" is true, the system will STOP iterating. Only set it to true when no further corrections or validations are required.
 `;
 
-    let userPrompt: string;
-    const directoryFilesContext =
-      Array.isArray(currentDirectoryFiles) && currentDirectoryFiles.length > 0
-        ? `\n\nCurrent Directory Files:\n${currentDirectoryFiles.map((f: { name?: string; path?: string }) => `- ${f.path || f.name || "unknown"}`).join("\n")}`
-        : "";
+		let userPrompt: string;
+		const directoryFilesContext =
+			Array.isArray(currentDirectoryFiles) && currentDirectoryFiles.length > 0
+				? `\n\nCurrent Directory Files:\n${currentDirectoryFiles.map((f: { name?: string; path?: string }) => `- ${f.path || f.name || "unknown"}`).join("\n")}`
+				: "";
 
-    if (isInlineEdit && selectedText) {
-      const additionalFilesContext =
-        Array.isArray(additionalFiles) && additionalFiles.length > 0
-          ? `\n\nAdditional Files Context (mentioned in the instruction):\n\n${additionalFiles
-              .map(
-                (f: { name?: string; path?: string; content?: string }) =>
-                  `File: ${f.name || "unknown"}\nPath: ${f.path || "unknown"}\n\n\`\`\`\n${f.content || ""}\n\`\`\``,
-              )
-              .join("\n\n")}`
-          : "";
-      userPrompt = `Active File: ${fileName || "unknown"}\nActive Path: ${filePath || "unknown"}${directoryFilesContext}\n\nSource Code:
+		if (isInlineEdit && selectedText) {
+			const additionalFilesContext =
+				Array.isArray(additionalFiles) && additionalFiles.length > 0
+					? `\n\nAdditional Files Context (mentioned in the instruction):\n\n${additionalFiles
+							.map(
+								(f: { name?: string; path?: string; content?: string }) =>
+									`File: ${f.name || "unknown"}\nPath: ${f.path || "unknown"}\n\n\`\`\`\n${f.content || ""}\n\`\`\``
+							)
+							.join("\n\n")}`
+					: "";
+			userPrompt = `Active File: ${fileName || "unknown"}\nActive Path: ${filePath || "unknown"}${directoryFilesContext}\n\nSource Code:
 \`\`\`
 ${sourceCode}
 \`\`\`
@@ -145,18 +145,18 @@ Context:
 - Current file name: ${fileName || "unknown"}
 - Current file path: ${filePath || "unknown"}
 `;
-    } else {
-      const additionalFilesContext =
-        Array.isArray(additionalFiles) && additionalFiles.length > 0
-          ? `\n\nAdditional Files Context (mentioned in the instruction):\n\n${additionalFiles
-              .map(
-                (f: { name?: string; path?: string; content?: string }) =>
-                  `File: ${f.name || "unknown"}\nPath: ${f.path || "unknown"}\n\n\`\`\`\n${f.content || ""}\n\`\`\``,
-              )
-              .join("\n\n")}`
-          : "";
-      userPrompt = sourceCode
-        ? `Active File: ${fileName || "unknown"}\nActive Path: ${filePath || "unknown"}${directoryFilesContext}\n\nSource Code:
+		} else {
+			const additionalFilesContext =
+				Array.isArray(additionalFiles) && additionalFiles.length > 0
+					? `\n\nAdditional Files Context (mentioned in the instruction):\n\n${additionalFiles
+							.map(
+								(f: { name?: string; path?: string; content?: string }) =>
+									`File: ${f.name || "unknown"}\nPath: ${f.path || "unknown"}\n\n\`\`\`\n${f.content || ""}\n\`\`\``
+							)
+							.join("\n\n")}`
+					: "";
+			userPrompt = sourceCode
+				? `Active File: ${fileName || "unknown"}\nActive Path: ${filePath || "unknown"}${directoryFilesContext}\n\nSource Code:
 \`\`\`
 ${sourceCode}
 \`\`\`
@@ -170,7 +170,7 @@ ${additionalFilesContext}
 
 
 Please provide the modified code based on these instructions.`
-        : `Instructions: ${instruction}${directoryFilesContext}
+				: `Instructions: ${instruction}${directoryFilesContext}
 ${additionalFilesContext}
 
 Context:
@@ -179,161 +179,161 @@ Context:
 
 
 Please create new code based on these instructions. Since no source code was provided, create a complete implementation from scratch.`;
-    }
+		}
 
-    // Build messages array with chat history for context (skip for inline edits)
-    const messages: Array<{
-      role: "system" | "user" | "assistant";
-      content: string;
-    }> = [
-      {
-        role: "system" as const,
-        content: systemPrompt,
-      },
-    ];
+		// Build messages array with chat history for context (skip for inline edits)
+		const messages: Array<{
+			role: "system" | "user" | "assistant";
+			content: string;
+		}> = [
+			{
+				role: "system" as const,
+				content: systemPrompt,
+			},
+		];
 
-    // Add chat history (last 10 messages for context) - skip for inline edits
-    if (!isInlineEdit) {
-      chatHistory.forEach((msg: { type: string; content: string }) => {
-        if (msg.type === "user") {
-          messages.push({
-            role: "user" as const,
-            content: msg.content,
-          });
-        } else if (msg.type === "assistant") {
-          messages.push({
-            role: "assistant" as const,
-            content: msg.content,
-          });
-        }
-      });
-    }
+		// Add chat history (last 10 messages for context) - skip for inline edits
+		if (!isInlineEdit) {
+			chatHistory.forEach((msg: { type: string; content: string }) => {
+				if (msg.type === "user") {
+					messages.push({
+						role: "user" as const,
+						content: msg.content,
+					});
+				} else if (msg.type === "assistant") {
+					messages.push({
+						role: "assistant" as const,
+						content: msg.content,
+					});
+				}
+			});
+		}
 
-    // Add current instruction
-    messages.push({
-      role: "user" as const,
-      content: userPrompt,
-    });
+		// Add current instruction
+		messages.push({
+			role: "user" as const,
+			content: userPrompt,
+		});
 
-    const selectedModel =
-      typeof model === "string" && model.trim().length > 0
-        ? model
-        : "gpt-oss-120b";
+		const selectedModel =
+			typeof model === "string" && model.trim().length > 0
+				? model
+				: "gpt-oss-120b";
 
-    // Strict JSON schema for structured output
-    const editorResponseSchema = {
-      type: "object",
-      properties: {
-        type: {
-          type: "string",
-          enum: ["generation", "explanation", "execution", "unsupported"],
-        },
-        explanation: { anyOf: [{ type: "string" }, { type: "null" }] },
-        commands: {
-          anyOf: [
-            {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  label: { type: "string" },
-                  command: { type: "string" },
-                },
-                required: ["label", "command"],
-                additionalProperties: false,
-              },
-            },
-            { type: "null" },
-          ],
-        },
-        files: {
-          anyOf: [
-            {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  path: { type: "string" },
-                  content: { type: "string" },
-                },
-                required: ["path", "content"],
-                additionalProperties: false,
-              },
-            },
-            { type: "null" },
-          ],
-        },
-        agent: {
-          type: "object",
-          properties: {
-            agent_completed: { type: "boolean" },
-          },
-          required: ["agent_completed"],
-          additionalProperties: false,
-        },
-      },
-      required: ["type", "explanation", "commands", "files", "agent"],
-      additionalProperties: false,
-    } as const;
+		// Strict JSON schema for structured output
+		const editorResponseSchema = {
+			type: "object",
+			properties: {
+				type: {
+					type: "string",
+					enum: ["generation", "explanation", "execution", "unsupported"],
+				},
+				explanation: { anyOf: [{ type: "string" }, { type: "null" }] },
+				commands: {
+					anyOf: [
+						{
+							type: "array",
+							items: {
+								type: "object",
+								properties: {
+									label: { type: "string" },
+									command: { type: "string" },
+								},
+								required: ["label", "command"],
+								additionalProperties: false,
+							},
+						},
+						{ type: "null" },
+					],
+				},
+				files: {
+					anyOf: [
+						{
+							type: "array",
+							items: {
+								type: "object",
+								properties: {
+									path: { type: "string" },
+									content: { type: "string" },
+								},
+								required: ["path", "content"],
+								additionalProperties: false,
+							},
+						},
+						{ type: "null" },
+					],
+				},
+				agent: {
+					type: "object",
+					properties: {
+						agent_completed: { type: "boolean" },
+					},
+					required: ["agent_completed"],
+					additionalProperties: false,
+				},
+			},
+			required: ["type", "explanation", "commands", "files", "agent"],
+			additionalProperties: false,
+		} as const;
 
-    const completion = await cerebras.chat.completions.create({
-      messages,
-      model: selectedModel,
-      stream: false,
-      max_completion_tokens: 65536,
-      temperature: 0.7,
-      top_p: 1,
-      ...(selectedModel.startsWith("gpt-oss")
-        ? { reasoning_effort: "medium" as const }
-        : {}),
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "editor_response",
-          strict: false,
-          schema: editorResponseSchema,
-        },
-      },
-    });
+		const completion = await cerebras.chat.completions.create({
+			messages,
+			model: selectedModel,
+			stream: false,
+			max_completion_tokens: 65536,
+			temperature: 0.7,
+			top_p: 1,
+			...(selectedModel.startsWith("gpt-oss")
+				? { reasoning_effort: "medium" as const }
+				: {}),
+			response_format: {
+				type: "json_schema",
+				json_schema: {
+					name: "editor_response",
+					strict: false,
+					schema: editorResponseSchema,
+				},
+			},
+		});
 
-    const content = (completion as unknown as CerebrasChatCompletionResponse)
-      ?.choices?.[0]?.message?.content;
+		const content = (completion as unknown as CerebrasChatCompletionResponse)
+			?.choices?.[0]?.message?.content;
 
-    if (!content || typeof content !== "string") {
-      return new Response(
-        JSON.stringify({ error: "Empty response from model" }),
-        { status: 500, headers: { "Content-Type": "application/json" } },
-      );
-    }
+		if (!content || typeof content !== "string") {
+			return new Response(
+				JSON.stringify({ error: "Empty response from model" }),
+				{ status: 500, headers: { "Content-Type": "application/json" } }
+			);
+		}
 
-    let parsed;
-    try {
-      console.log("Parsing structured output content");
-      parsed = JSON.parse(content);
-    } catch (error) {
-      console.error("JSON parse error:", error);
-      console.error("Raw content:", content);
+		let parsed;
+		try {
+			console.log("Parsing structured output content");
+			parsed = JSON.parse(content);
+		} catch (error) {
+			console.error("JSON parse error:", error);
+			console.error("Raw content:", content);
 
-      return new Response(
-        JSON.stringify({
-          error: "Failed to parse structured output",
-          details:
-            error instanceof Error ? error.message : "Unknown parsing error",
-          rawContent: content,
-        }),
-        { status: 500, headers: { "Content-Type": "application/json" } },
-      );
-    }
+			return new Response(
+				JSON.stringify({
+					error: "Failed to parse structured output",
+					details:
+						error instanceof Error ? error.message : "Unknown parsing error",
+					rawContent: content,
+				}),
+				{ status: 500, headers: { "Content-Type": "application/json" } }
+			);
+		}
 
-    return new Response(JSON.stringify(parsed), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  } catch (error) {
-    console.error("Error generating code:", error);
-    return new Response(JSON.stringify({ error: "Failed to generate code" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
+		return new Response(JSON.stringify(parsed), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		});
+	} catch (error) {
+		console.error("Error generating code:", error);
+		return new Response(JSON.stringify({ error: "Failed to generate code" }), {
+			status: 500,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
 }
