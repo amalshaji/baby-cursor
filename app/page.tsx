@@ -568,6 +568,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   }, [hasUsedInstructions, isLoading]);
 
+  // Add keyboard shortcut to toggle terminal (Ctrl+` or Cmd+`)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "`" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        setShowTerminal((prev) => !prev);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   // Handle sidebar resizing
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
@@ -3413,11 +3426,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 }}
                 size="sm"
                 variant={showTerminal ? "default" : "outline"}
-                title="Toggle terminal"
+                title="Toggle terminal (Ctrl+`)"
                 className="flex items-center gap-1"
               >
                 <TerminalIcon className="size-4" />
                 <span className="text-xs">Terminal</span>
+                <span className="text-[10px] text-gray-400">(Ctrl+`)</span>
               </Button>
             </div>
           </div>
