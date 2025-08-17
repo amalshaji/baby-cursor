@@ -35,6 +35,7 @@ import {
   TerminalIcon,
   Undo2,
   Zap,
+  Github,
 } from "lucide-react";
 import { toast } from "sonner";
 import Image from "next/image";
@@ -3385,6 +3386,24 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             </div>
 
             <div className="flex items-center gap-2">
+              <a
+                href="https://github.com/amalshaji/baby-cursor"
+                target="_blank"
+                rel="noreferrer"
+                title="Open repository"
+              >
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="flex items-center gap-2"
+                >
+                  <Github className="h-4 w-4" />
+                  <span className="text-xs font-medium text-gray-700 dark:text-gray-200">
+                    amalshaji/baby-cursor
+                  </span>
+                </Button>
+              </a>
+
               {/* WebContainer status */}
               <div className="flex items-center gap-1">
                 <div className="w-4 h-4 flex items-center justify-center">
@@ -3416,23 +3435,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </div>
 
               {/* Terminal toggle - always visible */}
-              <Button
-                onClick={() => {
-                  console.log(
-                    "Terminal button clicked, current state:",
-                    showTerminal,
-                  );
-                  setShowTerminal(!showTerminal);
-                }}
-                size="sm"
-                variant={showTerminal ? "default" : "outline"}
-                title="Toggle terminal (Ctrl+`)"
-                className="flex items-center gap-1"
-              >
-                <TerminalIcon className="size-4" />
-                <span className="text-xs">Terminal</span>
-                <span className="text-[10px] text-gray-400">(Ctrl+`)</span>
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  onClick={() => {
+                    console.log(
+                      "Terminal button clicked, current state:",
+                      showTerminal,
+                    );
+                    setShowTerminal(!showTerminal);
+                  }}
+                  size="sm"
+                  variant={showTerminal ? "default" : "outline"}
+                  title="Toggle terminal (Ctrl+`)"
+                  className="flex items-center gap-1"
+                >
+                  <TerminalIcon className="size-4" />
+                  <span className="text-xs">Terminal</span>
+                  <span className="text-[10px] text-gray-400">(Ctrl+`)</span>
+                </Button>
+              </div>
             </div>
           </div>
 
