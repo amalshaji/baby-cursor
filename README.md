@@ -1,6 +1,10 @@
 # Baby Cursor
 
-A VS Code-like AI code editor specialized in JavaScript, TypeScript, and HTML development. Baby Cursor provides an intelligent coding assistant that can help you write, edit, and understand your web development code.
+Vibe coded a baby cursor editor that can help you write, edit, and understand your web development code. It's not perfect, but it's a start.
+
+## Why
+
+I had some free time and tokens to spend. Special thanks to cursor, claude code, vscode, zed and cerebras for making this possible.
 
 ## Supported Languages
 
@@ -17,5 +21,3 @@ A VS Code-like AI code editor specialized in JavaScript, TypeScript, and HTML de
 - 🎨 Dark/Light theme support
 - 💬 Interactive chat interface
 - 🧑‍💻 Monaco Editor integration
-- 📱 Responsive design
-
