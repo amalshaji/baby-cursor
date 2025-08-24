@@ -61,6 +61,7 @@ IMPORTANT GUIDELINES:
 - Focus on making the minimal changes necessary to fulfill the request
 - Only work with JavaScript, TypeScript, and HTML files
 - When modifying existing files, preserve existing formatting and structure
+- Strictly follow the instructions provided by the user in the latest message
 
 Always end your response with a clear summary of the changes made (if any).`;
 
@@ -348,18 +349,16 @@ export function useAIGeneration() {
 
       const { model = "llama3.1-8b" } = params;
 
-
-
       // Build messages array
       const messages: Array<{
         role: "system" | "user" | "assistant";
         content: string;
       }> = [
-          {
-            role: "system",
-            content: systemPrompt,
-          },
-        ];
+        {
+          role: "system",
+          content: systemPrompt,
+        },
+      ];
 
       // Add chat history (last 10 messages for context)
       const recentMessages = getRecentMessages(10);
@@ -444,8 +443,8 @@ export function useAIGeneration() {
               );
               const messageTimestamp = new Date(
                 timestamp.getTime() +
-                (toolCalls?.length || 0) * 10 +
-                (toolResults?.length || 0) * 10,
+                  (toolCalls?.length || 0) * 10 +
+                  (toolResults?.length || 0) * 10,
               );
 
               // Add final message as separate chat activity message (flattened)

@@ -2107,6 +2107,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     addActivityMessage(userMessage);
     if (projectId) await appendMessages(projectId, [userMessage]);
+    setIsAIGenerating(true);
     setInstruction("");
     // Reset the Mention component to clear its internal state
     setMentionResetKey((prev) => prev + 1);
@@ -2118,8 +2119,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setHasUsedInstructions(true);
 
     try {
-      setIsAIGenerating(true);
-
       // Add user message to the AI hook's chat history store
       const hookUserMessage = {
         id: `user-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -3551,9 +3550,7 @@ Please modify only the selected text according to the instruction and return the
                               </div>
                             </div>
                           ) : (
-                            <div
-                              
-                            >
+                            <div>
                               {showHeader ? (
                                 <div className="flex items-center gap-2 mb-3">
                                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
@@ -3563,9 +3560,6 @@ Please modify only the selected text according to the instruction and return the
                                   >
                                     Baby Cursor
                                   </span>
-                                  {isAIGenerating && (
-                                    <LoaderCircle className="h-3 w-3 animate-spin text-blue-500" />
-                                  )}
                                   <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
                                     {message.timestamp.toLocaleTimeString()}
                                   </span>
@@ -3583,10 +3577,10 @@ Please modify only the selected text according to the instruction and return the
                                       <div className="italic text-[10px]">
                                         <MarkdownRenderer
                                           content={message.content}
-                                          />
+                                        />
                                       </div>
                                     </div>
-                                  ): message.activityType === "message" ? (
+                                  ) : message.activityType === "message" ? (
                                     // Reasoning with markdown
                                     <div className="text-sm leading-relaxed">
                                       <MarkdownRenderer
@@ -4246,11 +4240,17 @@ Please modify only the selected text according to the instruction and return the
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                          <SelectItem value="gpt-oss-120b">
+                            {/*<SelectItem value="gpt-oss-120b">
                               gpt-oss-120b
+                            </SelectItem>*/}
+                            <SelectItem value="qwen-3-235b-a22b-instruct-2507">
+                              qwen-3-235b-a22b-instruct-2507
                             </SelectItem>
-                            <SelectItem value="llama-3.3-70b">
-                              llama-3.3-70b
+                            <SelectItem value="qwen-3-32b">
+                              qwen-3-32b
+                            </SelectItem>
+                            <SelectItem value="qwen-3-235b-a22b-thinking-2507">
+                              qwen-3-235b-a22b-thinking-2507
                             </SelectItem>
                             <SelectItem value="qwen-3-coder-480b">
                               qwen-3-coder-480b
