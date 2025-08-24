@@ -5,6 +5,22 @@ export interface ChatMessage {
   timestamp: Date;
   assistantType?: "summary" | "activity" | "error";
   activities?: AgentActivity[];
+  activity?: AgentActivity;
+  activityType?:
+    | "reasoning"
+    | "tool_call"
+    | "tool_result"
+    | "file_edit"
+    | "commands"
+    | "summary";
+  activityData?: {
+    content?: string;
+    toolName?: string;
+    input?: string;
+    success?: boolean;
+    toolCallId?: string;
+    [key: string]: unknown;
+  };
   error?: {
     message: string;
     details?: string;
@@ -20,10 +36,6 @@ export interface ChatMessage {
         path: string;
         name: string;
         content: string;
-      }>;
-      currentDirectoryFiles: Array<{
-        path: string;
-        name: string;
       }>;
     };
   };
@@ -41,11 +53,17 @@ export interface FileUpdate {
 
 export interface AgentActivity {
   id: string;
-  type: "file_edit" | "file_lint" | "commands" | "summary";
+  type:
+    | "file_edit"
+    | "file_lint"
+    | "commands"
+    | "summary"
+    | "tool_call"
+    | "tool_result"
+    | "reasoning";
   timestamp: Date;
   // Dynamic payload; narrowed where used
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  data: any;
+  data: Record<string, unknown>;
 }
 
 export interface FileEditActivity {
@@ -54,6 +72,7 @@ export interface FileEditActivity {
   fileName: string;
   diffCount: { added: number; removed: number };
   status: "pending" | "completed" | "error" | "rejected";
+  [key: string]: unknown;
 }
 
 export interface FileLintActivity {
@@ -62,12 +81,68 @@ export interface FileLintActivity {
   fileName: string;
   errorCount: number;
   status: "pending" | "completed" | "error";
+  [key: string]: unknown;
 }
 
 export interface CommandsActivity {
   type: "commands";
   commands: SuggestedCommand[];
   status: "pending" | "accepted" | "rejected" | "completed";
+  [key: string]: unknown;
+}
+
+export interface ReasoningActivity {
+  type: "reasoning";
+  content: string;
+  [key: string]: unknown;
+}
+
+export interface ToolCallActivity {
+  type: "tool_call";
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+  status: "pending" | "completed" | "error";
+  [key: string]: unknown;
+}
+
+export interface ToolResultActivity {
+  type: "tool_result";
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+  output: unknown;
+  success: boolean;
+  status: "completed" | "error";
+  [key: string]: unknown;
+}
+
+export interface StepHistory {
+  stepNumber: number;
+  text: string;
+  toolCalls: Array<{
+    type: "tool-call";
+    toolCallId: string;
+    toolName: string;
+    input: unknown;
+  }>;
+  toolResults: Array<{
+    type: "tool-result";
+    toolCallId: string;
+    toolName: string;
+    input: unknown;
+    output: unknown;
+    dynamic: boolean;
+  }>;
+  finishReason: string;
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    cachedInputTokens: number;
+  };
+  activities: AgentActivity[];
+  timestamp: Date;
 }
 
 export interface File {
@@ -97,4 +172,15 @@ export interface Checkpoint {
   timestamp: Date;
   description: string;
   messageId?: string | null; // ID of the last message included when this checkpoint was created
+}
+
+export interface GenerationResult {
+  summary: string;
+  toolResults?: Array<{
+    toolName: string;
+    args: unknown;
+    result: unknown;
+  }>;
+  usage?: unknown;
+  steps: StepHistory[];
 }

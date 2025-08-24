@@ -9,7 +9,7 @@ import {
   WebPreviewUrl,
 } from "@/components/ai-elements/web-preview";
 // dialogs moved into components/dialogs
-import { Badge } from "@/components/ui/badge";
+
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -26,46 +26,56 @@ import {
 import * as Mention from "@diceui/mention";
 import {
   Eye,
+  File as FileEdit,
+  FileText,
+  Folder,
+  Github,
   LoaderCircle,
   Mic,
   MicOff,
-  RotateCcw,
+  Play,
   RotateCw,
   Square,
   TerminalIcon,
+  Trash2,
   Undo2,
-  Zap,
-  Github,
 } from "lucide-react";
-import { toast } from "sonner";
 import Image from "next/image";
 import React, {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
-  useMemo,
 } from "react";
+import { toast } from "sonner";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
+import FolderTree from "./components/FolderTree";
 import MarkdownRenderer from "./components/MarkdownRenderer";
 import TerminalPane from "./components/TerminalPane";
 import ThemeSwitcher from "./components/ThemeSwitcher";
-import { useTheme } from "./contexts/ThemeContext";
-import { useWebContainer } from "./hooks/useWebContainer";
-import ActivityPill from "./components/ActivityPill";
-import FolderTree from "./components/FolderTree";
+import WaveformVisualizer from "./components/WaveformVisualizer";
 import ConfirmDialog, {
   type ConfirmState,
 } from "./components/dialogs/ConfirmDialog";
-import ProjectsDialog from "./components/dialogs/ProjectsDialog";
-import { useProjects } from "./hooks/useProjects";
-import { scratchTemplateFiles } from "./lib/project-templates";
-import { filterOutIgnoredPaths, isIgnoredPath } from "./lib/path-filters";
 import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
+import ProjectsDialog from "./components/dialogs/ProjectsDialog";
+import { useTheme } from "./contexts/ThemeContext";
+import { useAIGeneration } from "./hooks/useAIGeneration";
+import { useChatActivityStore } from "./hooks/useChatActivityStore";
+import { useChatHistoryStore } from "./hooks/useChatHistoryStore";
 import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
+import { useProjects } from "./hooks/useProjects";
+
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
-import WaveformVisualizer from "./components/WaveformVisualizer";
+import { useWebContainer } from "./hooks/useWebContainer";
+import {
+  calculateDiffCounts,
+  getLanguageFromFileName,
+} from "./lib/editor-utils";
+import { filterOutIgnoredPaths, isIgnoredPath } from "./lib/path-filters";
+import { scratchTemplateFiles } from "./lib/project-templates";
 import type {
   AgentActivity,
   ChatMessage,
@@ -76,11 +86,6 @@ import type {
   FolderTreeItem,
   SuggestedCommand,
 } from "./types";
-import {
-  calculateDiffCounts,
-  extractMentionedFiles,
-  getLanguageFromFileName,
-} from "./lib/editor-utils";
 // Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
 import {
@@ -225,9 +230,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   >(null);
   // UI: show/hide left file explorer pane
   const [showFileExplorer, setShowFileExplorer] = useState(false);
-  const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
+  const [selectedModel, setSelectedModel] = useState("qwen-3-coder-480b");
   const [instruction, setInstruction] = useState("");
-  const [response, setResponse] = useState("");
   // File mention data for instructions textarea
   const [mentionData, setMentionData] = useState<
     Array<{ id: string; name: string }>
@@ -246,32 +250,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [projectGuard, setProjectGuard] = useState<
     "checking" | "valid" | "missing"
   >("checking");
+  const [isAIGenerating, setIsAIGenerating] = useState(false);
 
-  // Helper function to show pending summary
-  const showPendingSummary = useCallback(() => {
-    if (pendingSummary) {
-      const summaryMessage: ChatMessage = {
-        id: `summary-${Date.now()}`,
-        type: "assistant",
-        content: pendingSummary,
-        timestamp: new Date(),
-        assistantType: "summary",
-      };
-      setChatHistory((prev) => [...prev, summaryMessage]);
-      setPendingSummary(null);
-    }
-  }, [pendingSummary]);
   const [commandStatuses, setCommandStatuses] = useState<
     ("pending" | "running" | "done" | "error")[]
   >([]);
   const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<
     number | null
   >(null);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+
   // Gate chat persistence during project switches to avoid cross-project writes
   const chatPersistProjectGateRef = React.useRef<string | null>(null);
   // Persist chatHistory in IndexedDB messages store
-  const [isLoading, setIsLoading] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmState>(null);
   const [errorDialog, setErrorDialog] = useState<ErrorState>(null);
 
@@ -336,6 +326,32 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     clearTerminalOutput,
     replaceFileSystemWith,
   } = useWebContainer();
+
+  // AI generation integration
+  const { generate: aiGenerate } = useAIGeneration();
+  const { addMessage: addChatHistoryMessage } = useChatHistoryStore();
+  const { messages: activityMessages, addMessage: addActivityMessage } =
+    useChatActivityStore();
+
+  // Helper function to show pending summary
+  const showPendingSummary = useCallback(() => {
+    if (pendingSummary) {
+      const summaryMessage = {
+        id: `summary-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        type: "assistant" as const,
+        content: pendingSummary,
+        timestamp: new Date(),
+        assistantType: "summary" as const,
+      };
+      addActivityMessage(summaryMessage);
+      setPendingSummary(null);
+    }
+  }, [pendingSummary, addActivityMessage]);
+
+  // Log activity store messages on change
+  useEffect(() => {
+    console.log("Activity store messages changed:", activityMessages);
+  }, [activityMessages]);
 
   // Project routing & state
   const {
@@ -560,14 +576,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       chatContainerRef.current.scrollTop =
         chatContainerRef.current.scrollHeight;
     }
-  }, [chatHistory, isLoading, response]);
+  }, [activityMessages]);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
-    if (hasUsedInstructions && instructionRef.current && !isLoading) {
+    if (hasUsedInstructions && instructionRef.current && !isAIGenerating) {
       instructionRef.current.focus();
     }
-  }, [hasUsedInstructions, isLoading]);
+  }, [hasUsedInstructions, isAIGenerating]);
 
   // Add keyboard shortcut to toggle terminal (Ctrl+` or Cmd+`)
   useEffect(() => {
@@ -1215,7 +1231,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setPendingFileEdits([]);
         setPendingFileUpdates([]);
         setSuggestedCommands([]);
-        setResponse("");
+
         clearTerminalOutput();
 
         // Load project files from DB
@@ -1304,39 +1320,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     (async () => {
       try {
         if (!projectId) {
-          setChatHistory([]);
+          // Clear activity messages for new project
           setSuggestedCommands([]);
           setCanShowCommands(false);
           chatPersistProjectGateRef.current = null;
           return;
         }
         // Reset chat-related state before loading the new project's messages
-        setChatHistory([]);
+        // Clear activity messages for new project
         setSuggestedCommands([]);
         setCanShowCommands(false);
         // Temporarily disable persistence while loading
         chatPersistProjectGateRef.current = null;
-        const msgs = await getMessagesSince(projectId, null);
-        const normalized = msgs.map((m) => {
-          if (m.assistantType === "activity" && Array.isArray(m.activities)) {
-            return {
-              ...m,
-              activities: m.activities.map((a) =>
-                a.type === "commands"
-                  ? {
-                      ...a,
-                      data: {
-                        ...(a.data as CommandsActivity),
-                        status: "rejected",
-                      },
-                    }
-                  : a,
-              ),
-            };
-          }
-          return m;
-        });
-        setChatHistory(normalized);
+        await getMessagesSince(projectId, null);
+        // TODO: Load historical messages into activity store if needed
         // Re-enable persistence for this project after messages are loaded
         chatPersistProjectGateRef.current = projectId;
       } catch (error) {
@@ -1351,14 +1348,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (!projectId) return;
       // Skip persisting if we're in the middle of a project switch or gate is not set
       if (chatPersistProjectGateRef.current !== projectId) return;
-      if (chatHistory.length === 0) return;
+      if (activityMessages.length === 0) return;
       try {
-        await appendMessages(projectId, [chatHistory[chatHistory.length - 1]]);
+        // Convert activity message to ChatMessage for persistence
+        const lastMessage = activityMessages[activityMessages.length - 1];
+        const chatMessage: ChatMessage = {
+          id: lastMessage.id,
+          type: lastMessage.type,
+          content: lastMessage.content,
+          timestamp: lastMessage.timestamp,
+          assistantType: lastMessage.assistantType,
+        };
+        await appendMessages(projectId, [chatMessage]);
       } catch (e) {
         console.error("Failed to persist chat message:", e);
       }
     })();
-  }, [chatHistory, projectId]);
+  }, [projectId, activityMessages]);
 
   // Save sidebar width to localStorage
   useEffect(() => {
@@ -1637,9 +1643,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           // Truncate messages (this will remove the user message and all responses after it)
           await truncateMessagesAfter(projectId, truncateAfterMessageId);
 
-          // Reload chat history
-          const msgs = await getMessagesSince(projectId, null);
-          setChatHistory(msgs);
+          // TODO: Reload chat history into activity store
+          await getMessagesSince(projectId, null);
+          // For now, skip reloading historical messages
 
           // Restore the user message to the instruction input if found
           if (userMessageToRestore && userMessageToRestore.content) {
@@ -1657,7 +1663,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           setPendingFileUpdates([]);
           setPendingFileUpdatesBatchId(null);
           setPendingSummary(null);
-          setResponse("");
+
           setSuggestedCommands([]);
           setCommandStatuses([]);
           setCanShowCommands(false);
@@ -1740,21 +1746,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!suggestedCommands.length) return;
     if (!webcontainer || !isReady) return; // defer via effect
 
-    // Update commands activity status to accepted in chat history
-    setChatHistory((prev) =>
-      prev.map((msg) =>
-        msg.assistantType === "activity" && msg.activities
-          ? {
-              ...msg,
-              activities: msg.activities.map((a) =>
-                a.type === "commands"
-                  ? { ...a, data: { ...a.data, status: "accepted" } }
-                  : a,
-              ),
-            }
-          : msg,
-      ),
-    );
+    // TODO: Update commands activity status to accepted in activity store
+    // For now, skip updating activity status
 
     try {
       setIsExecutingCommands(true);
@@ -1926,14 +1919,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setCanShowCommands(false);
       setResponseType("explanation");
       if (explanation) {
-        const summaryMessage: ChatMessage = {
-          id: `summary-${Date.now()}`,
-          type: "assistant",
+        const summaryMessage = {
+          id: `summary-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          type: "assistant" as const,
           content: explanation,
           timestamp: new Date(),
-          assistantType: "summary",
+          assistantType: "summary" as const,
         };
-        setChatHistory((prev) => [...prev, summaryMessage]);
+        addActivityMessage(summaryMessage);
         if (projectId) await appendMessages(projectId, [summaryMessage]);
       }
     }
@@ -2048,16 +2041,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       });
 
       if (fileActivities.length > 0) {
-        const activityMessage: ChatMessage = {
-          id: `activity-${Date.now()}`,
-          type: "assistant",
-          content: "",
-          timestamp: new Date(),
-          assistantType: "activity",
-          activities: fileActivities,
-        };
-        setChatHistory((prev) => [...prev, activityMessage]);
-        if (projectId) await appendMessages(projectId, [activityMessage]);
+        // TODO: Convert file activities to individual activity messages
+        // For now, skip adding file activities to activity store
       }
     }
 
@@ -2090,7 +2075,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         assistantType: "activity",
         activities: [commandsActivity],
       };
-      setChatHistory((prev) => [...prev, commandsMessage]);
+      // TODO: Convert commands to activity store format
+      // For now, skip adding commands to activity store
       if (projectId) await appendMessages(projectId, [commandsMessage]);
     }
     setCanShowCommands(type === "generation");
@@ -2100,44 +2086,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
 
-    // Default-skip any pending commands when a new instruction is submitted
-    setChatHistory((prev) =>
-      prev.map((msg) =>
-        msg.assistantType === "activity" && msg.activities
-          ? {
-              ...msg,
-              activities: msg.activities.map((a) =>
-                a.type === "commands" && a.data?.status === "pending"
-                  ? { ...a, data: { ...a.data, status: "rejected" } }
-                  : a,
-              ),
-            }
-          : msg,
-      ),
-    );
+    // TODO: Default-skip any pending commands in activity store
+    // For now, skip command rejection logic
     setSuggestedCommands([]);
     setCommandStatuses([]);
     setCanShowCommands(false);
     setQueuedSingleCommandIndex(null);
     setIsExecutingCommands(false);
 
-    // Get source code (can be empty for new code generation)
-    const sourceCodeToSend =
-      getPendingForPath(activeFile?.path)?.pendingCode ??
-      activeFile?.content ??
-      "";
-
     // No checkpoints; messages are persisted incrementally
 
-    // Add user message to chat history
-    const userMessage: ChatMessage = {
-      id: Date.now().toString(),
-      type: "user",
+    // Add user message to activity store
+    const userMessage = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      type: "user" as const,
       content: currentInstruction,
       timestamp: new Date(),
     };
 
-    setChatHistory((prev) => [...prev, userMessage]);
+    addActivityMessage(userMessage);
     if (projectId) await appendMessages(projectId, [userMessage]);
     setInstruction("");
     // Reset the Mention component to clear its internal state
@@ -2146,93 +2113,33 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (instructionRef.current) {
       instructionRef.current.value = "";
     }
-    setIsLoading(true);
-    setResponse("");
     // Don't reset responseType or pendingCode to preserve editor state
     setHasUsedInstructions(true);
 
     try {
-      const mentionedFiles = extractMentionedFiles(currentInstruction, files);
-      const currentDirectoryFiles = files.map((f) => ({
-        path: f.path,
-        name: f.name,
-      }));
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sourceCode: sourceCodeToSend,
-          instruction: currentInstruction,
-          model: selectedModel,
-          chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
-          fileName: activeFile?.name,
-          filePath: activeFile?.path,
+      setIsAIGenerating(true);
 
-          additionalFiles: mentionedFiles.map((f) => ({
-            path: f.path,
-            name: f.name,
-            content: f.content,
-          })),
-          currentDirectoryFiles,
-        }),
+      // Add user message to the AI hook's chat history store
+      const hookUserMessage = {
+        id: `user-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        type: "user" as const,
+        content: currentInstruction,
+        timestamp: new Date(),
+      };
+      addChatHistoryMessage(hookUserMessage);
+
+      // Use the AI generation hook instead of fetch
+      const result = await aiGenerate({
+        model: selectedModel,
       });
 
-      if (!res.ok) {
-        let errorData;
-        try {
-          errorData = await res.json();
-        } catch (jsonError) {
-          console.error("Failed to parse error response as JSON:", jsonError);
-          console.error("Response status:", res.status);
-          console.error("Response statusText:", res.statusText);
-          errorData = { error: `HTTP ${res.status}: ${res.statusText}` };
-        }
-        console.error("Generation API error:", errorData);
-
-        // Create error message and add to chat
-        const errorMessage: ChatMessage = {
-          id: `error-${Date.now()}`,
-          type: "assistant",
-          content: errorData.error || "Failed to generate response",
-          timestamp: new Date(),
-          assistantType: "error",
-          error: {
-            message: errorData.error || "Failed to generate response",
-            details: errorData.details,
-            rawContent: errorData.rawContent,
-            retryData: {
-              sourceCode: sourceCodeToSend,
-              instruction: currentInstruction,
-              model: selectedModel,
-              chatHistory: chatHistory.slice(-10),
-              fileName: activeFile?.name,
-              filePath: activeFile?.path,
-              additionalFiles: mentionedFiles.map((f) => ({
-                path: f.path,
-                name: f.name,
-                content: f.content,
-              })),
-              currentDirectoryFiles,
-            },
-          },
-        };
-        setChatHistory((prev) => [...prev, errorMessage]);
-        if (projectId) await appendMessages(projectId, [errorMessage]);
-        setIsLoading(false);
-        return;
-      }
-
-      const result = await res.json();
-      setIsLoading(false);
       await handleGenerationSuccess(result);
     } catch (error) {
       console.error("Error:", error);
 
       // Create error message and add to chat
       const errorMessage: ChatMessage = {
-        id: `error-${Date.now()}`,
+        id: `error-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         type: "assistant",
         content:
           error instanceof Error ? error.message : "Unknown error occurred",
@@ -2244,10 +2151,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           details: "An unexpected error occurred during generation",
         },
       };
-      setChatHistory((prev) => [...prev, errorMessage]);
+      addActivityMessage(errorMessage);
       if (projectId) await appendMessages(projectId, [errorMessage]);
     } finally {
-      setIsLoading(false);
+      setIsAIGenerating(false);
     }
   };
 
@@ -2343,21 +2250,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
       }
 
-      // Update activity status to completed in chat history
-      setChatHistory((prev) =>
-        prev.map((msg) =>
-          msg.assistantType === "activity" && msg.activities
-            ? {
-                ...msg,
-                activities: msg.activities.map((a) =>
-                  a.type === "file_edit"
-                    ? { ...a, data: { ...a.data, status: "completed" } }
-                    : a,
-                ),
-              }
-            : msg,
-        ),
-      );
+      // TODO: Update activity status to completed in activity store
+      // For now, skip updating activity status
 
       // Clear pending file updates and batch id
       setPendingFileUpdates([]);
@@ -2431,21 +2325,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     // Handle multi-file revert
     if (pendingFileUpdatesBatchId) {
-      // Reject the whole batch: update activity status to rejected
-      setChatHistory((prev) =>
-        prev.map((msg) =>
-          msg.assistantType === "activity" && msg.activities
-            ? {
-                ...msg,
-                activities: msg.activities.map((a) =>
-                  a.type === "file_edit"
-                    ? { ...a, data: { ...a.data, status: "rejected" } }
-                    : a,
-                ),
-              }
-            : msg,
-        ),
-      );
+      // TODO: Reject the whole batch in activity store
+      // For now, skip updating activity status
       // Collect all paths belonging to the batch (from pendingFileUpdates and pendingFileEdits)
       const batchId = pendingFileUpdatesBatchId;
       const paths = new Set<string>();
@@ -2494,21 +2375,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setPendingFileUpdates([]);
       setPendingFileUpdatesBatchId(null);
     } else if (pendingFileUpdates.length > 0) {
-      // Backwards compatible: if there's no batch id, just clear the collection
-      setChatHistory((prev) =>
-        prev.map((msg) =>
-          msg.assistantType === "activity" && msg.activities
-            ? {
-                ...msg,
-                activities: msg.activities.map((a) =>
-                  a.type === "file_edit"
-                    ? { ...a, data: { ...a.data, status: "rejected" } }
-                    : a,
-                ),
-              }
-            : msg,
-        ),
-      );
+      // TODO: Backwards compatible rejection in activity store
+      // For now, skip updating activity status
       setPendingFileUpdates([]);
     }
 
@@ -2529,7 +2397,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setPendingFileEdits([]);
     setPendingFileUpdates([]);
     setPendingSummary(null);
-    setResponse("");
+
     setResponseType("explanation");
     setSuggestedCommands([]);
     setCommandStatuses([]);
@@ -2542,8 +2410,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         // Disable persistence gate while we clear and update UI to avoid races
         chatPersistProjectGateRef.current = null;
         await truncateMessagesAfter(projectId, null);
-        // Clear in-memory chat history so UI reflects the new chat immediately
-        setChatHistory([]);
+        // TODO: Clear activity messages for new chat
         setSuggestedCommands([]);
         setCanShowCommands(false);
         // Re-enable persistence gate for this project
@@ -2597,54 +2464,39 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const sourceCodeToSend = activeFile?.content || "";
 
     try {
-      const mentionedFiles = extractMentionedFiles(instruction, files);
-      const currentDirectoryFiles = files.map((f) => ({
-        path: f.path,
-        name: f.name,
-      }));
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sourceCode: sourceCodeToSend,
-          selectedText: selectedText,
-          instruction: instruction,
-          isInlineEdit: true,
-          model: selectedModel,
-          chatHistory: [], // Don't include chat history for inline edits
-          fileName: activeFile?.name,
-          filePath: activeFile?.path,
+      // Create a contextual message for inline edit
+      const contextualInstruction = `Please perform an inline edit on the file "${activeFile?.name}" at path "${activeFile?.path}".
 
-          additionalFiles: mentionedFiles.map((f) => ({
-            path: f.path,
-            name: f.name,
-            content: f.content,
-          })),
-          currentDirectoryFiles,
-        }),
+Selected text to modify:
+\`\`\`
+${selectedText}
+\`\`\`
+
+Instruction: ${instruction}
+
+Current file content:
+\`\`\`
+${sourceCodeToSend}
+\`\`\`
+
+Please modify only the selected text according to the instruction and return the updated code for the entire file.`;
+
+      // Add the inline edit instruction to activity store
+      const inlineEditMessage = {
+        id: `inline-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        type: "user" as const,
+        content: contextualInstruction,
+        timestamp: new Date(),
+      };
+      addActivityMessage(inlineEditMessage);
+      addChatHistoryMessage(inlineEditMessage);
+
+      // Use the AI generation hook
+      const result = await aiGenerate({
+        model: selectedModel,
       });
 
-      if (!res.ok) {
-        const errorData = await res.json();
-        console.error("Inline edit API error:", errorData);
-
-        // For inline edits, we don't add to chat history since they're not part of the conversation
-        // Just log and return null to fail silently
-        return null;
-      }
-
-      const result = await res.json();
-      const {
-        type,
-        code,
-        files: filesUpdates,
-      } = result as {
-        type: "generation" | "explanation" | "execution" | "unsupported";
-        code: string | null;
-        files: FileUpdate[] | null;
-      };
+      const { type, code, files: filesUpdates } = result;
 
       if (type === "generation" && code) {
         // store inline pending code for the active file
@@ -2800,16 +2652,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         });
 
         if (fileActivities.length > 0) {
-          const activityMessage: ChatMessage = {
-            id: `activity-${Date.now()}`,
-            type: "assistant",
-            content: "",
-            timestamp: new Date(),
-            assistantType: "activity",
-            activities: fileActivities,
-          };
-          setChatHistory((prev) => [...prev, activityMessage]);
-          if (projectId) await appendMessages(projectId, [activityMessage]);
+          // TODO: Convert file activities to individual activity messages
+          // For now, skip adding file activities to activity store
         }
       }
       return null;
@@ -2866,7 +2710,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     keyboardShortcut,
   } = useKeyboardRecording({
     onTranscriptionComplete: handleTranscriptionComplete,
-    disabled: isLoading,
+    disabled: isAIGenerating,
   });
 
   // Combined recording states
@@ -3129,17 +2973,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       ),
     );
   };
-
-  const handleFileClick = useCallback(
-    (filePath: string) => {
-      console.log("🎯 Opening file from activity pill:", filePath);
-      const file = files.find((f) => f.path === filePath);
-      if (file) {
-        selectFile(file.id);
-      }
-    },
-    [files, selectFile],
-  );
 
   // moved to ./lib/editor-utils
 
@@ -3627,10 +3460,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         </div>
 
         {/* Chat limit warning - only show when at limit and no header buttons */}
-        {chatHistory.length >= 10 && activeSidebarTab === "assistant" && (
+        {activityMessages.length >= 50 && activeSidebarTab === "assistant" && (
           <div className="flex-shrink-0 p-3 bg-orange-50 dark:bg-[#1a1a1a] border-b border-orange-600/50">
             <div className="text-orange-600 dark:text-orange-400 text-xs">
-              Chat limit reached - consider starting a new chat for better
+              Activity limit reached - consider starting a new chat for better
               performance
             </div>
           </div>
@@ -3639,9 +3472,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         {/* Baby Cursor Tab Content */}
         {activeSidebarTab === "assistant" && (
           <React.Fragment>
-            {/* Chat History */}
+            {/* Activity Messages as Chat History */}
             <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
-              {chatHistory.length === 0 ? (
+              {activityMessages.length === 0 ? (
                 <div
                   className="text-sm"
                   style={{ color: "var(--sidebar-text-secondary)" }}
@@ -3651,366 +3484,303 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {chatHistory.map((message, idx) => {
-                    const prev = chatHistory[idx - 1];
-                    const showHeader =
-                      message.type === "user" || !prev || prev.type === "user";
-                    const contentForRender = message.content;
-                    return (
-                      <div key={message.id} className="flex flex-col">
-                        {message.type === "user" ? (
-                          <div className="mb-2">
-                            <div className="flex items-center gap-2 mb-2">
-                              <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                              <span
-                                className="text-xs font-medium"
-                                style={{ color: "var(--sidebar-text)" }}
-                              >
-                                You
-                              </span>
-                              <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                                {message.timestamp.toLocaleTimeString()}
-                              </span>
-                            </div>
-                            <div className="relative">
-                              <div
-                                className="rounded-lg border p-3"
-                                style={{
-                                  backgroundColor: "var(--sidebar-message-bg)",
-                                  borderColor: "var(--sidebar-border)",
-                                }}
-                              >
-                                <div className="flex items-center gap-2">
-                                  <div
-                                    className="text-sm flex-1"
-                                    style={{ color: "var(--sidebar-text)" }}
-                                  >
-                                    {message.content}
-                                  </div>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        onClick={() =>
-                                          rollbackToMessage(message.id)
-                                        }
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-6 px-2"
-                                      >
-                                        <Undo2 className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      Restore to here
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="mb-2">
-                            {showHeader ? (
+                  {activityMessages
+                    .filter((message) => message.activityType !== "tool_result")
+                    .map((message, idx) => {
+                      const filteredMessages = activityMessages.filter(
+                        (message) => message.activityType !== "tool_result",
+                      );
+                      const prev = filteredMessages[idx - 1];
+                      const showHeader =
+                        message.type === "user" ||
+                        !prev ||
+                        prev.type === "user";
+                      const contentForRender = message.content;
+                      return (
+                        <div key={message.id} className="flex flex-col">
+                          {message.type === "user" ? (
+                            <div className="mb-2">
                               <div className="flex items-center gap-2 mb-2">
-                                <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                                <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
                                 <span
                                   className="text-xs font-medium"
                                   style={{ color: "var(--sidebar-text)" }}
                                 >
-                                  Baby Cursor
+                                  You
                                 </span>
                                 <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
                                   {message.timestamp.toLocaleTimeString()}
                                 </span>
                               </div>
-                            ) : null}
-
-                            {/* Render based on assistant message type */}
-                            {message.assistantType === "activity" &&
-                            message.activities ? (
-                              <div className="space-y-3">
-                                {message.activities.map((activity) => (
-                                  <div
-                                    key={activity.id}
-                                    className="flex flex-col gap-2"
-                                  >
-                                    {activity.type !== "commands" && (
-                                      <ActivityPill
-                                        activity={activity}
-                                        onFileClick={handleFileClick}
-                                      />
-                                    )}
-
-                                    {/* Show commands interface if this is a commands activity */}
-                                    {activity.type === "commands" && (
-                                      <div
-                                        className="p-3 border rounded-md"
-                                        style={{
-                                          backgroundColor:
-                                            "var(--sidebar-message-bg)",
-                                          borderColor: "var(--sidebar-border)",
-                                        }}
-                                      >
-                                        <div
-                                          className="flex items-center gap-2 mb-3 pb-2"
-                                          style={{
-                                            borderColor:
-                                              "var(--sidebar-border)",
-                                          }}
-                                        >
-                                          <Badge
-                                            variant="outline"
-                                            className="gap-1.5"
-                                          >
-                                            <Zap className="h-3 w-3" />
-                                            <span>Commands</span>
-                                          </Badge>
-                                        </div>
-                                        <div className="space-y-2 mb-3">
-                                          {activity.data.commands.map(
-                                            (
-                                              cmd: SuggestedCommand,
-                                              cmdIdx: number,
-                                            ) => (
-                                              <div
-                                                key={cmdIdx}
-                                                className="text-xs font-mono p-2 rounded"
-                                                style={{
-                                                  backgroundColor:
-                                                    theme === "dark"
-                                                      ? "#252526"
-                                                      : "#f8f9fa",
-                                                  color: "var(--sidebar-text)",
-                                                }}
-                                              >
-                                                {cmd.command}
-                                              </div>
-                                            ),
-                                          )}
-                                        </div>
-                                        <div className="flex gap-2">
-                                          <Button
-                                            onClick={() => {
-                                              if (!isReady) {
-                                                setShouldRunCommandsWhenReady(
-                                                  true,
-                                                );
-                                                setShowTerminal(true);
-                                                // Show summary immediately when queueing commands
-                                                showPendingSummary();
-                                              } else {
-                                                void runSuggestedCommands();
-                                                // Summary will be shown after commands complete in runSuggestedCommands
-                                              }
-                                            }}
-                                            disabled={
-                                              isExecutingCommands ||
-                                              activity.data.status !== "pending"
-                                            }
-                                            size="sm"
-                                            className="text-xs h-6 px-2"
-                                          >
-                                            {isExecutingCommands
-                                              ? "Running…"
-                                              : isReady
-                                                ? "Accept & Run"
-                                                : "Accept & Queue"}
-                                          </Button>
-                                          <Button
-                                            onClick={() => {
-                                              // Update the activity status in the chat history
-                                              setChatHistory((prev) =>
-                                                prev.map((msg) =>
-                                                  msg.id === message.id &&
-                                                  msg.activities
-                                                    ? {
-                                                        ...msg,
-                                                        activities:
-                                                          msg.activities.map(
-                                                            (a) =>
-                                                              a.id ===
-                                                              activity.id
-                                                                ? {
-                                                                    ...a,
-                                                                    data: {
-                                                                      ...a.data,
-                                                                      status:
-                                                                        "rejected",
-                                                                    },
-                                                                  }
-                                                                : a,
-                                                          ),
-                                                      }
-                                                    : msg,
-                                                ),
-                                              );
-                                              // Don't clear commands on skip - they remain available
-                                              // Show pending summary after commands are skipped
-                                              showPendingSummary();
-                                            }}
-                                            disabled={
-                                              activity.data.status !== "pending"
-                                            }
-                                            variant="outline"
-                                            size="sm"
-                                            className="text-xs h-6 px-2"
-                                          >
-                                            Skip
-                                          </Button>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div
-                                className="rounded-lg border p-3"
-                                style={{
-                                  backgroundColor: "var(--sidebar-message-bg)",
-                                  borderColor: "var(--sidebar-border)",
-                                }}
-                              >
-                                {message.assistantType === "summary" && (
-                                  <div
-                                    className="flex items-center gap-2 mb-3 pb-2 border-b"
-                                    style={{
-                                      borderColor: "var(--sidebar-border)",
-                                    }}
-                                  >
-                                    <span
-                                      className="text-sm font-medium"
+                              <div className="relative">
+                                <div
+                                  className="rounded-lg border p-3"
+                                  style={{
+                                    backgroundColor:
+                                      "var(--sidebar-message-bg)",
+                                    borderColor: "var(--sidebar-border)",
+                                  }}
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <div
+                                      className="text-sm flex-1"
                                       style={{ color: "var(--sidebar-text)" }}
                                     >
-                                      Summarizing the changes
-                                    </span>
-                                  </div>
-                                )}
-                                {message.assistantType === "error" ? (
-                                  <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-sm text-red-600 dark:text-red-400">
-                                        Generation failed. Please try again.
-                                      </span>
-                                      <Button
-                                        onClick={async () => {
-                                          if (message.error?.retryData) {
-                                            setIsLoading(true);
-                                            try {
-                                              const res = await fetch(
-                                                "/api/generate",
-                                                {
-                                                  method: "POST",
-                                                  headers: {
-                                                    "Content-Type":
-                                                      "application/json",
-                                                  },
-                                                  body: JSON.stringify(
-                                                    message.error.retryData,
-                                                  ),
-                                                },
-                                              );
-
-                                              if (!res.ok) {
-                                                let errorResponse;
-                                                try {
-                                                  errorResponse =
-                                                    await res.json();
-                                                } catch (jsonError) {
-                                                  console.error(
-                                                    "Failed to parse retry error response as JSON:",
-                                                    jsonError,
-                                                  );
-                                                  console.error(
-                                                    "Retry response status:",
-                                                    res.status,
-                                                  );
-                                                  console.error(
-                                                    "Retry response statusText:",
-                                                    res.statusText,
-                                                  );
-                                                  errorResponse = {
-                                                    error: `HTTP ${res.status}: ${res.statusText}`,
-                                                  };
-                                                }
-                                                console.error(
-                                                  "Retry error response:",
-                                                  errorResponse,
-                                                );
-                                                throw new Error(
-                                                  errorResponse.error ||
-                                                    `HTTP ${res.status}: ${res.statusText}`,
-                                                );
-                                              }
-
-                                              const result = await res.json();
-
-                                              // Remove the error message from chat
-                                              setChatHistory((prev) =>
-                                                prev.filter(
-                                                  (msg) =>
-                                                    msg.id !== message.id,
-                                                ),
-                                              );
-
-                                              // Handle successful retry using the same logic as main flow
-                                              await handleGenerationSuccess(
-                                                result,
-                                              );
-                                            } catch (retryError) {
-                                              console.error(
-                                                "Retry failed:",
-                                                retryError,
-                                              );
-                                              // Update the existing error message instead of adding a new one
-                                              setChatHistory((prev) =>
-                                                prev.map((msg) =>
-                                                  msg.id === message.id
-                                                    ? {
-                                                        ...msg,
-                                                        content: `Retry failed: ${retryError instanceof Error ? retryError.message : "Unknown error"}`,
-                                                      }
-                                                    : msg,
-                                                ),
-                                              );
-                                            } finally {
-                                              setIsLoading(false);
-                                            }
-                                          }
-                                        }}
-                                        disabled={isLoading}
-                                        size="sm"
-                                        className="h-7 px-3 text-xs"
-                                      >
-                                        {isLoading ? (
-                                          <>
-                                            <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-current mr-1"></div>
-                                            Retrying...
-                                          </>
-                                        ) : (
-                                          <>
-                                            <RotateCcw className="h-3 w-3 mr-1" />
-                                            Retry
-                                          </>
-                                        )}
-                                      </Button>
+                                      {message.content}
                                     </div>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          onClick={() =>
+                                            rollbackToMessage(message.id)
+                                          }
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-6 px-2"
+                                        >
+                                          <Undo2 className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>
+                                        Restore to here
+                                      </TooltipContent>
+                                    </Tooltip>
                                   </div>
-                                ) : (
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              className={
+                                message.activityType === "reasoning"
+                                  ? "mb-1"
+                                  : "mb-2"
+                              }
+                            >
+                              {showHeader ? (
+                                <div className="flex items-center gap-2 mb-3">
+                                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                                  <span
+                                    className="text-xs font-medium"
+                                    style={{ color: "var(--sidebar-text)" }}
+                                  >
+                                    Baby Cursor
+                                  </span>
+                                  {isAIGenerating && (
+                                    <LoaderCircle className="h-3 w-3 animate-spin text-blue-500" />
+                                  )}
+                                  <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                                    {message.timestamp.toLocaleTimeString()}
+                                  </span>
+                                </div>
+                              ) : null}
+
+                              {/* Render activities in conversational style */}
+                              {message.assistantType === "activity" ? (
+                                // Simple conversational layout for activities
+                                <div className="mb-1">
+                                  {message.activityType === "reasoning" ? (
+                                    // Reasoning with markdown
+                                    <div className="text-sm leading-relaxed">
+                                      <MarkdownRenderer
+                                        content={message.content}
+                                      />
+                                    </div>
+                                  ) : message.activityType === "tool_call" ? (
+                                    // Tool call with appropriate icon and formatted parameters
+                                    <div className="text-xs text-gray-500 dark:text-gray-500 italic">
+                                      <div className="flex items-center gap-1.5 mb-1">
+                                        {(() => {
+                                          const toolName =
+                                            message.activityData?.toolName;
+                                          const isDone =
+                                            message.activityData?.isDone !==
+                                            false;
+
+                                          // Show loader if not done
+                                          if (!isDone) {
+                                            return (
+                                              <LoaderCircle className="h-3 w-3 animate-spin" />
+                                            );
+                                          }
+
+                                          // Show appropriate tool icon when done
+                                          switch (toolName) {
+                                            case "listFiles":
+                                              return (
+                                                <Folder className="h-3 w-3" />
+                                              );
+                                            case "readFile":
+                                              return (
+                                                <FileText className="h-3 w-3" />
+                                              );
+                                            case "writeFile":
+                                              return (
+                                                <FileEdit className="h-3 w-3" />
+                                              );
+                                            case "deleteFile":
+                                              return (
+                                                <Trash2 className="h-3 w-3" />
+                                              );
+                                            case "runCommand":
+                                              return (
+                                                <TerminalIcon className="h-3 w-3" />
+                                              );
+                                            default:
+                                              return (
+                                                <Play className="h-3 w-3" />
+                                              );
+                                          }
+                                        })()}
+                                        {message.content}
+                                      </div>
+                                      {(() => {
+                                        const toolName =
+                                          message.activityData?.toolName;
+                                        const input =
+                                          message.activityData?.input;
+
+                                        // Only show additional details for runCommand
+                                        if (toolName !== "runCommand" || !input)
+                                          return null;
+
+                                        let parsedInput;
+                                        try {
+                                          parsedInput =
+                                            typeof input === "string"
+                                              ? JSON.parse(input)
+                                              : input;
+                                        } catch {
+                                          return null;
+                                        }
+
+                                        const command = parsedInput.command;
+                                        return command ? (
+                                          <div className="ml-4 text-[10px] text-gray-400 dark:text-gray-600">
+                                            ⚡ Command:{" "}
+                                            <span className="font-mono bg-gray-100 dark:bg-gray-800 px-1 rounded">
+                                              {command.length > 50
+                                                ? command.substring(0, 50) +
+                                                  "..."
+                                                : command}
+                                            </span>
+                                          </div>
+                                        ) : null;
+                                      })()}
+                                    </div>
+                                  ) : message.activityType === "tool_result" ? (
+                                    // Tool result - show content directly
+                                    <div className="text-xs text-gray-500 dark:text-gray-500 italic">
+                                      <div className="flex items-start gap-1.5">
+                                        {(() => {
+                                          const toolName =
+                                            message.activityData?.toolName;
+                                          const success =
+                                            message.activityData?.success !==
+                                            false;
+                                          switch (toolName) {
+                                            case "listFiles":
+                                              return (
+                                                <Folder
+                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                />
+                                              );
+                                            case "readFile":
+                                              return (
+                                                <FileText
+                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                />
+                                              );
+                                            case "writeFile":
+                                              return (
+                                                <FileEdit
+                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                />
+                                              );
+                                            case "deleteFile":
+                                              return (
+                                                <Trash2
+                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                />
+                                              );
+                                            case "runCommand":
+                                              return (
+                                                <TerminalIcon
+                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                />
+                                              );
+                                            default:
+                                              return (
+                                                <span
+                                                  className={`mt-0.5 flex-shrink-0 ${
+                                                    success
+                                                      ? "text-green-500"
+                                                      : "text-red-500"
+                                                  }`}
+                                                >
+                                                  ✅
+                                                </span>
+                                              );
+                                          }
+                                        })()}
+                                        <div className="flex-1">
+                                          {message.content}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    // Fallback for other activity types with markdown
+                                    <div className="text-sm">
+                                      <MarkdownRenderer
+                                        content={message.content}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              ) : message.assistantType &&
+                                message.assistantType === "error" ? (
+                                <div className="p-3 border rounded-lg bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
+                                  <div className="text-red-800 dark:text-red-200 text-sm">
+                                    {message.content}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div
+                                  className="rounded-lg border p-3"
+                                  style={{
+                                    backgroundColor:
+                                      "var(--sidebar-message-bg)",
+                                    borderColor: "var(--sidebar-border)",
+                                  }}
+                                >
+                                  {message.assistantType === "summary" && (
+                                    <div
+                                      className="flex items-center gap-2 mb-3 pb-2 border-b"
+                                      style={{
+                                        borderColor: "var(--sidebar-border)",
+                                      }}
+                                    >
+                                      <span
+                                        className="text-sm font-medium"
+                                        style={{ color: "var(--sidebar-text)" }}
+                                      >
+                                        Summarizing the changes
+                                      </span>
+                                    </div>
+                                  )}
                                   <MarkdownRenderer
                                     content={contentForRender}
                                   />
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
 
                   {/* Loading indicator */}
-                  {isLoading && (
+                  {isAIGenerating && (
                     <div className="flex flex-col mb-2">
                       <div className="flex items-center gap-2 mb-2">
                         <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -4242,7 +4012,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </div>
             )}{" "}
             {/* Sample Prompts - Show when no messages */}
-            {chatHistory.length === 0 && (
+            {activityMessages.length === 0 && (
               <div className="flex-shrink-0 px-4 pb-2">
                 <div
                   className="text-xs mb-2"
@@ -4280,7 +4050,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     >
                       <Mention.Input
                         placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
-                        disabled={isLoading}
+                        disabled={isAIGenerating}
                         className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
                         onKeyDown={handleKeyDown}
                         asChild
@@ -4408,11 +4178,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <Button
                         onClick={() => handleSubmit()}
-                        disabled={!instruction.trim() || isLoading}
+                        disabled={!instruction.trim() || isAIGenerating}
                         size="sm"
                         className="flex-shrink-0"
                       >
-                        {isLoading ? (
+                        {isAIGenerating ? (
                           <>
                             <LoaderCircle className="h-3 w-3 animate-spin mr-1" />
                             Generating...
@@ -4429,7 +4199,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           }}
                           variant="outline"
                           size="sm"
-                          disabled={isLoading}
+                          disabled={isAIGenerating}
                           className="flex items-center gap-1 text-xs"
                           title={`Click to record or hold ${keyboardShortcut}`}
                         >
@@ -4469,9 +4239,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="gpt-oss-120b">
+                            {/*<SelectItem value="gpt-oss-120b">
                               gpt-oss-120b
-                            </SelectItem>
+                            </SelectItem>*/}
                             <SelectItem value="qwen-3-coder-480b">
                               qwen-3-coder-480b
                             </SelectItem>

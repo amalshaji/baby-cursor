@@ -12,9 +12,11 @@ import {
     markFileDeleted,
     putFile,
     putFilesBatch,
+    getAllActivitiesForProject,
     type ProjectFileRecord,
     type ProjectRecord,
 } from '../lib/projects-db';
+import type { AgentActivity } from '../types';
 import { filterOutIgnoredPaths } from '../lib/path-filters';
 
 export function useProjects() {
@@ -40,6 +42,10 @@ export function useProjects() {
         return getFilesForProject(id);
     }, []);
 
+    const loadProjectActivities = useCallback(async (id: string): Promise<AgentActivity[]> => {
+        return getAllActivitiesForProject(id);
+    }, []);
+
     const saveFile = useCallback(async (id: string, path: string, content: string) => {
         await putFile(id, path, content);
     }, []);
@@ -63,6 +69,7 @@ export function useProjects() {
         createNewProject,
         listAllProjects,
         loadProjectFiles,
+        loadProjectActivities,
         saveFile,
         deleteFileInProject,
         removeProject,

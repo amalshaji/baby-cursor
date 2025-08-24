@@ -9,8 +9,7 @@ import React, {
   useImperativeHandle,
   useEffect,
 } from "react";
-import { Button } from "@/components/ui/button";
-import { Check, X } from "lucide-react";
+
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore - Monaco editor types not available in production build environment
 import type { editor } from "monaco-editor";
@@ -52,25 +51,9 @@ interface CodeEditorProps {
   showDiff?: boolean;
   diffBase?: string | null;
   bottomPadding?: number;
-  onInlineEdit?: (
-    selectedText: string,
-    instruction: string,
-    startPos: number,
-    endPos: number,
-  ) => Promise<string | null>;
-  pendingInlineCode?: string | null;
-  onAcceptInlineEdit?: () => void;
-  onRejectInlineEdit?: () => void;
 }
 
-interface InlineEditState {
-  isOpen: boolean;
-  selectedText: string;
-  startPos: number;
-  endPos: number;
-  dialogPosition: { x: number; y: number };
-  width: number;
-}
+
 
 type MonacoMarker = {
   message: string;
@@ -100,10 +83,6 @@ function CodeEditorInternal(
     pendingCode,
     showDiff = false,
     diffBase = null,
-    onInlineEdit,
-    pendingInlineCode,
-    onAcceptInlineEdit,
-    onRejectInlineEdit,
     bottomPadding = 0,
   }: CodeEditorProps,
   ref: React.Ref<CodeEditorRef>,
@@ -112,21 +91,7 @@ function CodeEditorInternal(
   const [isEditorReady, setIsEditorReady] = useState(false);
   const [internalValue, setInternalValue] = useState(defaultValue);
 
-  const [inlineEdit, setInlineEdit] = useState<InlineEditState>({
-    isOpen: false,
-    selectedText: "",
-    startPos: 0,
-    endPos: 0,
-    dialogPosition: { x: 0, y: 0 },
-    width: 400,
-  });
-  const inlineEditRef = useRef(inlineEdit);
-  useEffect(() => {
-    inlineEditRef.current = inlineEdit;
-  }, [inlineEdit]);
   const editorDisposablesRef = useRef<Array<{ dispose: () => void }>>([]);
-  const [instruction, setInstruction] = useState("");
-  const [isProcessing, setIsProcessing] = useState(false);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const diffEditorRef = useRef<editor.IStandaloneDiffEditor | null>(null);
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -235,7 +200,7 @@ function CodeEditorInternal(
           allowJs: true,
           checkJs: false,
         });
-      } catch {}
+      } catch { }
 
       // Only define themes once to avoid performance overhead
       if (!themesInitializedRef.current) {
@@ -275,101 +240,11 @@ function CodeEditorInternal(
         currentTheme === "dark" ? "subtle-dark" : "subtle-light",
       );
 
-      // Helper to compute and update dialog position based on current selection or cursor
-      const updateDialogPosition = () => {
-        const model = editor.getModel();
-        const selection = editor.getSelection();
-        if (!model || !selection) return;
-        const hasSelection = !selection.isEmpty();
-        const start = hasSelection
-          ? selection.getStartPosition()
-          : selection.getPosition();
-        const end = hasSelection
-          ? selection.getEndPosition()
-          : selection.getPosition();
 
-        const startPosition = editor.getScrolledVisiblePosition(start);
-        const endPosition = editor.getScrolledVisiblePosition(end);
-        const editorElement = editor.getDomNode();
-        const editorBounds = editorElement?.getBoundingClientRect();
-        if (!startPosition || !endPosition || !editorBounds) return;
 
-        const dialogHeight = 200;
-        const spaceAbove = (editorBounds.top || 0) + (startPosition.top || 0);
-        const spaceBelow =
-          window.innerHeight - (editorBounds.top + endPosition.top + 20);
-        const useAbove = spaceBelow < dialogHeight && spaceAbove > dialogHeight;
-        const dialogY = useAbove
-          ? editorBounds.top + startPosition.top - dialogHeight - 10
-          : editorBounds.top + endPosition.top + 30;
-        const editorWidth = editorBounds.width || 800;
-        const dialogWidth = Math.max(360, Math.min(560, editorWidth / 2));
 
-        setInlineEdit((prev) => ({
-          ...prev,
-          dialogPosition: {
-            x: editorBounds.left + startPosition.left,
-            y: dialogY,
-          },
-          width: dialogWidth,
-        }));
-      };
 
-      // Add Cmd+K keyboard shortcut (works with or without selection)
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
-        const selection = editor.getSelection();
-        const model = editor.getModel();
-        if (!selection || !model) return;
 
-        const hasSelection = !selection.isEmpty();
-        const selectedText = hasSelection
-          ? model.getValueInRange(selection)
-          : "";
-        const anchor = hasSelection
-          ? selection.getStartPosition()
-          : selection.getPosition();
-        const startPos = model.getOffsetAt(anchor);
-        const endPos = hasSelection
-          ? model.getOffsetAt(selection.getEndPosition())
-          : startPos;
-
-        // Initialize position then open
-        updateDialogPosition();
-        setInlineEdit({
-          isOpen: true,
-          selectedText,
-          startPos,
-          endPos,
-          dialogPosition: { x: 0, y: 0 }, // will be immediately updated by updateDialogPosition
-          width: 400,
-        });
-        setInstruction("");
-        // Ensure position is set after state flush
-        setTimeout(updateDialogPosition, 0);
-      });
-
-      // Keep dialog anchored while scrolling, cursor changes, or resizing
-      editorDisposablesRef.current.forEach((d) => d.dispose());
-      editorDisposablesRef.current = [];
-      const d1 = editor.onDidScrollChange(() => {
-        if (inlineEditRef.current.isOpen) updateDialogPosition();
-      });
-      const d2 = editor.onDidChangeCursorSelection(() => {
-        if (inlineEditRef.current.isOpen) updateDialogPosition();
-      });
-      const onResize = () => {
-        if (inlineEditRef.current.isOpen) updateDialogPosition();
-      };
-      window.addEventListener("resize", onResize);
-      editorDisposablesRef.current.push(
-        d1 as unknown as { dispose: () => void },
-      );
-      editorDisposablesRef.current.push(
-        d2 as unknown as { dispose: () => void },
-      );
-      editorDisposablesRef.current.push({
-        dispose: () => window.removeEventListener("resize", onResize),
-      });
     },
     [currentTheme],
   );
@@ -380,7 +255,7 @@ function CodeEditorInternal(
       editorDisposablesRef.current.forEach((d) => {
         try {
           d.dispose();
-        } catch {}
+        } catch { }
       });
       editorDisposablesRef.current = [];
     };
@@ -515,82 +390,12 @@ function CodeEditorInternal(
     [],
   );
 
-  const handleInlineEditSubmit = async () => {
-    if (onInlineEdit && instruction.trim() && !isProcessing) {
-      setIsProcessing(true);
-      try {
-        const result = await onInlineEdit(
-          inlineEdit.selectedText,
-          instruction,
-          inlineEdit.startPos,
-          inlineEdit.endPos,
-        );
-        setInstruction("");
 
-        // Move dialog to end of modified section if we have new code
-        if (result && editorRef.current) {
-          const editor = editorRef.current;
-          const model = editor.getModel();
-          if (model) {
-            // Find where the changes end by looking at the modified code
-            const lines = result.split("\n");
-            const originalLines = currentValue.split("\n");
-            let lastChangedLine = 0;
 
-            // Find the last line that differs
-            for (
-              let i = 0;
-              i < Math.max(lines.length, originalLines.length);
-              i++
-            ) {
-              if (lines[i] !== originalLines[i]) {
-                lastChangedLine = i;
-              }
-            }
 
-            // Position dialog near the end of changes
-            const endPosition = {
-              lineNumber: Math.min(lastChangedLine + 2, lines.length),
-              column: 1,
-            };
-            const position = editor.getScrolledVisiblePosition(endPosition);
-            const editorElement = editor.getDomNode();
-            const editorBounds = editorElement?.getBoundingClientRect();
 
-            if (position && editorBounds) {
-              setInlineEdit((prev) => ({
-                ...prev,
-                dialogPosition: {
-                  x: (editorBounds.left || 0) + (position.left || 0),
-                  y: (editorBounds.top || 0) + (position.top || 0) + 30,
-                },
-              }));
-            }
-          }
-        }
-
-        // Keep dialog open to allow Accept/Reject explicitly
-      } catch (error) {
-        console.error("Inline edit failed:", error);
-      } finally {
-        setIsProcessing(false);
-      }
-    }
-  };
-
-  const handleInlineEditCancel = () => {
-    if (!isProcessing) {
-      setInlineEdit((prev) => ({ ...prev, isOpen: false }));
-      setInstruction("");
-      setIsProcessing(false);
-      // Also clear any pending inline edits
-      onRejectInlineEdit?.();
-    }
-  };
-
-  // Show diff view if there's pending code (either regular or inline edit)
-  const diffCode =
-    pendingInlineCode || (pendingCode && showDiff ? pendingCode : null);
+  // Show diff view if there's pending code
+  const diffCode = pendingCode && showDiff ? pendingCode : null;
 
   // Track previous state to prevent unnecessary re-initialization
   const prevDiffState = useRef<boolean>(false);
@@ -740,118 +545,9 @@ function CodeEditorInternal(
         )}
       </div>
 
-      {/* Accept/Reject buttons for inline edits */}
-      {pendingInlineCode && memoizedDiffContent && (
-        <div className="absolute top-4 right-4 flex items-center gap-2 z-10">
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={() => {
-              onRejectInlineEdit?.();
-              setInlineEdit((prev) => ({ ...prev, isOpen: false }));
-              setInstruction("");
-            }}
-          >
-            <X className="h-3.5 w-3.5 mr-1" /> Reject
-          </Button>
-          <Button
-            variant="default"
-            size="sm"
-            onClick={() => {
-              onAcceptInlineEdit?.();
-              setInlineEdit((prev) => ({ ...prev, isOpen: false }));
-              setInstruction("");
-            }}
-          >
-            <Check className="h-3.5 w-3.5 mr-1" /> Accept
-          </Button>
-        </div>
-      )}
 
-      {/* Inline Edit Dialog */}
-      {inlineEdit.isOpen && !memoizedDiffContent && (
-        <div
-          className="absolute z-50 bg-white dark:bg-[#252526] border border-gray-300 dark:border-[#3e3e3e] rounded-lg shadow-lg p-4"
-          style={{
-            left: inlineEdit.dialogPosition.x,
-            top: inlineEdit.dialogPosition.y,
-            width: inlineEdit.width,
-          }}
-        >
-          <div className="mb-3">
-            <div className="text-xs text-gray-900 dark:text-[#cccccc] font-medium mb-2">
-              Inline Edit
-            </div>
-          </div>
 
-          <textarea
-            value={instruction}
-            onChange={(e) => setInstruction(e.target.value)}
-            placeholder="Describe the changes you want..."
-            className="w-full h-20 bg-gray-100 dark:bg-[#1e1e1e] text-gray-900 dark:text-[#cccccc] text-sm resize-none border border-gray-300 dark:border-[#3e3e3e] rounded p-2 outline-none focus:border-blue-500 dark:focus:border-[#007acc]"
-            autoFocus
-            onKeyDown={(e) => {
-              if (e.metaKey && e.key === "Enter" && !isProcessing) {
-                e.preventDefault();
-                handleInlineEditSubmit();
-              } else if (e.key === "Escape" && !isProcessing) {
-                e.preventDefault();
-                handleInlineEditCancel();
-              }
-            }}
-            disabled={isProcessing}
-          />
 
-          <div className="flex items-center justify-between mt-3">
-            <div className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-              {isProcessing
-                ? "Processing..."
-                : pendingInlineCode
-                  ? "Review diff in editor"
-                  : "⌘↵ to apply • Esc to close"}
-            </div>
-            <div className="flex items-center gap-2">
-              {pendingInlineCode ? (
-                <>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={onRejectInlineEdit}
-                  >
-                    <X className="h-3.5 w-3.5 mr-1" /> Reject
-                  </Button>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    onClick={onAcceptInlineEdit}
-                  >
-                    <Check className="h-3.5 w-3.5 mr-1" /> Accept
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleInlineEditCancel}
-                    disabled={isProcessing}
-                  >
-                    Close
-                  </Button>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    onClick={handleInlineEditSubmit}
-                    disabled={!instruction.trim() || isProcessing}
-                  >
-                    {isProcessing ? "Applying..." : "Apply"}
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
