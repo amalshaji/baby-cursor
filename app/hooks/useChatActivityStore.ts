@@ -11,12 +11,13 @@ export interface ChatActivityMessage {
   assistantType?: "summary" | "activity" | "error";
   activities?: AgentActivity[];
   activityType?:
-    | "reasoning"
-    | "tool_call"
-    | "tool_result"
-    | "file_edit"
-    | "commands"
-    | "summary";
+  | "reasoning"
+  | "tool_call"
+  | "tool_result"
+  | "file_edit"
+  | "commands"
+  | "summary"
+  | "message";
   activityData?: Record<string, unknown>;
   error?: {
     message: string;

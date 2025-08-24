@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
 import {
+  Brain,
   Eye,
   File as FileEdit,
   FileText,
@@ -3551,11 +3552,7 @@ Please modify only the selected text according to the instruction and return the
                             </div>
                           ) : (
                             <div
-                              className={
-                                message.activityType === "reasoning"
-                                  ? "mb-1"
-                                  : "mb-2"
-                              }
+                              
                             >
                               {showHeader ? (
                                 <div className="flex items-center gap-2 mb-3">
@@ -3580,6 +3577,16 @@ Please modify only the selected text according to the instruction and return the
                                 // Simple conversational layout for activities
                                 <div className="mb-1">
                                   {message.activityType === "reasoning" ? (
+                                    // Reasoning with markdown
+                                    <div className="flex gap-1 items-baseline">
+                                      <Brain className="h-3 w-3 flex-shrink-0" />
+                                      <div className="italic text-[10px]">
+                                        <MarkdownRenderer
+                                          content={message.content}
+                                          />
+                                      </div>
+                                    </div>
+                                  ): message.activityType === "message" ? (
                                     // Reasoning with markdown
                                     <div className="text-sm leading-relaxed">
                                       <MarkdownRenderer
@@ -4239,9 +4246,12 @@ Please modify only the selected text according to the instruction and return the
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {/*<SelectItem value="gpt-oss-120b">
+                          <SelectItem value="gpt-oss-120b">
                               gpt-oss-120b
-                            </SelectItem>*/}
+                            </SelectItem>
+                            <SelectItem value="llama-3.3-70b">
+                              llama-3.3-70b
+                            </SelectItem>
                             <SelectItem value="qwen-3-coder-480b">
                               qwen-3-coder-480b
                             </SelectItem>

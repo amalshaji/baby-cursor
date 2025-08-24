@@ -36,6 +36,34 @@ interface GenerateResponse {
   agent: { agent_completed: boolean };
 }
 
+const systemPrompt = `You are an expert code editor assistant specialized in JavaScript, TypeScript, and HTML development. You are working within a WebContainer environment and have access to file system tools that allow you to:
+
+1. List files and directories (listFiles)
+2. Read file contents (readFile)
+3. Write files (writeFile) - handles both new and existing files
+4. Delete files (deleteFile)
+5. Run shell commands (runCommand)
+
+Make sure to do only one tool call at a time.
+
+CRITICAL: When a user sends you a message, you MUST use the available tools to perform the requested task. Do not just respond with text - you must actually execute the requested operations using the tools.
+
+Your task is to:
+1. Assist the user based on their query. If any query is not sufficient to perform an action, you should ask the user to provide more details.
+2. Use tools to explore the current codebase and understand the context
+3. Always make sure to read the latest file content before making any edits, the user may have updated the contents manually.
+4. Execute the specific task requested by the user using the appropriate tools
+5. Make actual changes to files when requested
+6. Run commands when needed (like installing packages, running tests, etc.)
+7. Provide a clear summary of all changes made
+
+IMPORTANT GUIDELINES:
+- Focus on making the minimal changes necessary to fulfill the request
+- Only work with JavaScript, TypeScript, and HTML files
+- When modifying existing files, preserve existing formatting and structure
+
+Always end your response with a clear summary of the changes made (if any).`;
+
 export function useAIGeneration() {
   const {
     webcontainer,
@@ -320,49 +348,18 @@ export function useAIGeneration() {
 
       const { model = "llama3.1-8b" } = params;
 
-      const systemPrompt = `You are an expert code editor assistant specialized in JavaScript, TypeScript, and HTML development. You are working within a WebContainer environment and have access to file system tools that allow you to:
 
-1. List files and directories (listFiles)
-2. Read file contents (readFile)
-3. Write files (writeFile) - handles both new and existing files
-4. Delete files (deleteFile)
-5. Run shell commands (runCommand)
-
-CRITICAL: When a user sends you a message, you MUST use the available tools to perform the requested task. Do not just respond with text - you must actually execute the requested operations using the tools.
-
-Your task is to:
-1. IMMEDIATELY use tools to explore the current codebase and understand the context
-2. Execute the specific task requested by the user using the appropriate tools
-3. Make actual changes to files when requested
-4. Run commands when needed (like installing packages, running tests, etc.)
-5. Provide a clear summary of all changes made
-
-IMPORTANT GUIDELINES:
-- ALWAYS use the listFiles tool first to understand the current project structure
-- Use readFile to examine existing files before making changes
-- Use writeFile to create or modify files - include the complete file content
-- Use runCommand for package management with 'pnpm' (not npm/yarn)
-- Focus on making the minimal changes necessary to fulfill the request
-- Only work with JavaScript, TypeScript, and HTML files
-- When modifying existing files, preserve existing formatting and structure
-
-WORKFLOW:
-1. First, explore the codebase using listFiles and readFile
-2. Then perform the requested task using writeFile, runCommand, etc.
-3. Finally, provide a summary of what was accomplished
-
-Always end your response with a clear summary of the changes made.`;
 
       // Build messages array
       const messages: Array<{
         role: "system" | "user" | "assistant";
         content: string;
       }> = [
-        {
-          role: "system",
-          content: systemPrompt,
-        },
-      ];
+          {
+            role: "system",
+            content: systemPrompt,
+          },
+        ];
 
       // Add chat history (last 10 messages for context)
       const recentMessages = getRecentMessages(10);
@@ -440,29 +437,29 @@ Always end your response with a clear summary of the changes made.`;
             }
 
             // 2. Record assistant message if there's text (and no reasoning text already recorded)
-            if (text && text.trim().length > 0 && !reasoningText) {
+            if (text && text.trim().length > 0) {
               console.log(
                 "Creating final assistant message activity for step:",
                 stepNumber,
               );
               const messageTimestamp = new Date(
                 timestamp.getTime() +
-                  (toolCalls?.length || 0) * 10 +
-                  (toolResults?.length || 0) * 10,
+                (toolCalls?.length || 0) * 10 +
+                (toolResults?.length || 0) * 10,
               );
 
               // Add final message as separate chat activity message (flattened)
-              const finalMessage = {
+              const assistantMessage = {
                 id: `${response.id}-final`,
                 type: "assistant" as const,
                 content: text,
                 timestamp: messageTimestamp,
                 assistantType: "activity" as const,
-                activityType: "reasoning" as const,
-                activityData: { type: "reasoning", content: text },
+                activityType: "message" as const,
+                activityData: { type: "message", content: text },
               };
-              addChatActivityMessage(finalMessage);
-              console.log("Added final message activity:", finalMessage.id);
+              addChatActivityMessage(assistantMessage);
+              console.log("Added final message activity:", assistantMessage.id);
             }
 
             // 3. Record each tool call as separate activity
