@@ -49,6 +49,8 @@ import React, {
   useRef,
   useState,
 } from "react";
+
+import { VariableSizeList as List } from "react-window";
 import { toast } from "sonner";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
@@ -233,6 +235,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [selectedModel, setSelectedModel] = useState("qwen-3-coder-480b");
   const [instruction, setInstruction] = useState("");
+  const instructionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   // File mention data for instructions textarea
   const [mentionData, setMentionData] = useState<
     Array<{ id: string; name: string }>
@@ -300,6 +305,35 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "assistant" | "preview"
   >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<List>(null);
+  const sizeMapRef = useRef<Record<number, number>>({});
+
+  const getRowSize = useCallback((index: number) => {
+    return sizeMapRef.current[index] ?? 120;
+  }, []);
+  const setItemRef = useCallback(
+    (index: number) => (el: HTMLDivElement | null) => {
+      if (el) {
+        const h = Math.ceil(el.getBoundingClientRect().height);
+        if (sizeMapRef.current[index] !== h) {
+          sizeMapRef.current[index] = h;
+          listRef.current?.resetAfterIndex(index, false);
+        }
+      }
+    },
+    [],
+  );
+  const [containerHeight, setContainerHeight] = useState<number>(0);
+  useEffect(() => {
+    const el = chatContainerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      setContainerHeight(el.clientHeight);
+    });
+    ro.observe(el);
+    setContainerHeight(el.clientHeight);
+    return () => ro.disconnect();
+  }, []);
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
@@ -331,8 +365,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   // AI generation integration
   const { generate: aiGenerate } = useAIGeneration();
   const { addMessage: addChatHistoryMessage } = useChatHistoryStore();
-  const { messages: activityMessages, addMessage: addActivityMessage } =
-    useChatActivityStore();
+  const {
+    messages: activityMessages,
+    addMessage: addActivityMessage,
+    setMessages: setActivityMessages,
+  } = useChatActivityStore();
 
   // Helper function to show pending summary
   const showPendingSummary = useCallback(() => {
@@ -349,9 +386,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
   }, [pendingSummary, addActivityMessage]);
 
-  // Log activity store messages on change
+  // Log activity store messages on change (throttled for performance)
   useEffect(() => {
-    console.log("Activity store messages changed:", activityMessages);
+    console.log(
+      "Activity store messages changed:",
+      activityMessages.length,
+      "messages",
+    );
+  }, [activityMessages.length]);
+
+  // Memoize expensive message filtering computation
+  const filteredMessages = useMemo(() => {
+    return activityMessages.filter(
+      (message) => message.activityType !== "tool_result",
+    );
   }, [activityMessages]);
 
   // Project routing & state
@@ -573,11 +621,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // Auto-scroll to bottom when chat history changes or when loading
   useEffect(() => {
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop =
-        chatContainerRef.current.scrollHeight;
+    if (filteredMessages.length > 0) {
+      listRef.current?.scrollToItem(filteredMessages.length - 1, "end");
     }
-  }, [activityMessages]);
+  }, [filteredMessages.length]);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
@@ -1343,13 +1390,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     })();
   }, [projectId]);
 
-  // Persist chat messages when they change
+  // Persist chat messages when they change (only when length changes to avoid excessive persistence)
   useEffect(() => {
-    (async () => {
+    if (activityMessages.length === 0) return;
+
+    const timeoutId = setTimeout(async () => {
       if (!projectId) return;
       // Skip persisting if we're in the middle of a project switch or gate is not set
       if (chatPersistProjectGateRef.current !== projectId) return;
-      if (activityMessages.length === 0) return;
       try {
         // Convert activity message to ChatMessage for persistence
         const lastMessage = activityMessages[activityMessages.length - 1];
@@ -1364,7 +1412,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       } catch (e) {
         console.error("Failed to persist chat message:", e);
       }
-    })();
+    }, 100); // Debounce by 100ms to avoid excessive saves
+
+    return () => clearTimeout(timeoutId);
   }, [projectId, activityMessages]);
 
   // Save sidebar width to localStorage
@@ -2108,6 +2158,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     addActivityMessage(userMessage);
     if (projectId) await appendMessages(projectId, [userMessage]);
     setIsAIGenerating(true);
+
+    // Add user message to the AI hook's chat history store for context
+    const hookUserMessage = {
+      id: userMessage.id, // Use the same ID as the activity message
+      type: "user" as const,
+      content: currentInstruction,
+      timestamp: userMessage.timestamp, // Use the same timestamp
+    };
+    addChatHistoryMessage(hookUserMessage);
+
     setInstruction("");
     // Reset the Mention component to clear its internal state
     setMentionResetKey((prev) => prev + 1);
@@ -2119,15 +2179,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setHasUsedInstructions(true);
 
     try {
-      // Add user message to the AI hook's chat history store
-      const hookUserMessage = {
-        id: `user-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        type: "user" as const,
-        content: currentInstruction,
-        timestamp: new Date(),
-      };
-      addChatHistoryMessage(hookUserMessage);
-
       // Use the AI generation hook instead of fetch
       const result = await aiGenerate({
         model: selectedModel,
@@ -3473,7 +3524,7 @@ Please modify only the selected text according to the instruction and return the
         {activeSidebarTab === "assistant" && (
           <React.Fragment>
             {/* Activity Messages as Chat History */}
-            <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
+            <div ref={chatContainerRef} className="flex-1 p-4 overflow-auto">
               {activityMessages.length === 0 ? (
                 <div
                   className="text-sm"
@@ -3484,319 +3535,328 @@ Please modify only the selected text according to the instruction and return the
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {activityMessages
-                    .filter((message) => message.activityType !== "tool_result")
-                    .map((message, idx) => {
-                      const filteredMessages = activityMessages.filter(
-                        (message) => message.activityType !== "tool_result",
-                      );
-                      const prev = filteredMessages[idx - 1];
+                  <List
+                    ref={listRef}
+                    height={containerHeight || 0}
+                    width={"100%"}
+                    itemCount={filteredMessages.length}
+                    itemSize={getRowSize}
+                    estimatedItemSize={120}
+                    overscanCount={5}
+                    itemData={filteredMessages}
+                  >
+                    {({
+                      index,
+                      style,
+                      data,
+                    }: {
+                      index: number;
+                      style: React.CSSProperties;
+                      data: Array<(typeof filteredMessages)[number]>;
+                    }) => {
+                      const message = data[index];
+                      const prev = data[index - 1];
                       const showHeader =
                         message.type === "user" ||
                         !prev ||
                         prev.type === "user";
                       const contentForRender = message.content;
                       return (
-                        <div key={message.id} className="flex flex-col">
-                          {message.type === "user" ? (
-                            <div className="mb-2">
-                              <div className="flex items-center gap-2 mb-2">
-                                <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                                <span
-                                  className="text-xs font-medium"
-                                  style={{ color: "var(--sidebar-text)" }}
-                                >
-                                  You
-                                </span>
-                                <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                                  {message.timestamp.toLocaleTimeString()}
-                                </span>
-                              </div>
-                              <div className="relative">
-                                <div
-                                  className="rounded-lg border p-3"
-                                  style={{
-                                    backgroundColor:
-                                      "var(--sidebar-message-bg)",
-                                    borderColor: "var(--sidebar-border)",
-                                  }}
-                                >
-                                  <div className="flex items-center gap-2">
-                                    <div
-                                      className="text-sm flex-1"
-                                      style={{ color: "var(--sidebar-text)" }}
-                                    >
-                                      {message.content}
-                                    </div>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          onClick={() =>
-                                            rollbackToMessage(message.id)
-                                          }
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-6 px-2"
-                                        >
-                                          <Undo2 className="h-3.5 w-3.5" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                      <TooltipContent>
-                                        Restore to here
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div>
-                              {showHeader ? (
-                                <div className="flex items-center gap-2 mb-3">
-                                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                        <div style={style}>
+                          <div
+                            ref={setItemRef(index)}
+                            className="flex flex-col py-1.5"
+                            key={message.id}
+                          >
+                            {message.type === "user" ? (
+                              <div className="mb-2">
+                                <div className="flex items-center gap-2 mb-2">
+                                  <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
                                   <span
                                     className="text-xs font-medium"
                                     style={{ color: "var(--sidebar-text)" }}
                                   >
-                                    Baby Cursor
+                                    You
                                   </span>
                                   <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
                                     {message.timestamp.toLocaleTimeString()}
                                   </span>
                                 </div>
-                              ) : null}
+                                <div className="relative">
+                                  <div
+                                    className="rounded-lg border p-3"
+                                    style={{
+                                      backgroundColor:
+                                        "var(--sidebar-message-bg)",
+                                      borderColor: "var(--sidebar-border)",
+                                    }}
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <div
+                                        className="text-sm flex-1"
+                                        style={{ color: "var(--sidebar-text)" }}
+                                      >
+                                        {message.content}
+                                      </div>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Button
+                                            onClick={() =>
+                                              rollbackToMessage(message.id)
+                                            }
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-6 px-2"
+                                          >
+                                            <Undo2 className="h-3.5 w-3.5" />
+                                          </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          Restore to here
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div>
+                                {showHeader ? (
+                                  <div className="flex items-center gap-2 mb-3">
+                                    <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                                    <span
+                                      className="text-xs font-medium"
+                                      style={{ color: "var(--sidebar-text)" }}
+                                    >
+                                      Baby Cursor
+                                    </span>
+                                    <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                                      {message.timestamp.toLocaleTimeString()}
+                                    </span>
+                                  </div>
+                                ) : null}
 
-                              {/* Render activities in conversational style */}
-                              {message.assistantType === "activity" ? (
-                                // Simple conversational layout for activities
-                                <div className="mb-1">
-                                  {message.activityType === "reasoning" ? (
-                                    // Reasoning with markdown
-                                    <div className="flex gap-1 items-baseline">
-                                      <Brain className="h-3 w-3 flex-shrink-0" />
-                                      <div className="italic text-[10px]">
+                                {/* Render activities in conversational style */}
+                                {message.assistantType === "activity" ? (
+                                  // Simple conversational layout for activities
+                                  <div className="mb-1">
+                                    {message.activityType === "reasoning" ? (
+                                      // Reasoning with markdown
+                                      <div className="flex gap-1 items-baseline">
+                                        <Brain className="h-3 w-3 flex-shrink-0" />
+                                        <div className="italic text-[10px]">
+                                          <MarkdownRenderer
+                                            content={message.content}
+                                          />
+                                        </div>
+                                      </div>
+                                    ) : message.activityType === "message" ? (
+                                      // Reasoning with markdown
+                                      <div className="text-sm leading-relaxed">
                                         <MarkdownRenderer
                                           content={message.content}
                                         />
                                       </div>
-                                    </div>
-                                  ) : message.activityType === "message" ? (
-                                    // Reasoning with markdown
-                                    <div className="text-sm leading-relaxed">
-                                      <MarkdownRenderer
-                                        content={message.content}
-                                      />
-                                    </div>
-                                  ) : message.activityType === "tool_call" ? (
-                                    // Tool call with appropriate icon and formatted parameters
-                                    <div className="text-xs text-gray-500 dark:text-gray-500 italic">
-                                      <div className="flex items-center gap-1.5 mb-1">
-                                        {(() => {
-                                          const toolName =
-                                            message.activityData?.toolName;
-                                          const isDone =
-                                            message.activityData?.isDone !==
-                                            false;
+                                    ) : message.activityType === "tool_call" ? (
+                                      // Tool call with appropriate icon and formatted parameters
+                                      <div className="text-xs text-gray-500 dark:text-gray-500 italic">
+                                        <div className="flex items-center gap-1.5 mb-1">
+                                          {(() => {
+                                            const toolName =
+                                              message.activityData?.toolName;
+                                            const isDone =
+                                              message.activityData?.isDone !==
+                                              false;
 
-                                          // Show loader if not done
-                                          if (!isDone) {
-                                            return (
-                                              <LoaderCircle className="h-3 w-3 animate-spin" />
-                                            );
-                                          }
+                                            // Show loader if not done
+                                            if (!isDone) {
+                                              return (
+                                                <LoaderCircle className="h-3 w-3 animate-spin" />
+                                              );
+                                            }
 
-                                          // Show appropriate tool icon when done
-                                          switch (toolName) {
-                                            case "listFiles":
-                                              return (
-                                                <Folder className="h-3 w-3" />
-                                              );
-                                            case "readFile":
-                                              return (
-                                                <FileText className="h-3 w-3" />
-                                              );
-                                            case "writeFile":
-                                              return (
-                                                <FileEdit className="h-3 w-3" />
-                                              );
-                                            case "deleteFile":
-                                              return (
-                                                <Trash2 className="h-3 w-3" />
-                                              );
-                                            case "runCommand":
-                                              return (
-                                                <TerminalIcon className="h-3 w-3" />
-                                              );
-                                            default:
-                                              return (
-                                                <Play className="h-3 w-3" />
-                                              );
-                                          }
-                                        })()}
-                                        {message.content}
-                                      </div>
-                                      {(() => {
-                                        const toolName =
-                                          message.activityData?.toolName;
-                                        const input =
-                                          message.activityData?.input;
-
-                                        // Only show additional details for runCommand
-                                        if (toolName !== "runCommand" || !input)
-                                          return null;
-
-                                        let parsedInput;
-                                        try {
-                                          parsedInput =
-                                            typeof input === "string"
-                                              ? JSON.parse(input)
-                                              : input;
-                                        } catch {
-                                          return null;
-                                        }
-
-                                        const command = parsedInput.command;
-                                        return command ? (
-                                          <div className="ml-4 text-[10px] text-gray-400 dark:text-gray-600">
-                                            ⚡ Command:{" "}
-                                            <span className="font-mono bg-gray-100 dark:bg-gray-800 px-1 rounded">
-                                              {command.length > 50
-                                                ? command.substring(0, 50) +
-                                                  "..."
-                                                : command}
-                                            </span>
-                                          </div>
-                                        ) : null;
-                                      })()}
-                                    </div>
-                                  ) : message.activityType === "tool_result" ? (
-                                    // Tool result - show content directly
-                                    <div className="text-xs text-gray-500 dark:text-gray-500 italic">
-                                      <div className="flex items-start gap-1.5">
-                                        {(() => {
-                                          const toolName =
-                                            message.activityData?.toolName;
-                                          const success =
-                                            message.activityData?.success !==
-                                            false;
-                                          switch (toolName) {
-                                            case "listFiles":
-                                              return (
-                                                <Folder
-                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
-                                                />
-                                              );
-                                            case "readFile":
-                                              return (
-                                                <FileText
-                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
-                                                />
-                                              );
-                                            case "writeFile":
-                                              return (
-                                                <FileEdit
-                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
-                                                />
-                                              );
-                                            case "deleteFile":
-                                              return (
-                                                <Trash2
-                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
-                                                />
-                                              );
-                                            case "runCommand":
-                                              return (
-                                                <TerminalIcon
-                                                  className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
-                                                />
-                                              );
-                                            default:
-                                              return (
-                                                <span
-                                                  className={`mt-0.5 flex-shrink-0 ${
-                                                    success
-                                                      ? "text-green-500"
-                                                      : "text-red-500"
-                                                  }`}
-                                                >
-                                                  ✅
-                                                </span>
-                                              );
-                                          }
-                                        })()}
-                                        <div className="flex-1">
+                                            // Show appropriate tool icon when done
+                                            switch (toolName) {
+                                              case "listFiles":
+                                                return (
+                                                  <Folder className="h-3 w-3" />
+                                                );
+                                              case "readFile":
+                                                return (
+                                                  <FileText className="h-3 w-3" />
+                                                );
+                                              case "writeFile":
+                                                return (
+                                                  <FileEdit className="h-3 w-3" />
+                                                );
+                                              case "deleteFile":
+                                                return (
+                                                  <Trash2 className="h-3 w-3" />
+                                                );
+                                              case "runCommand":
+                                                return (
+                                                  <TerminalIcon className="h-3 w-3" />
+                                                );
+                                              default:
+                                                return (
+                                                  <Play className="h-3 w-3" />
+                                                );
+                                            }
+                                          })()}
                                           {message.content}
                                         </div>
+                                        {(() => {
+                                          const toolName =
+                                            message.activityData?.toolName;
+                                          const input =
+                                            message.activityData?.input;
+
+                                          // Only show additional details for runCommand
+                                          if (
+                                            toolName !== "runCommand" ||
+                                            !input
+                                          )
+                                            return null;
+
+                                          let parsedInput;
+                                          try {
+                                            parsedInput =
+                                              typeof input === "string"
+                                                ? JSON.parse(input)
+                                                : input;
+                                          } catch {
+                                            return null;
+                                          }
+
+                                          const command = parsedInput.command;
+                                          return command ? (
+                                            <div className="ml-4 text-[10px] text-gray-400 dark:text-gray-600">
+                                              ⚡ Command:{" "}
+                                              <span className="font-mono bg-gray-100 dark:bg-gray-800 px-1 rounded">
+                                                {command.length > 50
+                                                  ? command.substring(0, 50) +
+                                                    "..."
+                                                  : command}
+                                              </span>
+                                            </div>
+                                          ) : null;
+                                        })()}
                                       </div>
-                                    </div>
-                                  ) : (
-                                    // Fallback for other activity types with markdown
-                                    <div className="text-sm">
-                                      <MarkdownRenderer
-                                        content={message.content}
-                                      />
-                                    </div>
-                                  )}
-                                </div>
-                              ) : message.assistantType &&
-                                message.assistantType === "error" ? (
-                                <div className="p-3 border rounded-lg bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
-                                  <div className="text-red-800 dark:text-red-200 text-sm">
-                                    {message.content}
+                                    ) : message.activityType ===
+                                      "tool_result" ? (
+                                      // Tool result - show content directly
+                                      <div className="text-xs text-gray-500 dark:text-gray-500 italic">
+                                        <div className="flex items-start gap-1.5">
+                                          {(() => {
+                                            const toolName =
+                                              message.activityData?.toolName;
+                                            const success =
+                                              message.activityData?.success !==
+                                              false;
+                                            switch (toolName) {
+                                              case "listFiles":
+                                                return (
+                                                  <Folder
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                  />
+                                                );
+                                              case "readFile":
+                                                return (
+                                                  <FileText
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                  />
+                                                );
+                                              case "writeFile":
+                                                return (
+                                                  <FileEdit
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                  />
+                                                );
+                                              case "deleteFile":
+                                                return (
+                                                  <Trash2
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                  />
+                                                );
+                                              case "runCommand":
+                                                return (
+                                                  <TerminalIcon
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                  />
+                                                );
+                                              default:
+                                                return (
+                                                  <span
+                                                    className={`mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
+                                                  >
+                                                    ✅
+                                                  </span>
+                                                );
+                                            }
+                                          })()}
+                                          <div className="flex-1">
+                                            {message.content}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      // Fallback for other activity types with markdown
+                                      <div className="text-sm">
+                                        <MarkdownRenderer
+                                          content={message.content}
+                                        />
+                                      </div>
+                                    )}
                                   </div>
-                                </div>
-                              ) : (
-                                <div
-                                  className="rounded-lg border p-3"
-                                  style={{
-                                    backgroundColor:
-                                      "var(--sidebar-message-bg)",
-                                    borderColor: "var(--sidebar-border)",
-                                  }}
-                                >
-                                  {message.assistantType === "summary" && (
-                                    <div
-                                      className="flex items-center gap-2 mb-3 pb-2 border-b"
-                                      style={{
-                                        borderColor: "var(--sidebar-border)",
-                                      }}
-                                    >
-                                      <span
-                                        className="text-sm font-medium"
-                                        style={{ color: "var(--sidebar-text)" }}
-                                      >
-                                        Summarizing the changes
-                                      </span>
+                                ) : message.assistantType &&
+                                  message.assistantType === "error" ? (
+                                  <div className="p-3 border rounded-lg bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
+                                    <div className="text-red-800 dark:text-red-200 text-sm">
+                                      {message.content}
                                     </div>
-                                  )}
-                                  <MarkdownRenderer
-                                    content={contentForRender}
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          )}
+                                  </div>
+                                ) : (
+                                  <div
+                                    className="rounded-lg border p-3"
+                                    style={{
+                                      backgroundColor:
+                                        "var(--sidebar-message-bg)",
+                                      borderColor: "var(--sidebar-border)",
+                                    }}
+                                  >
+                                    {message.assistantType === "summary" && (
+                                      <div
+                                        className="flex items-center gap-2 mb-3 pb-2 border-b"
+                                        style={{
+                                          borderColor: "var(--sidebar-border)",
+                                        }}
+                                      >
+                                        <span
+                                          className="text-sm font-medium"
+                                          style={{
+                                            color: "var(--sidebar-text)",
+                                          }}
+                                        >
+                                          Summarizing the changes
+                                        </span>
+                                      </div>
+                                    )}
+                                    <MarkdownRenderer
+                                      content={contentForRender}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       );
-                    })}
-
-                  {/* Loading indicator */}
-                  {isAIGenerating && (
-                    <div className="flex flex-col mb-2">
-                      <div className="flex items-center gap-2 mb-2">
-                        <LoaderCircle className="h-4 w-4 animate-spin" />
-                        <span
-                          className="text-xs font-medium"
-                          style={{ color: "var(--sidebar-text)" }}
-                        >
-                          Baby Cursor
-                        </span>
-                        <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                          Generating...
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                    }}
+                  </List>
 
                   {/* Suggested Commands - Hidden when using new activity display */}
                   {false && canShowCommands && suggestedCommands.length > 0 && (
@@ -4011,7 +4071,8 @@ Please modify only the selected text according to the instruction and return the
                   </div>
                 </div>
               </div>
-            )}{" "}
+            )}
+
             {/* Sample Prompts - Show when no messages */}
             {activityMessages.length === 0 && (
               <div className="flex-shrink-0 px-4 pb-2">
@@ -4046,7 +4107,12 @@ Please modify only the selected text according to the instruction and return the
                       key={mentionResetKey}
                       className="w-full **:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50"
                       onInputValueChange={(value) => {
-                        setInstruction(value);
+                        if (instructionUpdateTimeout.current) {
+                          clearTimeout(instructionUpdateTimeout.current);
+                        }
+                        instructionUpdateTimeout.current = setTimeout(() => {
+                          setInstruction(value);
+                        }, 120);
                       }}
                     >
                       <Mention.Input
