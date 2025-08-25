@@ -1,7 +1,7 @@
 "use client";
 
 import { createCerebras } from "@ai-sdk/cerebras";
-import { generateText, stepCountIs, tool } from "ai";
+import { streamText, stepCountIs, tool } from "ai";
 import { useCallback } from "react";
 import { useWebContainer } from "./useWebContainer";
 
@@ -345,8 +345,6 @@ export function useAIGeneration() {
         throw new Error("WebContainer not ready");
       }
 
-      let stepNumber = 0;
-
       const { model = "llama3.1-8b" } = params;
 
       // Build messages array
@@ -379,169 +377,311 @@ export function useAIGeneration() {
       try {
         const tools = createTools();
 
-        const { response } = await generateText({
+        let reasoningBuffer = "";
+        let reasoningMessageId: string | null = null;
+        let reasoningTextBuffer = "";
+        let assistantMessageId: string | null = null;
+        let assistantTextBuffer = "";
+        const toolInputBuffers = new Map<string, string>();
+
+        const parseMaybeJSON = (val: unknown): unknown => {
+          if (typeof val !== "string") return val;
+          try {
+            return JSON.parse(val);
+          } catch {
+            return val;
+          }
+        };
+
+        const extractDisplayArgs = (
+          toolCallId: string,
+          part: { [key: string]: unknown },
+        ): unknown => {
+          const candidates: unknown[] = [];
+          if ("args" in part)
+            candidates.push((part as { args?: unknown }).args);
+          if ("input" in part)
+            candidates.push((part as { input?: unknown }).input);
+          const buf = toolInputBuffers.get(toolCallId);
+          if (buf) candidates.push(buf);
+
+          let chosen: unknown = undefined;
+
+          for (const c of candidates) {
+            const parsed = parseMaybeJSON(c);
+
+            // If we already have an object with fields we care about, prefer it.
+            if (parsed && typeof parsed === "object") {
+              return parsed;
+            }
+
+            // Try to extract common fields from string payloads.
+            if (typeof parsed === "string") {
+              const s = parsed;
+              const filePathMatch =
+                s.match(/"filePath"\s*:\s*"([^"]+)"/) ||
+                s.match(/filePath\s*:\s*"?([^"}\s]+)"?/);
+              const directoryPathMatch =
+                s.match(/"directoryPath"\s*:\s*"([^"]+)"/) ||
+                s.match(/directoryPath\s*:\s*"?([^"}\s]+)"?/);
+              const commandMatch =
+                s.match(/"command"\s*:\s*"([^"]+)"/) ||
+                s.match(/command\s*:\s*"?([^"}\n]+)"?/);
+
+              if (filePathMatch) return { filePath: filePathMatch[1] };
+              if (directoryPathMatch)
+                return { directoryPath: directoryPathMatch[1] };
+              if (commandMatch) return { command: commandMatch[1] };
+              chosen = parsed;
+            }
+          }
+
+          // Fallback: return last candidate (parsed if possible)
+          if (chosen !== undefined) return chosen;
+          if (candidates.length > 0) {
+            return parseMaybeJSON(candidates[candidates.length - 1]);
+          }
+          return undefined;
+        };
+
+        const result = streamText({
           model: cerebras(model),
           messages,
           tools,
           // maxToolRoundtrips: 5,
           temperature: 0.7,
           stopWhen: stepCountIs(10),
-          onStepFinish: async ({
-            text,
-            toolCalls,
-            toolResults,
-            finishReason,
-            usage,
-            reasoningText,
-            response,
-          }) => {
-            console.log("onStepFinish called with:", {
-              text: text ? text.substring(0, 100) + "..." : null,
-              toolCalls: toolCalls?.length || 0,
-              toolResults: toolResults?.length || 0,
-              finishReason,
-              reasoningText: reasoningText
-                ? reasoningText.substring(0, 100) + "..."
-                : null,
-              response,
-            });
+        });
 
-            if (finishReason === "stop" && text) {
-              console.log("Stop summary text:", text.slice(0, 100) + "...");
+        const startTime = Date.now();
+        let streamEventCounter = 0;
+        const nextTimestamp = () => new Date(startTime + ++streamEventCounter);
+        for await (const part of result.fullStream as unknown as AsyncIterable<unknown>) {
+          const timestamp = nextTimestamp();
+          const anyPart = part as { [key: string]: unknown };
+          const type =
+            typeof anyPart.type === "string" ? (anyPart.type as string) : "";
+
+          if (type === "tool-call") {
+            const toolCallId = String(anyPart.toolCallId ?? "");
+            const toolName = String(anyPart.toolName ?? "");
+            const displayArgs = extractDisplayArgs(toolCallId, anyPart);
+            const inputStr =
+              typeof displayArgs === "object"
+                ? JSON.stringify(displayArgs, null, 2)
+                : String(displayArgs ?? "");
+            const toolCallMessage = {
+              id: toolCallId,
+              type: "assistant" as const,
+              content: getToolDisplayName(toolName, displayArgs),
+              timestamp,
+              assistantType: "activity" as const,
+              activityType: "tool_call" as const,
+              activityData: {
+                type: "tool_call",
+                toolCallId,
+                toolName,
+                input: inputStr,
+                status: "running",
+                isDone: false,
+              },
+            };
+            addChatActivityMessage(toolCallMessage);
+            assistantMessageId = null;
+          } else if (type === "tool-input-start") {
+            const id = String(anyPart.toolCallId ?? "");
+            toolInputBuffers.set(id, "");
+            assistantMessageId = null;
+          } else if (type === "tool-input-delta") {
+            const id = String(anyPart.toolCallId ?? "");
+            let deltaVal: unknown = "";
+            if (
+              "delta" in anyPart &&
+              (anyPart as { delta?: unknown }).delta !== undefined
+            ) {
+              deltaVal = (anyPart as { delta?: unknown }).delta;
+            } else if (
+              "input" in anyPart &&
+              (anyPart as { input?: unknown }).input !== undefined
+            ) {
+              deltaVal = (anyPart as { input?: unknown }).input;
+            } else if (
+              "text" in anyPart &&
+              (anyPart as { text?: unknown }).text !== undefined
+            ) {
+              deltaVal = (anyPart as { text?: unknown }).text;
             }
-            stepNumber++;
-            const timestamp = new Date();
-
-            // 1. Record assistant reasoning as separate activity if present
-            if (reasoningText && reasoningText.trim().length > 0) {
-              console.log(
-                "Creating reasoning activity for step:",
-                stepNumber,
-                "text length:",
-                reasoningText.length,
-              );
-
-              // Add reasoning as separate chat activity message (flattened)
+            toolInputBuffers.set(
+              id,
+              (toolInputBuffers.get(id) || "") + String(deltaVal),
+            );
+          } else if (type === "tool-input-end") {
+            const toolCallId = String(anyPart.toolCallId ?? "");
+            const toolName = String(anyPart.toolName ?? "");
+            const displayArgs = extractDisplayArgs(toolCallId, anyPart);
+            updateChatActivityMessage(toolCallId, {
+              content: getToolDisplayName(toolName, displayArgs),
+            });
+            assistantMessageId = null;
+          } else if (type === "tool-result") {
+            const toolCallId = String(anyPart.toolCallId ?? "");
+            const toolName = String(anyPart.toolName ?? "");
+            const displayArgs =
+              extractDisplayArgs(toolCallId, anyPart) ??
+              toolInputBuffers.get(toolCallId) ??
+              "";
+            const inputStr =
+              typeof displayArgs === "object"
+                ? JSON.stringify(displayArgs, null, 2)
+                : String(displayArgs);
+            updateChatActivityMessage(toolCallId, {
+              content: getToolDisplayName(toolName, displayArgs),
+              activityData: {
+                type: "tool_call",
+                toolCallId,
+                toolName,
+                input: inputStr,
+                status: "completed",
+                isDone: true,
+              },
+            });
+            assistantMessageId = null;
+          } else if (type === "reasoning-start") {
+            if (!reasoningMessageId) {
+              reasoningMessageId = `reasoning-${Date.now()}`;
+              reasoningTextBuffer = "";
               const reasoningMessage = {
-                id: `${response.id}-reasoning-${Date.now()}`,
+                id: reasoningMessageId,
                 type: "assistant" as const,
-                content: reasoningText,
+                content: "",
                 timestamp,
                 assistantType: "activity" as const,
                 activityType: "reasoning" as const,
-                activityData: { type: "reasoning", content: reasoningText },
+                activityData: { type: "reasoning", content: "" },
               };
               addChatActivityMessage(reasoningMessage);
-              console.log("Added reasoning activity:", reasoningMessage.id);
+              assistantMessageId = null;
             }
-
-            // 2. Record assistant message if there's text (and no reasoning text already recorded)
-            if (text && text.trim().length > 0) {
-              console.log(
-                "Creating final assistant message activity for step:",
-                stepNumber,
-              );
-              const messageTimestamp = new Date(
-                timestamp.getTime() +
-                  (toolCalls?.length || 0) * 10 +
-                  (toolResults?.length || 0) * 10,
-              );
-
-              // Add final message as separate chat activity message (flattened)
+          } else if (type === "reasoning-delta") {
+            let rDelta: unknown = "";
+            if (
+              "text" in anyPart &&
+              (anyPart as { text?: unknown }).text !== undefined
+            ) {
+              rDelta = (anyPart as { text?: unknown }).text;
+            } else if (
+              "delta" in anyPart &&
+              (anyPart as { delta?: unknown }).delta !== undefined
+            ) {
+              rDelta = (anyPart as { delta?: unknown }).delta;
+            }
+            reasoningTextBuffer += String(rDelta);
+            reasoningBuffer = reasoningTextBuffer;
+            if (reasoningMessageId) {
+              updateChatActivityMessage(reasoningMessageId, {
+                content: reasoningTextBuffer,
+                activityData: {
+                  type: "reasoning",
+                  content: reasoningTextBuffer,
+                },
+              });
+            }
+          } else if (type === "reasoning-end") {
+            reasoningMessageId = null;
+            assistantMessageId = null;
+          } else if (type === "text-start") {
+            assistantMessageId = `assistant-${Date.now()}`;
+            assistantTextBuffer = "";
+            const assistantMessage = {
+              id: assistantMessageId,
+              type: "assistant" as const,
+              content: "",
+              timestamp,
+              assistantType: "activity" as const,
+              activityType: "message" as const,
+              activityData: { type: "message", content: "" },
+            };
+            addChatActivityMessage(assistantMessage);
+          } else if (type === "text-delta") {
+            let tDelta: unknown = "";
+            if (
+              "text" in anyPart &&
+              (anyPart as { text?: unknown }).text !== undefined
+            ) {
+              tDelta = (anyPart as { text?: unknown }).text;
+            } else if (
+              "delta" in anyPart &&
+              (anyPart as { delta?: unknown }).delta !== undefined
+            ) {
+              tDelta = (anyPart as { delta?: unknown }).delta;
+            }
+            if (!assistantMessageId) {
+              assistantMessageId = `assistant-${Date.now()}`;
+              assistantTextBuffer = "";
               const assistantMessage = {
-                id: `${response.id}-final`,
+                id: assistantMessageId,
                 type: "assistant" as const,
-                content: text,
-                timestamp: messageTimestamp,
+                content: "",
+                timestamp,
                 assistantType: "activity" as const,
                 activityType: "message" as const,
-                activityData: { type: "message", content: text },
+                activityData: { type: "message", content: "" },
               };
               addChatActivityMessage(assistantMessage);
-              console.log("Added final message activity:", assistantMessage.id);
             }
-
-            // 3. Record each tool call as separate activity
-            toolCalls?.forEach((toolCall, index) => {
-              console.log("Creating tool_call activity:", {
-                stepNumber,
-                toolCallId: toolCall.toolCallId,
-                toolName: toolCall.toolName,
-              });
-
-              const toolCallTimestamp = new Date(
-                timestamp.getTime() + index * 10,
-              ); // 10ms offset per tool call
-
-              // Add tool call as separate chat activity message (flattened)
-              const toolCallMessage = {
-                id: toolCall.toolCallId,
-                type: "assistant" as const,
-                content: getToolDisplayName(toolCall.toolName, toolCall.input),
-                timestamp: toolCallTimestamp,
-                assistantType: "activity" as const,
-                activityType: "tool_call" as const,
-                activityData: {
-                  type: "tool_call",
-                  toolCallId: toolCall.toolCallId,
-                  toolName: toolCall.toolName,
-                  input:
-                    typeof toolCall.input === "object"
-                      ? JSON.stringify(toolCall.input, null, 2)
-                      : String(toolCall.input),
-                  status: "running",
-                  isDone: false,
-                },
-              };
-              addChatActivityMessage(toolCallMessage);
-              console.log("Added tool_call activity:", toolCallMessage.id);
+            assistantTextBuffer += String(tDelta);
+            updateChatActivityMessage(assistantMessageId, {
+              content: assistantTextBuffer,
+              activityData: { type: "message", content: assistantTextBuffer },
             });
+          }
+        }
 
-            // 4. Record each tool result as separate activity (note: these come after tool calls)
-            toolResults?.forEach((toolResult) => {
-              console.log("Creating tool_result activity:", {
-                stepNumber,
-                toolCallId: toolResult.toolCallId,
-                toolName: toolResult.toolName,
-              });
+        const [finalText, finalResponse] = await Promise.all([
+          result.text,
+          result.response,
+        ]);
 
-              // Update the corresponding tool call message to mark it as done
-              updateChatActivityMessage(toolResult.toolCallId, {
-                activityData: {
-                  type: "tool_call",
-                  toolCallId: toolResult.toolCallId,
-                  toolName: toolResult.toolName,
-                  input:
-                    typeof toolResult.input === "object"
-                      ? JSON.stringify(toolResult.input, null, 2)
-                      : String(toolResult.input),
-                  status: "completed",
-                  isDone: true,
-                },
-              });
-            });
+        // Add reasoning and final message activities (only if not streamed already)
+        if (!reasoningMessageId && reasoningBuffer.trim().length > 0) {
+          const reasoningMessage = {
+            id: `${finalResponse.id}-reasoning-${Date.now()}`,
+            type: "assistant" as const,
+            content: reasoningBuffer.trim(),
+            timestamp: new Date(),
+            assistantType: "activity" as const,
+            activityType: "reasoning" as const,
+            activityData: {
+              type: "reasoning",
+              content: reasoningBuffer.trim(),
+            },
+          };
+          addChatActivityMessage(reasoningMessage);
+        }
 
-            // Note: Activity database saving is disabled since projectId is not available in simplified params
-            // If you need to save activities, add projectId back to GenerateParams interface
-
-            console.log("Step finished:", {
-              text,
-              toolCalls,
-              toolResults,
-              finishReason,
-              usage,
-            });
-          },
-        });
+        if (!assistantMessageId && finalText && finalText.trim().length > 0) {
+          const assistantMessage = {
+            id: `${finalResponse.id}-final`,
+            type: "assistant" as const,
+            content: finalText,
+            timestamp: new Date(),
+            assistantType: "activity" as const,
+            activityType: "message" as const,
+            activityData: { type: "message", content: finalText },
+          };
+          addChatActivityMessage(assistantMessage);
+        }
 
         // Add final summary to chat history
         const finalSummary =
-          response.messages[
-            response.messages.length - 1
-          ]?.content?.toString() || "Code generation completed";
+          finalResponse.messages[
+            finalResponse.messages.length - 1
+          ]?.content?.toString() ||
+          finalText ||
+          "Code generation completed";
 
         const summaryMessage: ChatMessage = {
-          id: `${response.id}-summary`,
+          id: `${finalResponse.id}-summary`,
           type: "assistant" as const,
           content: finalSummary,
           timestamp: new Date(),
