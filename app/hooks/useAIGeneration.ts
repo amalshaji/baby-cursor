@@ -450,7 +450,7 @@ export function useAIGeneration() {
           tools,
           // maxToolRoundtrips: 5,
           temperature: 0.7,
-          stopWhen: stepCountIs(10),
+          stopWhen: stepCountIs(25),
         });
 
         const startTime = Date.now();
