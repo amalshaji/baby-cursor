@@ -70,7 +70,7 @@ export function useAIGeneration() {
     webcontainer,
     isReady,
     readFile,
-    writeFile,
+
     listDirectory,
     deleteFile,
     createDirectory,
@@ -88,208 +88,216 @@ export function useAIGeneration() {
   } = useChatActivityStore();
 
   // WebContainer-based tools for the AI SDK
-  const createTools = useCallback(() => {
-    if (!webcontainer || !isReady) {
-      throw new Error("WebContainer not ready");
-    }
+  const createTools = useCallback(
+    (options?: {
+      stageFileUpdate?: (update: { path: string; content: string }) => void;
+      applyWrites?: boolean;
+    }) => {
+      if (!webcontainer || !isReady) {
+        throw new Error("WebContainer not ready");
+      }
 
-    return {
-      listFiles: tool({
-        description:
-          "List files and directories in a specified directory within the WebContainer",
-        inputSchema: z.object({
-          directoryPath: z
-            .string()
-            .optional()
-            .default(".")
-            .describe(
-              "The directory path to list files from (relative to WebContainer root, default: '.')",
-            ),
-        }),
-        execute: async ({ directoryPath = "." }) => {
-          try {
-            const entries = await listDirectory(directoryPath);
-            const files = entries
-              .filter((entry) => entry.type === "file")
-              .map((entry) => ({ name: entry.name, type: "file" }));
-            const directories = entries
-              .filter((entry) => entry.type === "directory")
-              .map((entry) => ({ name: entry.name, type: "directory" }));
-
-            return {
-              success: true,
-              files,
-              directories,
-              path: directoryPath,
-            };
-          } catch (error) {
-            return {
-              success: false,
-              error: `Failed to list directory: ${error instanceof Error ? error.message : "Unknown error"}`,
-            };
-          }
-        },
-      }),
-
-      readFile: tool({
-        description: "Read the contents of a file in the WebContainer",
-        inputSchema: z.object({
-          filePath: z
-            .string()
-            .describe("The file path to read (relative to WebContainer root)"),
-        }),
-        execute: async ({ filePath }: { filePath: string }) => {
-          try {
-            if (!filePath.startsWith("/")) {
-              filePath = `/${filePath}`;
-            }
-            const content = await readFile(filePath);
-            return {
-              success: true,
-              content,
-              path: filePath,
-            };
-          } catch (error) {
-            return {
-              success: false,
-              error: `Failed to read file: ${error instanceof Error ? error.message : "Unknown error"}`,
-            };
-          }
-        },
-      }),
-
-      writeFile: tool({
-        description:
-          "Write content to a file in the WebContainer (creates new file or overwrites existing)",
-        inputSchema: z.object({
-          filePath: z
-            .string()
-            .describe(
-              "The file path to write to (relative to WebContainer root)",
-            ),
-          content: z.string().describe("The content to write to the file"),
-        }),
-        execute: async ({
-          filePath,
-          content,
-        }: {
-          filePath: string;
-          content: string;
-        }) => {
-          try {
-            // Normalize to absolute path
-            const normalizedFilePath = filePath.startsWith("/")
-              ? filePath
-              : `/${filePath}`;
-
-            // Read previous content if file exists (for diffing)
-            let previousContent = "";
+      return {
+        listFiles: tool({
+          description:
+            "List files and directories in a specified directory within the WebContainer",
+          inputSchema: z.object({
+            directoryPath: z
+              .string()
+              .optional()
+              .default(".")
+              .describe(
+                "The directory path to list files from (relative to WebContainer root, default: '.')",
+              ),
+          }),
+          execute: async ({ directoryPath = "." }) => {
             try {
-              previousContent = await readFile(normalizedFilePath);
-            } catch {
-              // If read fails (e.g., file does not exist), leave previousContent as empty
-            }
+              const entries = await listDirectory(directoryPath);
+              const files = entries
+                .filter((entry) => entry.type === "file")
+                .map((entry) => ({ name: entry.name, type: "file" }));
+              const directories = entries
+                .filter((entry) => entry.type === "directory")
+                .map((entry) => ({ name: entry.name, type: "directory" }));
 
-            // Create directory if it doesn't exist
-            const pathParts = normalizedFilePath.split("/");
-            if (pathParts.length > 1) {
-              const dirPath = pathParts.slice(0, -1).join("/") || "/";
-              try {
-                await createDirectory(dirPath);
-              } catch {
-                // Directory might already exist, that's okay
+              return {
+                success: true,
+                files,
+                directories,
+                path: directoryPath,
+              };
+            } catch (error) {
+              return {
+                success: false,
+                error: `Failed to list directory: ${error instanceof Error ? error.message : "Unknown error"}`,
+              };
+            }
+          },
+        }),
+
+        readFile: tool({
+          description: "Read the contents of a file in the WebContainer",
+          inputSchema: z.object({
+            filePath: z
+              .string()
+              .describe(
+                "The file path to read (relative to WebContainer root)",
+              ),
+          }),
+          execute: async ({ filePath }: { filePath: string }) => {
+            try {
+              if (!filePath.startsWith("/")) {
+                filePath = `/${filePath}`;
               }
+              const content = await readFile(filePath);
+              return {
+                success: true,
+                content,
+                path: filePath,
+              };
+            } catch (error) {
+              return {
+                success: false,
+                error: `Failed to read file: ${error instanceof Error ? error.message : "Unknown error"}`,
+              };
             }
-
-            await writeFile(normalizedFilePath, content);
-            return {
-              success: true,
-              path: normalizedFilePath,
-              previousContent,
-              message: "File written successfully",
-            };
-          } catch (error) {
-            return {
-              success: false,
-              error: `Failed to write file: ${error instanceof Error ? error.message : "Unknown error"}`,
-            };
-          }
-        },
-      }),
-
-      deleteFile: tool({
-        description: "Delete a file in the WebContainer",
-        inputSchema: z.object({
-          filePath: z
-            .string()
-            .describe(
-              "The file path to delete (relative to WebContainer root)",
-            ),
+          },
         }),
-        execute: async ({ filePath }: { filePath: string }) => {
-          try {
-            // Normalize to absolute path
-            const normalizedFilePath = filePath.startsWith("/")
-              ? filePath
-              : `/${filePath}`;
 
-            await deleteFile(normalizedFilePath);
-            return {
-              success: true,
-              path: normalizedFilePath,
-              message: "File deleted successfully",
-            };
-          } catch (error) {
-            return {
-              success: false,
-              error: `Failed to delete file: ${error instanceof Error ? error.message : "Unknown error"}`,
-            };
-          }
-        },
-      }),
+        writeFile: tool({
+          description:
+            "Stage a file write in the WebContainer (do not apply immediately; enables diff UI)",
+          inputSchema: z.object({
+            filePath: z
+              .string()
+              .describe(
+                "The file path to write to (relative to WebContainer root)",
+              ),
+            content: z.string().describe("The content to write to the file"),
+          }),
+          execute: async ({
+            filePath,
+            content,
+          }: {
+            filePath: string;
+            content: string;
+          }) => {
+            try {
+              // Normalize to absolute path
+              const normalizedFilePath = filePath.startsWith("/")
+                ? filePath
+                : `/${filePath}`;
 
-      runCommand: tool({
-        description: "Execute a shell command in the WebContainer",
-        inputSchema: z.object({
-          command: z.string().describe("The command to execute"),
+              // Read previous content if file exists (for diffing)
+              let previousContent = "";
+              try {
+                previousContent = await readFile(normalizedFilePath);
+              } catch {
+                // If read fails (e.g., file does not exist), leave previousContent as empty
+              }
+
+              // Create directory if it doesn't exist
+              const pathParts = normalizedFilePath.split("/");
+              if (pathParts.length > 1) {
+                const dirPath = pathParts.slice(0, -1).join("/") || "/";
+                try {
+                  await createDirectory(dirPath);
+                } catch {
+                  // Directory might already exist, that's okay
+                }
+              }
+
+              // Stage pending file update instead of writing immediately
+              options?.stageFileUpdate?.({ path: normalizedFilePath, content });
+              return {
+                success: true,
+                path: normalizedFilePath,
+                previousContent,
+                message: "File staged successfully",
+              };
+            } catch (error) {
+              return {
+                success: false,
+                error: `Failed to write file: ${error instanceof Error ? error.message : "Unknown error"}`,
+              };
+            }
+          },
         }),
-        execute: async ({ command }: { command: string }) => {
-          try {
-            let output = "";
-            const exitCode = await runCommandAndWait(command, {
-              onChunk: (data) => {
-                output += data;
-              },
-            });
 
-            return {
-              success: exitCode === 0,
-              command,
-              exitCode,
-              output: output.trim(),
-            };
-          } catch (error) {
-            return {
-              success: false,
-              error: `Command failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-              command,
-              exitCode: -1,
-              output: "",
-            };
-          }
-        },
-      }),
-    };
-  }, [
-    webcontainer,
-    isReady,
-    readFile,
-    writeFile,
-    listDirectory,
-    deleteFile,
-    createDirectory,
-    runCommandAndWait,
-  ]);
+        deleteFile: tool({
+          description: "Delete a file in the WebContainer",
+          inputSchema: z.object({
+            filePath: z
+              .string()
+              .describe(
+                "The file path to delete (relative to WebContainer root)",
+              ),
+          }),
+          execute: async ({ filePath }: { filePath: string }) => {
+            try {
+              // Normalize to absolute path
+              const normalizedFilePath = filePath.startsWith("/")
+                ? filePath
+                : `/${filePath}`;
+
+              await deleteFile(normalizedFilePath);
+              return {
+                success: true,
+                path: normalizedFilePath,
+                message: "File deleted successfully",
+              };
+            } catch (error) {
+              return {
+                success: false,
+                error: `Failed to delete file: ${error instanceof Error ? error.message : "Unknown error"}`,
+              };
+            }
+          },
+        }),
+
+        runCommand: tool({
+          description: "Execute a shell command in the WebContainer",
+          inputSchema: z.object({
+            command: z.string().describe("The command to execute"),
+          }),
+          execute: async ({ command }: { command: string }) => {
+            try {
+              let output = "";
+              const exitCode = await runCommandAndWait(command, {
+                onChunk: (data) => {
+                  output += data;
+                },
+              });
+
+              return {
+                success: exitCode === 0,
+                command,
+                exitCode,
+                output: output.trim(),
+              };
+            } catch (error) {
+              return {
+                success: false,
+                error: `Command failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+                command,
+                exitCode: -1,
+                output: "",
+              };
+            }
+          },
+        }),
+      };
+    },
+    [
+      webcontainer,
+      isReady,
+      readFile,
+      listDirectory,
+      deleteFile,
+      createDirectory,
+      runCommandAndWait,
+    ],
+  );
 
   // Helper function to get user-friendly tool display names with parameters
   const getToolDisplayName = useCallback(
@@ -374,8 +382,14 @@ export function useAIGeneration() {
         }
       });
 
+      const stagedByPath = new Map<string, string>();
       try {
-        const tools = createTools();
+        const tools = createTools({
+          stageFileUpdate: (update) => {
+            stagedByPath.set(update.path, update.content);
+          },
+          applyWrites: false,
+        });
 
         let reasoningBuffer = "";
         let reasoningMessageId: string | null = null;
@@ -696,7 +710,13 @@ export function useAIGeneration() {
           code: null,
           explanation: null,
           commands: null,
-          files: null,
+          files:
+            stagedByPath.size > 0
+              ? Array.from(stagedByPath, ([path, content]) => ({
+                  path,
+                  content,
+                }))
+              : null,
           agent: { agent_completed: true },
         };
       } catch (error) {
