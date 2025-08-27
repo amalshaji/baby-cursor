@@ -81,22 +81,16 @@ import { filterOutIgnoredPaths, isIgnoredPath } from "./lib/path-filters";
 import { scratchTemplateFiles } from "./lib/project-templates";
 import type {
   AgentActivity,
-  ChatMessage,
-  CommandsActivity,
   File,
   FileEditActivity,
   FileUpdate,
   FolderTreeItem,
   SuggestedCommand,
 } from "./types";
+import type { ChatActivityMessage } from "./hooks/useChatActivityStore";
 // Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
-import {
-  appendMessages,
-  getMessagesSince,
-  markFileDeleted,
-  truncateMessagesAfter,
-} from "./lib/projects-db";
+import { markFileDeleted, truncateMessagesAfter } from "./lib/projects-db";
 
 // moved to ./lib/editor-utils
 
@@ -152,7 +146,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   ]);
   const [folderTree, setFolderTree] = useState<FolderTreeItem[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
-    new Set(),
+    new Set()
   );
   const [discoveredDirectories, setDiscoveredDirectories] = useState<
     Set<string>
@@ -198,7 +192,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const getPendingForPath = useCallback(
     (path?: string | null) =>
       path ? pendingFileEdits.find((p) => p.path === path) : undefined,
-    [pendingFileEdits],
+    [pendingFileEdits]
   );
 
   const setPendingForPath = (
@@ -209,7 +203,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       diffBase?: string | null;
       pendingBatchId?: string | null;
       prevExisted?: boolean;
-    },
+    }
   ) => {
     setPendingFileEdits((prev) => {
       const existing = prev.find((p) => p.path === path);
@@ -226,7 +220,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
   // Multi-file pending updates and batch id for grouping LLM updates
   const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
-    [],
+    []
   );
   const [pendingFileUpdatesBatchId, setPendingFileUpdatesBatchId] = useState<
     string | null
@@ -236,7 +230,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [selectedModel, setSelectedModel] = useState("qwen-3-coder-480b");
   const [instruction, setInstruction] = useState("");
   const instructionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
+    null
   );
   // File mention data for instructions textarea
   const [mentionData, setMentionData] = useState<
@@ -274,7 +268,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const openConfirm = (
     title: string,
     description: string,
-    onConfirm: () => void,
+    onConfirm: () => void
   ) => {
     let handled = false;
     const once = () => {
@@ -321,7 +315,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
       }
     },
-    [],
+    []
   );
   const [containerHeight, setContainerHeight] = useState<number>(0);
   useEffect(() => {
@@ -364,11 +358,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // AI generation integration
   const { generate: aiGenerate } = useAIGeneration();
-  const { addMessage: addChatHistoryMessage } = useChatHistoryStore();
+  const {
+    addMessage: addChatHistoryMessage,
+    loadFromDatabase: loadChatHistoryFromDatabase,
+    saveToDatabase: saveChatHistoryToDatabase,
+  } = useChatHistoryStore();
   const {
     messages: activityMessages,
     addMessage: addActivityMessage,
-    setMessages: setActivityMessages,
+    loadFromDatabase: loadActivityFromDatabase,
+    saveToDatabase: saveActivityToDatabase,
   } = useChatActivityStore();
 
   // Helper function to show pending summary
@@ -391,14 +390,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     console.log(
       "Activity store messages changed:",
       activityMessages.length,
-      "messages",
+      "messages"
     );
   }, [activityMessages.length]);
 
   // Memoize expensive message filtering computation
   const filteredMessages = useMemo(() => {
     return activityMessages.filter(
-      (message) => message.activityType !== "tool_result",
+      (message) => message.activityType !== "tool_result"
     );
   }, [activityMessages]);
 
@@ -419,7 +418,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   // Utility function to build folder tree from files and discovered directories
   const buildFolderTree = (
     fileList: File[],
-    directories: Set<string>,
+    directories: Set<string>
   ): FolderTreeItem[] => {
     const tree: FolderTreeItem[] = [];
     const pathMap = new Map<string, FolderTreeItem>();
@@ -503,12 +502,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setFolderTree(tree);
     try {
       window.dispatchEvent(
-        new CustomEvent("app:folder-tree", { detail: { items: tree } }),
+        new CustomEvent("app:folder-tree", { detail: { items: tree } })
       );
       const active = files.find((f) => f.isActive);
       if (active) {
         window.dispatchEvent(
-          new CustomEvent("app:active-file", { detail: { path: active.path } }),
+          new CustomEvent("app:active-file", { detail: { path: active.path } })
         );
       }
     } catch {
@@ -587,7 +586,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const createNewFolder = async () => {
     const folderPath = prompt(
-      "Enter folder path (e.g., 'src' or 'src/components'):",
+      "Enter folder path (e.g., 'src' or 'src/components'):"
     );
     if (!folderPath) return;
     const normalizedPath = folderPath.startsWith("/")
@@ -842,7 +841,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               // Directory might already exist, ignore error
               console.debug(
                 `Directory ${dirPath} might already exist:`,
-                createErr,
+                createErr
               );
             }
           }
@@ -851,7 +850,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
         console.log(
           "📝 Synced to WebContainer:",
-          filesToSync.map((f) => f.path),
+          filesToSync.map((f) => f.path)
         );
       }
     } catch (syncErr) {
@@ -884,7 +883,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     dirPath: string = "/",
     files: File[],
     existingFiles: File[],
-    directories: Set<string>,
+    directories: Set<string>
   ): Promise<File[]> => {
     try {
       const entries = await listDirectory(dirPath);
@@ -934,18 +933,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 err.message.includes("no such file")
               ) {
                 console.debug(
-                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`,
+                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`
                 );
                 continue;
               }
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err.message,
+                err.message
               );
             } else {
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err,
+                err
               );
             }
             // Try to preserve existing file if it exists
@@ -962,7 +961,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             fullPath,
             files,
             existingFiles,
-            directories,
+            directories
           );
         }
       }
@@ -981,13 +980,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
     if (timeSinceUserInteraction < 2000) {
       console.debug(
-        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`,
+        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`
       );
       return;
     }
 
     console.log(
-      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`,
+      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`
     );
     syncingFromWebContainer.current = true;
     try {
@@ -1003,7 +1002,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         "/",
         newFiles,
         currentFiles,
-        newDirectories,
+        newDirectories
       );
 
       // Update discovered directories
@@ -1015,7 +1014,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (!hasActiveFile && newFiles.length > 0 && currentActiveFilePath) {
         // Try to restore previously active file if it still exists
         const previousActive = newFiles.find(
-          (f) => f.path === currentActiveFilePath,
+          (f) => f.path === currentActiveFilePath
         );
         if (previousActive) {
           previousActive.isActive = true;
@@ -1058,7 +1057,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         currentFiles.some((existingFile) => {
           // Check if any existing file was deleted
           return !newFiles.some(
-            (newFile) => newFile.path === existingFile.path,
+            (newFile) => newFile.path === existingFile.path
           );
         });
 
@@ -1083,7 +1082,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             Date.now() - userInteractionRef.current;
           if (timeSinceUserInteraction < 1000) {
             const fileToRestore = newFiles.find(
-              (f) => f.path === activeBeforeSync,
+              (f) => f.path === activeBeforeSync
             );
             if (fileToRestore) {
               newFiles.forEach((f) => (f.isActive = f === fileToRestore));
@@ -1144,7 +1143,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             });
             if (toDelete.length > 0) {
               await Promise.all(
-                toDelete.map((df) => deleteFileInProject(projectId, df.path)),
+                toDelete.map((df) => deleteFileInProject(projectId, df.path))
               ).catch(() => undefined);
             }
           }
@@ -1209,7 +1208,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     if (!serverUrl) return;
     const iframe = document.querySelector(
-      'iframe[title="Server Preview"]',
+      'iframe[title="Server Preview"]'
     ) as HTMLIFrameElement | null;
     if (iframe) {
       iframe.src = iframe.src;
@@ -1256,7 +1255,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const rec = await getProjectById(projectId);
       if (!cancelled) {
         setActiveProjectMeta(
-          rec ? { name: rec.name, description: rec.description } : null,
+          rec ? { name: rec.name, description: rec.description } : null
         );
       }
     })();
@@ -1298,7 +1297,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const filesToWrite = filterOutIgnoredPaths(
           dbFiles
             .filter((f) => !isIgnoredPath(f.path))
-            .map((f) => ({ path: f.path, content: f.content })),
+            .map((f) => ({ path: f.path, content: f.content }))
         );
         // Avoid writing any file whose path is a parent of other files (e.g., '/src' vs '/src/App.tsx').
         // Additionally, coerce any folder marker files like '/src' (with empty content) into directories.
@@ -1363,7 +1362,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, webcontainer, isReady, projectGuard]);
 
-  // Load chat messages from IndexedDB on mount and whenever project changes
+  // Load chat messages from stores on mount and whenever project changes
   useEffect(() => {
     (async () => {
       try {
@@ -1380,15 +1379,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setCanShowCommands(false);
         // Temporarily disable persistence while loading
         chatPersistProjectGateRef.current = null;
-        await getMessagesSince(projectId, null);
-        // TODO: Load historical messages into activity store if needed
+
+        // Load messages from database into stores
+        await loadActivityFromDatabase(projectId);
+        await loadChatHistoryFromDatabase(projectId);
+
         // Re-enable persistence for this project after messages are loaded
         chatPersistProjectGateRef.current = projectId;
       } catch (error) {
         console.error("Failed to load chat messages:", error);
       }
     })();
-  }, [projectId]);
+  }, [projectId, loadActivityFromDatabase, loadChatHistoryFromDatabase]);
 
   // Persist chat messages when they change (only when length changes to avoid excessive persistence)
   useEffect(() => {
@@ -1399,23 +1401,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       // Skip persisting if we're in the middle of a project switch or gate is not set
       if (chatPersistProjectGateRef.current !== projectId) return;
       try {
-        // Convert activity message to ChatMessage for persistence
-        const lastMessage = activityMessages[activityMessages.length - 1];
-        const chatMessage: ChatMessage = {
-          id: lastMessage.id,
-          type: lastMessage.type,
-          content: lastMessage.content,
-          timestamp: lastMessage.timestamp,
-          assistantType: lastMessage.assistantType,
-        };
-        await appendMessages(projectId, [chatMessage]);
+        // Save activity messages to database using store method
+        await saveActivityToDatabase(projectId);
+        // Also save chat history messages to database
+        await saveChatHistoryToDatabase(projectId);
       } catch (e) {
         console.error("Failed to persist chat message:", e);
       }
     }, 100); // Debounce by 100ms to avoid excessive saves
 
     return () => clearTimeout(timeoutId);
-  }, [projectId, activityMessages]);
+  }, [
+    projectId,
+    activityMessages,
+    saveActivityToDatabase,
+    saveChatHistoryToDatabase,
+  ]);
 
   // Save sidebar width to localStorage
   useEffect(() => {
@@ -1426,7 +1427,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     localStorage.setItem(
       "baby-cursor-left-sidebar-width",
-      leftSidebarWidth.toString(),
+      leftSidebarWidth.toString()
     );
   }, [leftSidebarWidth]);
 
@@ -1441,9 +1442,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           if (!projectId) return;
 
           // Get all messages to find which ones are after the rollback point
-          const allMessages = await getMessagesSince(projectId, null);
+          // Use the activity store messages since they're already loaded
+          const allMessages = activityMessages;
           const rollbackIndex = allMessages.findIndex(
-            (m) => m.id === messageId,
+            (m) => m.id === messageId
           );
 
           if (rollbackIndex === -1) {
@@ -1459,7 +1461,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           // The user message might be the rollback message itself (if user clicked rollback on their own message)
           // or it might be the previous message (if user clicked rollback on an assistant response)
-          let userMessageToRestore: ChatMessage | undefined;
+          let userMessageToRestore: ChatActivityMessage | undefined;
 
           if (rollbackMessage?.type === "user") {
             // User clicked rollback on their own message
@@ -1476,7 +1478,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Rollback Debug - Messages to remove:",
-            messagesToRemove.length,
+            messagesToRemove.length
           );
           console.log(
             "🔄 Rollback Debug - Messages to remove:",
@@ -1484,7 +1486,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               id: m.id,
               type: m.assistantType,
               activities: m.activities?.length || 0,
-            })),
+            }))
           );
 
           // Find all file activities that will be removed and need to be reverted
@@ -1520,9 +1522,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     "🔄 Found file edit activity to revert (any status):",
                     filePath,
                     "status:",
-                    activity.data?.status,
+                    activity.data?.status
                   );
-                  filePathsToRevert.add(filePath);
+                  filePathsToRevert.add(filePath as string);
                 }
               }
             }
@@ -1534,7 +1536,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             files.map((f) => ({
               path: f.path,
               hasLastAccepted: f.lastAcceptedContent !== undefined,
-            })),
+            }))
           );
 
           // Also check for any pending file edits that belong to batches being rolled back
@@ -1547,13 +1549,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 (msg) =>
                   msg.assistantType === "activity" &&
                   msg.activities?.some((a) =>
-                    a.id.includes(pending.pendingBatchId || ""),
-                  ),
+                    a.id.includes(pending.pendingBatchId || "")
+                  )
               );
               if (batchBelongsToRemovedMessage) {
                 console.log(
                   "🔄 Found pending file in removed batch:",
-                  pending.path,
+                  pending.path
                 );
                 currentPendingPaths.add(pending.path);
               }
@@ -1573,7 +1575,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               file.content !== file.lastAcceptedContent
             ) {
               console.log(
-                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`,
+                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`
               );
               filePathsToRevert.add(file.path);
             }
@@ -1581,14 +1583,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Total files to revert:",
-            Array.from(filePathsToRevert),
+            Array.from(filePathsToRevert)
           );
 
           // For each file that needs to be reverted, restore to lastAcceptedContent or diffBase
           for (const filePath of filePathsToRevert) {
             const currentFile = files.find((f) => f.path === filePath);
             const pendingEntry = pendingFileEdits.find(
-              (p) => p.path === filePath,
+              (p) => p.path === filePath
             );
 
             console.log(`🔄 Processing file ${filePath}:`, {
@@ -1617,7 +1619,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 // File was newly created, mark for deletion
                 revertContent = "";
                 console.log(
-                  `🔄 Marking ${filePath} for deletion (newly created)`,
+                  `🔄 Marking ${filePath} for deletion (newly created)`
                 );
               }
 
@@ -1630,7 +1632,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               ) {
                 fileContentsToRevert.set(filePath, pendingEntry.diffBase);
                 console.log(
-                  `🔄 Reverting pending-only ${filePath} to diffBase`,
+                  `🔄 Reverting pending-only ${filePath} to diffBase`
                 );
               } else {
                 // New file being created, mark for deletion
@@ -1647,8 +1649,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 path,
                 contentLength: content.length,
                 isDelete: content === "",
-              }),
-            ),
+              })
+            )
           );
 
           // Find the user message that triggered this response (should be the first message in messagesToRemove)
@@ -1659,7 +1661,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               type: m.type,
               content: m.content?.substring(0, 50) + "...",
               assistantType: m.assistantType,
-            })),
+            }))
           );
 
           console.log(
@@ -1670,14 +1672,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   content:
                     userMessageToRestore.content?.substring(0, 100) + "...",
                 }
-              : "None found",
+              : "None found"
           );
 
           // Find the message before the user message to use as truncation point
           let truncateAfterMessageId: string | null = null;
           if (userMessageToRestore) {
             const userMessageIndex = allMessages.findIndex(
-              (m) => m.id === userMessageToRestore.id,
+              (m) => m.id === userMessageToRestore.id
             );
             if (userMessageIndex > 0) {
               // Use the message before the user message as truncation point
@@ -1688,21 +1690,21 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Truncating after message ID:",
-            truncateAfterMessageId,
+            truncateAfterMessageId
           );
 
-          // Truncate messages (this will remove the user message and all responses after it)
+          // Truncate messages in the database
           await truncateMessagesAfter(projectId, truncateAfterMessageId);
 
-          // TODO: Reload chat history into activity store
-          await getMessagesSince(projectId, null);
-          // For now, skip reloading historical messages
+          // Reload messages from database into stores after rollback
+          await loadActivityFromDatabase(projectId);
+          await loadChatHistoryFromDatabase(projectId);
 
           // Restore the user message to the instruction input if found
           if (userMessageToRestore && userMessageToRestore.content) {
             console.log(
               "🔄 Restoring user message to instruction input:",
-              userMessageToRestore.content,
+              userMessageToRestore.content
             );
             setInstruction(userMessageToRestore.content);
           } else {
@@ -1744,7 +1746,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     fileContentsToRevert.has(f.path) &&
                     fileContentsToRevert.get(f.path) === ""
                   );
-                }),
+                })
             );
 
             // Update WebContainer and database
@@ -1765,7 +1767,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 } else {
                   // Restore the file content
                   console.log(
-                    `🔄 Restoring file: ${filePath} (${content.length} chars)`,
+                    `🔄 Restoring file: ${filePath} (${content.length} chars)`
                   );
                   if (webcontainer && isReady) {
                     await writeFile(filePath, content);
@@ -1787,7 +1789,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         } catch (e) {
           console.error("Failed to rollback messages:", e);
         }
-      },
+      }
     );
   };
 
@@ -1811,14 +1813,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         onStepStart: (i, cmd) => {
           console.log(`Running command ${i + 1}/${commands.length}:`, cmd);
           setCommandStatuses((prev) =>
-            prev.map((s, idx) => (idx === i ? "running" : s)),
+            prev.map((s, idx) => (idx === i ? "running" : s))
           );
         },
         onStepComplete: (i, _cmd, exitCode) => {
           setCommandStatuses((prev) =>
             prev.map((s, idx) =>
-              idx === i ? (exitCode === 0 ? "done" : "error") : s,
-            ),
+              idx === i ? (exitCode === 0 ? "done" : "error") : s
+            )
           );
         },
         onChunk: (data) => {
@@ -1873,23 +1875,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setShowTerminal(true);
         // mark as running
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "running" : s)),
+          prev.map((s, idx) => (idx === index ? "running" : s))
         );
         const cmd = suggestedCommands[index].command;
         const code = await runCommandAndWait(cmd);
         setCommandStatuses((prev) =>
           prev.map((s, idx) =>
-            idx === index ? (code === 0 ? "done" : "error") : s,
-          ),
+            idx === index ? (code === 0 ? "done" : "error") : s
+          )
         );
       } catch (e) {
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "error" : s)),
+          prev.map((s, idx) => (idx === index ? "error" : s))
         );
         console.error("Failed to run command:", e);
       }
     },
-    [suggestedCommands, webcontainer, isReady, runCommandAndWait],
+    [suggestedCommands, webcontainer, isReady, runCommandAndWait]
   );
 
   useEffect(() => {
@@ -1930,8 +1932,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         });
         setFiles((prev) =>
           prev.map((f) =>
-            f.id === activeFile.id ? { ...f, content: code } : f,
-          ),
+            f.id === activeFile.id ? { ...f, content: code } : f
+          )
         );
         // Immediately persist the single-file generation to disk and DB
         (async () => {
@@ -1958,7 +1960,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           } catch (e) {
             console.error(
               "Failed to persist generated single-file content:",
-              e,
+              e
             );
           }
         })();
@@ -1978,7 +1980,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           assistantType: "summary" as const,
         };
         addActivityMessage(summaryMessage);
-        if (projectId) await appendMessages(projectId, [summaryMessage]);
       }
     }
 
@@ -2042,7 +2043,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         // keep lastAcceptedContent as-is (previous accepted state)
                         timestamp: new Date(),
                       }
-                    : f,
+                    : f
                 );
               }
 
@@ -2064,7 +2065,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             console.error(
               "Failed to write LLM file update to disk:",
               fu.path,
-              e,
+              e
             );
           }
         })();
@@ -2098,7 +2099,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }
 
     setSuggestedCommands(
-      type === "generation" || type === "execution" ? commands || [] : [],
+      type === "generation" || type === "execution" ? commands || [] : []
     );
     if ((type === "generation" || type === "execution") && explanation) {
       setPendingSummary(explanation);
@@ -2108,27 +2109,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       commands &&
       commands.length > 0
     ) {
-      const commandsActivity: AgentActivity = {
-        id: `commands-${Date.now()}`,
-        type: "commands",
-        timestamp: new Date(),
-        data: {
-          type: "commands",
-          commands,
-          status: "pending",
-        } as CommandsActivity,
-      };
-      const commandsMessage: ChatMessage = {
-        id: `commands-${Date.now()}`,
-        type: "assistant",
-        content: "",
-        timestamp: new Date(),
-        assistantType: "activity",
-        activities: [commandsActivity],
-      };
       // TODO: Convert commands to activity store format
       // For now, skip adding commands to activity store
-      if (projectId) await appendMessages(projectId, [commandsMessage]);
     }
     setCanShowCommands(type === "generation");
   };
@@ -2156,7 +2138,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     };
 
     addActivityMessage(userMessage);
-    if (projectId) await appendMessages(projectId, [userMessage]);
     setIsAIGenerating(true);
 
     // Add user message to the AI hook's chat history store for context
@@ -2189,7 +2170,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       console.error("Error:", error);
 
       // Create error message and add to chat
-      const errorMessage: ChatMessage = {
+      const errorMessage: ChatActivityMessage = {
         id: `error-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         type: "assistant",
         content:
@@ -2203,7 +2184,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         },
       };
       addActivityMessage(errorMessage);
-      if (projectId) await appendMessages(projectId, [errorMessage]);
     } finally {
       setIsAIGenerating(false);
     }
@@ -2275,7 +2255,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         f.content,
                       timestamp: new Date(),
                     }
-                  : f,
+                  : f
               );
             }
             const name = path.split("/").pop() || "untitled";
@@ -2324,8 +2304,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         prev.map((f) =>
           f.id === activeFile.id
             ? { ...f, lastAcceptedContent: accepted, content: accepted }
-            : f,
-        ),
+            : f
+        )
       );
       // Persist to disk/DB too (mirror behavior of batch accept)
       (async () => {
@@ -2368,8 +2348,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         currentActive.content;
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === currentActive.id ? { ...f, content: target } : f,
-        ),
+          f.id === currentActive.id ? { ...f, content: target } : f
+        )
       );
       clearPendingForPath(activeFile?.path);
     }
@@ -2416,8 +2396,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           prev.map((f) =>
             f.path === path
               ? { ...f, content: restoreContent, timestamp: new Date() }
-              : f,
-          ),
+              : f
+          )
         );
 
         clearPendingForPath(path);
@@ -2440,8 +2420,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (pending && pending.pendingCode && activeFile) {
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f,
-        ),
+          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f
+        )
       );
     }
     // Clear per-file pending edits and pending file updates
@@ -2488,8 +2468,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 lastAcceptedContent: pending.pendingInlineCode!,
                 content: pending.pendingInlineCode!,
               }
-            : f,
-        ),
+            : f
+        )
       );
       // Clear inline pending for this file
       setPendingForPath(activeFile!.path, { pendingInlineCode: null });
@@ -2503,7 +2483,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleInlineEdit = async (
     selectedText: string,
-    instruction: string,
+    instruction: string
   ): Promise<string | null> => {
     // Validate inputs
     if (!instruction.trim()) {
@@ -2584,13 +2564,13 @@ Please modify only the selected text according to the instruction and return the
                 prev.map((f) =>
                   f.path === normPath
                     ? { ...f, content: code, timestamp: new Date() }
-                    : f,
-                ),
+                    : f
+                )
               );
             } catch (e) {
               console.error(
                 "Failed to persist inline single-file generation:",
-                e,
+                e
               );
             }
           })();
@@ -2651,7 +2631,7 @@ Please modify only the selected text according to the instruction and return the
                           content: fu.content ?? "",
                           timestamp: new Date(),
                         }
-                      : f,
+                      : f
                   );
                 }
                 const name = normPath.split("/").pop() || "untitled";
@@ -2672,7 +2652,7 @@ Please modify only the selected text according to the instruction and return the
               console.error(
                 "Failed to write inline LLM file update to disk:",
                 fu.path,
-                e,
+                e
               );
             }
           })();
@@ -2741,7 +2721,7 @@ Please modify only the selected text according to the instruction and return the
       instructionRef.current.focus();
       instructionRef.current.setSelectionRange(
         newInstruction.length,
-        newInstruction.length,
+        newInstruction.length
       );
     }
   };
@@ -2793,8 +2773,8 @@ Please modify only the selected text according to the instruction and return the
       if (webcontainer && isReady) {
         await runCommandAndWait(
           `bash -lc "printf %s ${JSON.stringify(
-            defaultContent,
-          )} > ${JSON.stringify(fullPath)}"`,
+            defaultContent
+          )} > ${JSON.stringify(fullPath)}"`
         );
       }
       if (projectId) {
@@ -2827,7 +2807,7 @@ Please modify only the selected text according to the instruction and return the
   const deleteFile = async (filePathOrId: string) => {
     console.log("deleteFile", filePathOrId);
     const willDelete = files.some(
-      (f) => f.id === filePathOrId || f.path === filePathOrId,
+      (f) => f.id === filePathOrId || f.path === filePathOrId
     );
     const remaining = willDelete ? files.length - 1 : files.length;
     if (remaining < 1) {
@@ -2837,7 +2817,7 @@ Please modify only the selected text according to the instruction and return the
 
     console.log("files", files);
     const fileToDelete = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId,
+      (f) => f.id === filePathOrId || f.path === filePathOrId
     );
     console.log("fileToDelete", fileToDelete);
     if (!fileToDelete) return;
@@ -2859,7 +2839,7 @@ Please modify only the selected text according to the instruction and return the
           }
           setFiles((prev) => {
             const filtered = prev.filter(
-              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path,
+              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path
             );
             if (fileToDelete.isActive && filtered.length > 0) {
               filtered[0].isActive = true;
@@ -2870,13 +2850,13 @@ Please modify only the selected text according to the instruction and return the
           console.error("Failed to delete file:", err);
           toast.error("Failed to delete file from filesystem");
         }
-      },
+      }
     );
   };
 
   const deleteFolder = async (folderPath: string) => {
     const filesInFolder = files.filter(
-      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath,
+      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath
     );
 
     if (filesInFolder.length === 0) {
@@ -2894,9 +2874,9 @@ Please modify only the selected text according to the instruction and return the
                 files
                   .filter(
                     (f) =>
-                      f.path.startsWith(folderPrefix) || f.path === folderPath,
+                      f.path.startsWith(folderPrefix) || f.path === folderPath
                   )
-                  .map((f) => deleteFileInProject(projectId, f.path)),
+                  .map((f) => deleteFileInProject(projectId, f.path))
               );
             } catch (err) {
               console.error("Failed to delete files in folder:", err);
@@ -2926,15 +2906,15 @@ Please modify only the selected text according to the instruction and return the
               try {
                 await Promise.all(
                   filesInFolder.map((f) =>
-                    deleteFileInProject(projectId, f.path),
-                  ),
+                    deleteFileInProject(projectId, f.path)
+                  )
                 );
               } catch {}
             }
             setFiles((prev) => {
               const filtered = prev.filter(
                 (f) =>
-                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath,
+                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath
               );
               const deletedActiveFile = filesInFolder.some((f) => f.isActive);
               if (deletedActiveFile && filtered.length > 0) {
@@ -2951,7 +2931,7 @@ Please modify only the selected text according to the instruction and return the
             console.error("Failed to delete folder:", err);
             toast.error("Failed to delete folder");
           }
-        },
+        }
       );
     }
   };
@@ -2968,7 +2948,7 @@ Please modify only the selected text according to the instruction and return the
     // Log for debugging
     console.log(
       "🛡️ User interaction timestamp set:",
-      userInteractionRef.current,
+      userInteractionRef.current
     );
 
     // Clear previous timeout
@@ -2982,7 +2962,7 @@ Please modify only the selected text according to the instruction and return the
         // Only update if selection actually changed to prevent unnecessary re-renders
         const currentActiveFile = prev.find((f) => f.isActive);
         const targetFile = prev.find(
-          (f) => f.id === filePathOrId || f.path === filePathOrId,
+          (f) => f.id === filePathOrId || f.path === filePathOrId
         );
 
         if (currentActiveFile === targetFile) {
@@ -3008,7 +2988,7 @@ Please modify only the selected text according to the instruction and return the
 
   const renameFile = (filePathOrId: string) => {
     const file = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId,
+      (f) => f.id === filePathOrId || f.path === filePathOrId
     );
     if (!file) return;
 
@@ -3020,8 +3000,8 @@ Please modify only the selected text according to the instruction and return the
       prev.map((f) =>
         f.id === filePathOrId || f.path === filePathOrId
           ? { ...f, name: newName, language }
-          : f,
-      ),
+          : f
+      )
     );
   };
 
@@ -3035,7 +3015,7 @@ Please modify only the selected text according to the instruction and return the
 
     // Update local state immediately for responsive UI
     const updatedFiles = files.map((f) =>
-      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f,
+      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f
     );
     setFiles(updatedFiles);
 
@@ -3306,15 +3286,15 @@ Please modify only the selected text according to the instruction and return the
                     error
                       ? `Error: ${error}`
                       : isReady
-                        ? "WebContainer runtime is ready"
-                        : "Initializing WebContainer runtime..."
+                      ? "WebContainer runtime is ready"
+                      : "Initializing WebContainer runtime..."
                   }
                 >
                   {isReady
                     ? "Runtime Ready"
                     : error
-                      ? "Runtime Error"
-                      : "Starting Runtime..."}
+                    ? "Runtime Error"
+                    : "Starting Runtime..."}
                 </span>
               </div>
 
@@ -3324,7 +3304,7 @@ Please modify only the selected text according to the instruction and return the
                   onClick={() => {
                     console.log(
                       "Terminal button clicked, current state:",
-                      showTerminal,
+                      showTerminal
                     );
                     setShowTerminal(!showTerminal);
                   }}
@@ -3757,31 +3737,51 @@ Please modify only the selected text according to the instruction and return the
                                               case "listFiles":
                                                 return (
                                                   <Folder
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
                                                   />
                                                 );
                                               case "readFile":
                                                 return (
                                                   <FileText
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
                                                   />
                                                 );
                                               case "writeFile":
                                                 return (
                                                   <FileEdit
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
                                                   />
                                                 );
                                               case "deleteFile":
                                                 return (
                                                   <Trash2
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
                                                   />
                                                 );
                                               case "runCommand":
                                                 return (
                                                   <TerminalIcon
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${success ? "text-green-500" : "text-red-500"}`}
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
                                                   />
                                                 );
                                               default:
@@ -3902,8 +3902,8 @@ Please modify only the selected text according to the instruction and return the
                             {isExecutingCommands
                               ? "Running…"
                               : isReady
-                                ? "Accept & Run"
-                                : "Accept & Queue"}
+                              ? "Accept & Run"
+                              : "Accept & Queue"}
                           </Button>
                         </div>
                       </div>
@@ -4015,7 +4015,7 @@ Please modify only the selected text according to the instruction and return the
                       // Also add any files from pendingFileEdits with the same batch ID
                       // (in case some files were added later or modified)
                       const batchFiles = pendingFileEdits.filter(
-                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId,
+                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId
                       );
                       batchFiles.forEach((f) => allBatchFiles.add(f.path));
 
@@ -4342,7 +4342,7 @@ Please modify only the selected text according to the instruction and return the
                   tooltip="Refresh preview"
                   onClick={() => {
                     const iframe = document.querySelector(
-                      'iframe[title="Preview"]',
+                      'iframe[title="Preview"]'
                     ) as HTMLIFrameElement | null;
                     if (iframe) iframe.src = iframe.src;
                   }}

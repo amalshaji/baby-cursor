@@ -20,7 +20,7 @@ import { useTheme } from "../contexts/ThemeContext";
 type TypeScriptWorkerAccessor = (
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-ignore - Monaco editor types not available in production build environment
-  uri: import("monaco-editor").Uri,
+  uri: import("monaco-editor").Uri
 ) => Promise<TypeScriptWorkerService>;
 interface TypeScriptWorkerService {
   getSyntacticDiagnostics(fileName: string): Promise<readonly TSDiagnostic[]>;
@@ -51,9 +51,14 @@ interface CodeEditorProps {
   showDiff?: boolean;
   diffBase?: string | null;
   bottomPadding?: number;
+  onInlineEdit?: (
+    selectedText: string,
+    instruction: string
+  ) => Promise<string | null>;
+  pendingInlineCode?: string | null;
+  onAcceptInlineEdit?: () => void;
+  onRejectInlineEdit?: () => void;
 }
-
-
 
 type MonacoMarker = {
   message: string;
@@ -68,7 +73,7 @@ export interface CodeEditorRef {
   getDiagnostics: () => MonacoMarker[];
   getDiagnosticsForCode: (
     code: string,
-    language: string,
+    language: string
   ) => Promise<MonacoMarker[]>;
 }
 
@@ -84,12 +89,24 @@ function CodeEditorInternal(
     showDiff = false,
     diffBase = null,
     bottomPadding = 0,
+    onInlineEdit,
+    pendingInlineCode,
+    onAcceptInlineEdit,
+    onRejectInlineEdit,
   }: CodeEditorProps,
-  ref: React.Ref<CodeEditorRef>,
+  ref: React.Ref<CodeEditorRef>
 ) {
   const { theme: currentTheme } = useTheme();
   const [isEditorReady, setIsEditorReady] = useState(false);
   const [internalValue, setInternalValue] = useState(defaultValue);
+  const [isInlineEditMode, setIsInlineEditMode] = useState(false);
+  const [inlineEditSelection, setInlineEditSelection] = useState<{
+    startLine: number;
+    startColumn: number;
+    endLine: number;
+    endColumn: number;
+    text: string;
+  } | null>(null);
 
   const editorDisposablesRef = useRef<Array<{ dispose: () => void }>>([]);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -114,7 +131,7 @@ function CodeEditorInternal(
       editor: editor.IStandaloneDiffEditor,
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment
       // @ts-ignore - Monaco editor types not available in production build environment
-      monaco: typeof import("monaco-editor"),
+      monaco: typeof import("monaco-editor")
     ) => {
       diffEditorRef.current = editor;
       monacoRef.current = monaco;
@@ -155,10 +172,10 @@ function CodeEditorInternal(
 
       // Set initial theme
       monaco.editor.setTheme(
-        currentTheme === "dark" ? "subtle-dark" : "subtle-light",
+        currentTheme === "dark" ? "subtle-dark" : "subtle-light"
       );
     },
-    [currentTheme],
+    [currentTheme]
   );
 
   // Update Monaco editor theme when currentTheme changes
@@ -182,7 +199,7 @@ function CodeEditorInternal(
       editor: editor.IStandaloneCodeEditor,
       // eslint-disable-next-line @typescript-eslint/ban-ts-comment
       // @ts-ignore - Monaco editor types not available in production build environment
-      monaco: typeof import("monaco-editor"),
+      monaco: typeof import("monaco-editor")
     ) => {
       editorRef.current = editor;
       monacoRef.current = monaco;
@@ -200,7 +217,65 @@ function CodeEditorInternal(
           allowJs: true,
           checkJs: false,
         });
-      } catch { }
+      } catch {}
+
+      // Add context menu item for inline edit
+      if (onInlineEdit) {
+        editor.addAction({
+          id: "inline-edit",
+          label: "Edit with AI",
+          contextMenuGroupId: "navigation",
+          keybindings: [
+            monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyE,
+          ],
+          run: async () => {
+            const selection = editor.getSelection();
+            if (!selection || selection.isEmpty()) {
+              // No selection, use current line
+              const position = editor.getPosition();
+              if (!position) return;
+
+              const model = editor.getModel();
+              if (!model) return;
+
+              const lineContent = model.getLineContent(position.lineNumber);
+              const startColumn = 1;
+              const endColumn = lineContent.length + 1;
+
+              const range = new monaco.Range(
+                position.lineNumber,
+                startColumn,
+                position.lineNumber,
+                endColumn
+              );
+              const text = model.getValueInRange(range);
+
+              setInlineEditSelection({
+                startLine: position.lineNumber,
+                startColumn,
+                endLine: position.lineNumber,
+                endColumn,
+                text,
+              });
+              setIsInlineEditMode(true);
+            } else {
+              // Use selection
+              const model = editor.getModel();
+              if (!model) return;
+
+              const text = model.getValueInRange(selection);
+              setInlineEditSelection({
+                startLine: selection.startLineNumber,
+                startColumn: selection.startColumn,
+                endLine: selection.endLineNumber,
+                endColumn: selection.endColumn,
+                text,
+              });
+              setIsInlineEditMode(true);
+            }
+          },
+        });
+      }
 
       // Only define themes once to avoid performance overhead
       if (!themesInitializedRef.current) {
@@ -237,16 +312,10 @@ function CodeEditorInternal(
 
       // Set initial theme
       monaco.editor.setTheme(
-        currentTheme === "dark" ? "subtle-dark" : "subtle-light",
+        currentTheme === "dark" ? "subtle-dark" : "subtle-light"
       );
-
-
-
-
-
-
     },
-    [currentTheme],
+    [currentTheme, onInlineEdit]
   );
 
   // Cleanup editor disposables on unmount
@@ -255,7 +324,7 @@ function CodeEditorInternal(
       editorDisposablesRef.current.forEach((d) => {
         try {
           d.dispose();
-        } catch { }
+        } catch {}
       });
       editorDisposablesRef.current = [];
     };
@@ -387,12 +456,8 @@ function CodeEditorInternal(
         }
       },
     }),
-    [],
+    []
   );
-
-
-
-
 
   // Show diff view if there's pending code
   const diffCode = pendingCode && showDiff ? pendingCode : null;
@@ -431,13 +496,13 @@ function CodeEditorInternal(
       renderIndicators: true,
       padding: { top: 0, bottom: Math.max(0, bottomPadding) },
     }),
-    [bottomPadding],
+    [bottomPadding]
   );
 
   // Memoize theme to prevent unnecessary re-renders
   const diffTheme = React.useMemo(
     () => (currentTheme === "dark" ? "subtle-dark" : "subtle-light"),
-    [currentTheme],
+    [currentTheme]
   );
 
   // Memoize diff content to prevent re-renders when switching files
@@ -505,9 +570,95 @@ function CodeEditorInternal(
         </div>
       )}
 
+      {/* Inline Edit Modal */}
+      {isInlineEditMode && inlineEditSelection && (
+        <div className="absolute inset-0 bg-black bg-opacity-50 flex items-center justify-center z-20">
+          <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-lg max-w-md w-full mx-4">
+            <h3 className="text-lg font-semibold mb-3 text-gray-900 dark:text-white">
+              Edit with AI
+            </h3>
+            <p className="text-sm text-gray-600 dark:text-gray-300 mb-3">
+              Selected text: &ldquo;
+              {inlineEditSelection.text.length > 50
+                ? inlineEditSelection.text.substring(0, 50) + "..."
+                : inlineEditSelection.text}
+              &rdquo;
+            </p>
+            <textarea
+              className="w-full p-2 border rounded mb-3 text-sm bg-white dark:bg-gray-700 text-gray-900 dark:text-white border-gray-300 dark:border-gray-600"
+              placeholder="Describe how you want to modify this code..."
+              rows={3}
+              onKeyDown={async (e) => {
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  const instruction = (
+                    e.target as HTMLTextAreaElement
+                  ).value.trim();
+                  if (instruction && onInlineEdit) {
+                    setIsInlineEditMode(false);
+                    await onInlineEdit(inlineEditSelection.text, instruction);
+                  }
+                } else if (e.key === "Escape") {
+                  setIsInlineEditMode(false);
+                  setInlineEditSelection(null);
+                }
+              }}
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                className="px-3 py-1 text-sm bg-gray-200 dark:bg-gray-600 text-gray-700 dark:text-gray-300 rounded hover:bg-gray-300 dark:hover:bg-gray-500"
+                onClick={() => {
+                  setIsInlineEditMode(false);
+                  setInlineEditSelection(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                className="px-3 py-1 text-sm bg-blue-500 text-white rounded hover:bg-blue-600"
+                onClick={async (e) => {
+                  const textarea = e.currentTarget.previousElementSibling
+                    ?.previousElementSibling as HTMLTextAreaElement;
+                  const instruction = textarea?.value.trim();
+                  if (instruction && onInlineEdit) {
+                    setIsInlineEditMode(false);
+                    await onInlineEdit(inlineEditSelection.text, instruction);
+                  }
+                }}
+              >
+                Apply (Ctrl+Enter)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Edit Accept/Reject Buttons */}
+      {pendingInlineCode && onAcceptInlineEdit && onRejectInlineEdit && (
+        <div className="absolute top-2 right-2 flex gap-2 z-10">
+          <button
+            className="px-3 py-1 text-xs bg-green-500 text-white rounded hover:bg-green-600 shadow-lg"
+            onClick={onAcceptInlineEdit}
+            title="Accept inline edit"
+          >
+            Accept
+          </button>
+          <button
+            className="px-3 py-1 text-xs bg-red-500 text-white rounded hover:bg-red-600 shadow-lg"
+            onClick={onRejectInlineEdit}
+            title="Reject inline edit"
+          >
+            Reject
+          </button>
+        </div>
+      )}
+
       {/* Stable container to prevent flashing */}
       <div
-        className={`absolute inset-0 transition-opacity duration-150 ease-in-out ${isEditorReady ? "opacity-100" : "opacity-0"}`}
+        className={`absolute inset-0 transition-opacity duration-150 ease-in-out ${
+          isEditorReady ? "opacity-100" : "opacity-0"
+        }`}
       >
         {memoizedDiffContent ? (
           <DiffEditor
@@ -544,10 +695,6 @@ function CodeEditorInternal(
           />
         )}
       </div>
-
-
-
-
     </div>
   );
 }

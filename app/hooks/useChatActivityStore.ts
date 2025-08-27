@@ -50,6 +50,9 @@ interface ChatActivityState {
   clearMessages: () => void;
   updateMessage: (id: string, updates: Partial<ChatActivityMessage>) => void;
   getMessageById: (id: string) => ChatActivityMessage | undefined;
+  // Database sync methods
+  loadFromDatabase: (projectId: string) => Promise<void>;
+  saveToDatabase: (projectId: string) => Promise<void>;
 }
 
 export const useChatActivityStore = create<ChatActivityState>((set, get) => ({
@@ -74,5 +77,55 @@ export const useChatActivityStore = create<ChatActivityState>((set, get) => ({
   getMessageById: (id) => {
     const { messages } = get();
     return messages.find((msg) => msg.id === id);
+  },
+
+  loadFromDatabase: async (projectId: string) => {
+    try {
+      // Import the database functions dynamically to avoid circular dependencies
+      const { getMessagesSince } = await import('../lib/projects-db');
+      const dbMessages = await getMessagesSince(projectId, null);
+
+      // Convert ChatMessage[] to ChatActivityMessage[]
+      const activityMessages: ChatActivityMessage[] = dbMessages.map(msg => ({
+        id: msg.id,
+        type: msg.type,
+        content: msg.content,
+        timestamp: msg.timestamp,
+        assistantType: msg.assistantType,
+        activities: msg.activities,
+        activityType: msg.activityType as ChatActivityMessage['activityType'],
+        activityData: msg.activityData,
+        error: msg.error as ChatActivityMessage['error'],
+      }));
+
+      set({ messages: activityMessages });
+    } catch (error) {
+      console.error('Failed to load chat activities from database:', error);
+    }
+  },
+
+  saveToDatabase: async (projectId: string) => {
+    try {
+      // Import the database functions dynamically to avoid circular dependencies
+      const { appendMessages } = await import('../lib/projects-db');
+      const { messages } = get();
+
+      // Convert ChatActivityMessage[] to ChatMessage[]
+      const dbMessages: import('../types').ChatMessage[] = messages.map(msg => ({
+        id: msg.id,
+        type: msg.type,
+        content: msg.content,
+        timestamp: msg.timestamp,
+        assistantType: msg.assistantType,
+        activities: msg.activities,
+        activityType: msg.activityType as import('../types').ChatMessage['activityType'],
+        activityData: msg.activityData,
+        error: msg.error as import('../types').ChatMessage['error'],
+      }));
+
+      await appendMessages(projectId, dbMessages);
+    } catch (error) {
+      console.error('Failed to save chat activities to database:', error);
+    }
   },
 }));
