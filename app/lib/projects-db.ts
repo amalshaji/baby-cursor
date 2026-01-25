@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@/app/types';
+import type { ChatMessage, AgentActivity } from '@/app/types';
 import { openDB, type IDBPDatabase } from 'idb';
 import { filterOutIgnoredPaths, isIgnoredPath } from './path-filters';
 
@@ -22,10 +22,11 @@ export interface ProjectFileRecord {
 type ProjectsDB = IDBPDatabase<unknown>;
 
 const DB_NAME = 'baby-cursor-projects';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORE_PROJECTS = 'projects';
 const STORE_FILES = 'files';
 const STORE_MESSAGES = 'messages';
+const STORE_ACTIVITIES = 'activities';
 
 async function getDB(): Promise<ProjectsDB> {
   return openDB(DB_NAME, DB_VERSION, {
@@ -45,6 +46,11 @@ async function getDB(): Promise<ProjectsDB> {
         const msgs = db.createObjectStore(STORE_MESSAGES, { keyPath: ['projectId', 'id'] });
         msgs.createIndex('byProject', 'projectId', { unique: false });
         msgs.createIndex('byProjectTimestamp', ['projectId', 'timestamp'], { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_ACTIVITIES)) {
+        const activities = db.createObjectStore(STORE_ACTIVITIES, { keyPath: ['projectId', 'id'] });
+        activities.createIndex('byProject', 'projectId', { unique: false });
+        activities.createIndex('byProjectTimestamp', ['projectId', 'timestamp'], { unique: false });
       }
     },
   });
@@ -168,6 +174,14 @@ interface ProjectMessageRecord {
   serialized: string;
 }
 
+// Activities store helpers
+interface ProjectActivityRecord {
+  projectId: string;
+  id: string;
+  timestamp: number;
+  serialized: string;
+}
+
 function serializeMessage(projectId: string, msg: ChatMessage): ProjectMessageRecord {
   const safe: Omit<ChatMessage, 'timestamp'> & { timestamp: string } = {
     ...msg,
@@ -184,6 +198,24 @@ function serializeMessage(projectId: string, msg: ChatMessage): ProjectMessageRe
 function deserializeMessage(rec: ProjectMessageRecord): ChatMessage {
   const data = JSON.parse(rec.serialized) as Omit<ChatMessage, 'timestamp'> & { timestamp: string };
   return { ...data, timestamp: new Date(data.timestamp) } as ChatMessage;
+}
+
+function serializeActivity(projectId: string, activity: AgentActivity): ProjectActivityRecord {
+  const safe: Omit<AgentActivity, 'timestamp'> & { timestamp: string } = {
+    ...activity,
+    timestamp: activity.timestamp.toISOString(),
+  };
+  return {
+    projectId,
+    id: activity.id,
+    timestamp: activity.timestamp.getTime(),
+    serialized: JSON.stringify(safe),
+  };
+}
+
+function deserializeActivity(rec: ProjectActivityRecord): AgentActivity {
+  const data = JSON.parse(rec.serialized) as Omit<AgentActivity, 'timestamp'> & { timestamp: string };
+  return { ...data, timestamp: new Date(data.timestamp) } as AgentActivity;
 }
 
 export async function appendMessages(projectId: string, messages: ChatMessage[]): Promise<void> {
@@ -239,6 +271,47 @@ export async function truncateMessagesAfter(projectId: string, messageId: string
     await tx.store.delete([records[i].projectId, records[i].id]);
   }
   await tx.done;
+}
+
+export async function appendActivities(projectId: string, activities: AgentActivity[]): Promise<void> {
+  if (activities.length === 0) return;
+  const db = await getDB();
+  const tx = db.transaction(STORE_ACTIVITIES, 'readwrite');
+  for (const activity of activities) {
+    await tx.store.put(serializeActivity(projectId, activity));
+  }
+  await tx.done;
+}
+
+export async function getActivitiesSince(projectId: string, sinceActivityId?: string | null): Promise<AgentActivity[]> {
+  const db = await getDB();
+  const tx = db.transaction(STORE_ACTIVITIES);
+  const idx = tx.store.index('byProject');
+  const out: ProjectActivityRecord[] = [];
+  let cursor = await idx.openCursor(IDBKeyRange.only(projectId));
+  while (cursor) {
+    out.push(cursor.value as ProjectActivityRecord);
+    cursor = await cursor.continue();
+  }
+  out.sort((a, b) => a.timestamp - b.timestamp);
+  const activities = out.map(deserializeActivity);
+  if (!sinceActivityId) return activities;
+  const pos = activities.findIndex(a => a.id === sinceActivityId);
+  return pos >= 0 ? activities.slice(pos + 1) : activities;
+}
+
+export async function getAllActivitiesForProject(projectId: string): Promise<AgentActivity[]> {
+  const db = await getDB();
+  const tx = db.transaction(STORE_ACTIVITIES);
+  const idx = tx.store.index('byProject');
+  const out: ProjectActivityRecord[] = [];
+  let cursor = await idx.openCursor(IDBKeyRange.only(projectId));
+  while (cursor) {
+    out.push(cursor.value as ProjectActivityRecord);
+    cursor = await cursor.continue();
+  }
+  out.sort((a, b) => a.timestamp - b.timestamp);
+  return out.map(deserializeActivity);
 }
 
 

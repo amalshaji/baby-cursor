@@ -7,3 +7,4 @@ alwaysApply: true
 - Do not add unnecessary comments
 - Use geist mono font for code blocks
 - Use geist sans for anything else
+- Do not generate any examples or documentation for any new features or refactors unless asked

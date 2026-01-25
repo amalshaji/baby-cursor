@@ -9,7 +9,7 @@ import {
   WebPreviewUrl,
 } from "@/components/ai-elements/web-preview";
 // dialogs moved into components/dialogs
-import { Badge } from "@/components/ui/badge";
+
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -25,70 +25,72 @@ import {
 } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
 import {
+  Brain,
   Eye,
+  File as FileEdit,
+  FileText,
+  Folder,
+  Github,
   LoaderCircle,
   Mic,
   MicOff,
-  RotateCcw,
+  Play,
   RotateCw,
   Square,
   TerminalIcon,
+  Trash2,
   Undo2,
-  Zap,
-  Github,
 } from "lucide-react";
-import { toast } from "sonner";
 import Image from "next/image";
 import React, {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
-  useMemo,
 } from "react";
 
+import { VariableSizeList as List } from "react-window";
+import { toast } from "sonner";
+
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
+import FolderTree from "./components/FolderTree";
 import MarkdownRenderer from "./components/MarkdownRenderer";
 import TerminalPane from "./components/TerminalPane";
 import ThemeSwitcher from "./components/ThemeSwitcher";
-import { useTheme } from "./contexts/ThemeContext";
-import { useWebContainer } from "./hooks/useWebContainer";
-import ActivityPill from "./components/ActivityPill";
-import FolderTree from "./components/FolderTree";
+import WaveformVisualizer from "./components/WaveformVisualizer";
 import ConfirmDialog, {
   type ConfirmState,
 } from "./components/dialogs/ConfirmDialog";
-import ProjectsDialog from "./components/dialogs/ProjectsDialog";
-import { useProjects } from "./hooks/useProjects";
-import { scratchTemplateFiles } from "./lib/project-templates";
-import { filterOutIgnoredPaths, isIgnoredPath } from "./lib/path-filters";
 import ErrorDialog, { type ErrorState } from "./components/dialogs/ErrorDialog";
+import ProjectsDialog from "./components/dialogs/ProjectsDialog";
+import { useTheme } from "./contexts/ThemeContext";
+import { useAIGeneration } from "./hooks/useAIGeneration";
+import { useChatActivityStore } from "./hooks/useChatActivityStore";
+import { useChatHistoryStore } from "./hooks/useChatHistoryStore";
 import { useKeyboardRecording } from "./hooks/useKeyboardRecording";
+import { useProjects } from "./hooks/useProjects";
+
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
-import WaveformVisualizer from "./components/WaveformVisualizer";
+import { useWebContainer } from "./hooks/useWebContainer";
+import {
+  calculateDiffCounts,
+  getLanguageFromFileName,
+} from "./lib/editor-utils";
+import { filterOutIgnoredPaths, isIgnoredPath } from "./lib/path-filters";
+import { scratchTemplateFiles } from "./lib/project-templates";
 import type {
   AgentActivity,
-  ChatMessage,
-  CommandsActivity,
   File,
   FileEditActivity,
   FileUpdate,
   FolderTreeItem,
   SuggestedCommand,
 } from "./types";
-import {
-  calculateDiffCounts,
-  extractMentionedFiles,
-  getLanguageFromFileName,
-} from "./lib/editor-utils";
+import type { ChatActivityMessage } from "./hooks/useChatActivityStore";
 // Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
-import {
-  appendMessages,
-  getMessagesSince,
-  markFileDeleted,
-  truncateMessagesAfter,
-} from "./lib/projects-db";
+import { markFileDeleted, truncateMessagesAfter } from "./lib/projects-db";
 
 // moved to ./lib/editor-utils
 
@@ -144,7 +146,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   ]);
   const [folderTree, setFolderTree] = useState<FolderTreeItem[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
-    new Set(),
+    new Set()
   );
   const [discoveredDirectories, setDiscoveredDirectories] = useState<
     Set<string>
@@ -190,7 +192,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const getPendingForPath = useCallback(
     (path?: string | null) =>
       path ? pendingFileEdits.find((p) => p.path === path) : undefined,
-    [pendingFileEdits],
+    [pendingFileEdits]
   );
 
   const setPendingForPath = (
@@ -201,7 +203,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       diffBase?: string | null;
       pendingBatchId?: string | null;
       prevExisted?: boolean;
-    },
+    }
   ) => {
     setPendingFileEdits((prev) => {
       const existing = prev.find((p) => p.path === path);
@@ -218,16 +220,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
   // Multi-file pending updates and batch id for grouping LLM updates
   const [pendingFileUpdates, setPendingFileUpdates] = useState<FileUpdate[]>(
-    [],
+    []
   );
   const [pendingFileUpdatesBatchId, setPendingFileUpdatesBatchId] = useState<
     string | null
   >(null);
   // UI: show/hide left file explorer pane
   const [showFileExplorer, setShowFileExplorer] = useState(false);
-  const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
+  const selectedModel = "gpt-oss-120b";
   const [instruction, setInstruction] = useState("");
-  const [response, setResponse] = useState("");
+  const instructionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   // File mention data for instructions textarea
   const [mentionData, setMentionData] = useState<
     Array<{ id: string; name: string }>
@@ -246,39 +250,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [projectGuard, setProjectGuard] = useState<
     "checking" | "valid" | "missing"
   >("checking");
+  const [isAIGenerating, setIsAIGenerating] = useState(false);
 
-  // Helper function to show pending summary
-  const showPendingSummary = useCallback(() => {
-    if (pendingSummary) {
-      const summaryMessage: ChatMessage = {
-        id: `summary-${Date.now()}`,
-        type: "assistant",
-        content: pendingSummary,
-        timestamp: new Date(),
-        assistantType: "summary",
-      };
-      setChatHistory((prev) => [...prev, summaryMessage]);
-      setPendingSummary(null);
-    }
-  }, [pendingSummary]);
   const [commandStatuses, setCommandStatuses] = useState<
     ("pending" | "running" | "done" | "error")[]
   >([]);
   const [queuedSingleCommandIndex, setQueuedSingleCommandIndex] = useState<
     number | null
   >(null);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+
   // Gate chat persistence during project switches to avoid cross-project writes
   const chatPersistProjectGateRef = React.useRef<string | null>(null);
   // Persist chatHistory in IndexedDB messages store
-  const [isLoading, setIsLoading] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmState>(null);
   const [errorDialog, setErrorDialog] = useState<ErrorState>(null);
 
   const openConfirm = (
     title: string,
     description: string,
-    onConfirm: () => void,
+    onConfirm: () => void
   ) => {
     let handled = false;
     const once = () => {
@@ -293,22 +283,91 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setConfirmDialog({ open: true, title, description, onConfirm: once });
   };
 
+  const displayPath = useCallback(
+    (path?: string | null) =>
+      path && path.startsWith("/") ? path.slice(1) : path || "",
+    []
+  );
+
   // Update mention data when files change (use full paths for uniqueness and display)
   useEffect(() => {
     const uniquePaths = new Set<string>();
     for (const f of files) uniquePaths.add(f.path);
     const data = Array.from(uniquePaths).map((path) => ({
       id: path,
-      name: path,
+      name: displayPath(path),
     }));
     setMentionData(data);
-  }, [files]);
+  }, [files, displayPath]);
 
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
   const [activeSidebarTab, setActiveSidebarTab] = useState<
     "assistant" | "preview"
   >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<List>(null);
+  const listOuterRef = useRef<HTMLDivElement>(null);
+  const sizeMapRef = useRef<Record<number, number>>({});
+  const itemObserverRef = useRef<Map<number, ResizeObserver>>(new Map());
+
+  const getRowSize = useCallback((index: number) => {
+    return sizeMapRef.current[index] ?? 120;
+  }, []);
+  const setItemRef = useCallback(
+    (index: number) => (el: HTMLDivElement | null) => {
+      if (el) {
+        const h = Math.ceil(el.getBoundingClientRect().height);
+        if (sizeMapRef.current[index] !== h) {
+          sizeMapRef.current[index] = h;
+          listRef.current?.resetAfterIndex(index, false);
+        }
+        if (!itemObserverRef.current.has(index)) {
+          const ro = new ResizeObserver(() => {
+            const next = Math.ceil(el.getBoundingClientRect().height);
+            if (sizeMapRef.current[index] !== next) {
+              sizeMapRef.current[index] = next;
+              listRef.current?.resetAfterIndex(index, false);
+            }
+          });
+          ro.observe(el);
+          itemObserverRef.current.set(index, ro);
+        }
+      } else {
+        const ro = itemObserverRef.current.get(index);
+        if (ro) {
+          ro.disconnect();
+          itemObserverRef.current.delete(index);
+        }
+      }
+    },
+    []
+  );
+  const [containerHeight, setContainerHeight] = useState<number>(0);
+  const [isChatAtBottom, setIsChatAtBottom] = useState(true);
+  useEffect(() => {
+    const el = chatContainerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      setContainerHeight(el.clientHeight);
+    });
+    ro.observe(el);
+    setContainerHeight(el.clientHeight);
+    return () => ro.disconnect();
+  }, []);
+  const updateIsChatAtBottom = useCallback(() => {
+    const el = listOuterRef.current;
+    if (!el) return;
+    const threshold = 24;
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setIsChatAtBottom(remaining <= threshold);
+  }, []);
+  const handleListScroll = useCallback(
+    ({ scrollUpdateWasRequested }: { scrollUpdateWasRequested: boolean }) => {
+      if (scrollUpdateWasRequested) return;
+      updateIsChatAtBottom();
+    },
+    [updateIsChatAtBottom]
+  );
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
@@ -337,6 +396,57 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     replaceFileSystemWith,
   } = useWebContainer();
 
+  // AI generation integration
+  const { generate: aiGenerate } = useAIGeneration();
+  const {
+    addMessage: addChatHistoryMessage,
+    setMessages: setChatHistoryMessages,
+  } = useChatHistoryStore();
+  const {
+    messages: activityMessages,
+    addMessage: addActivityMessage,
+    clearMessages: clearActivityMessages,
+    loadFromDatabase: loadActivityFromDatabase,
+    saveToDatabase: saveActivityToDatabase,
+  } = useChatActivityStore();
+
+  // Helper function to show pending summary
+  const showPendingSummary = useCallback(() => {
+    if (pendingSummary) {
+      const summaryMessage = {
+        id: `summary-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        type: "assistant" as const,
+        content: pendingSummary,
+        timestamp: new Date(),
+        assistantType: "summary" as const,
+        activityType: "summary" as const,
+      };
+      addActivityMessage(summaryMessage);
+      setPendingSummary(null);
+    }
+  }, [pendingSummary, addActivityMessage]);
+
+  // Log activity store messages on change (throttled for performance)
+  useEffect(() => {
+    console.log(
+      "Activity store messages changed:",
+      activityMessages.length,
+      "messages"
+    );
+  }, [activityMessages.length]);
+
+  // Memoize expensive message filtering computation
+  const filteredMessages = useMemo(() => {
+    return activityMessages.filter(
+      (message) => message.activityType !== "tool_result"
+    );
+  }, [activityMessages]);
+
+  const messagesSignature = useMemo(
+    () => filteredMessages.map((m) => m.id).join("|"),
+    [filteredMessages]
+  );
+
   // Project routing & state
   const {
     projectId,
@@ -354,7 +464,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   // Utility function to build folder tree from files and discovered directories
   const buildFolderTree = (
     fileList: File[],
-    directories: Set<string>,
+    directories: Set<string>
   ): FolderTreeItem[] => {
     const tree: FolderTreeItem[] = [];
     const pathMap = new Map<string, FolderTreeItem>();
@@ -438,12 +548,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setFolderTree(tree);
     try {
       window.dispatchEvent(
-        new CustomEvent("app:folder-tree", { detail: { items: tree } }),
+        new CustomEvent("app:folder-tree", { detail: { items: tree } })
       );
       const active = files.find((f) => f.isActive);
       if (active) {
         window.dispatchEvent(
-          new CustomEvent("app:active-file", { detail: { path: active.path } }),
+          new CustomEvent("app:active-file", { detail: { path: active.path } })
         );
       }
     } catch {
@@ -522,7 +632,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const createNewFolder = async () => {
     const folderPath = prompt(
-      "Enter folder path (e.g., 'src' or 'src/components'):",
+      "Enter folder path (e.g., 'src' or 'src/components'):"
     );
     if (!folderPath) return;
     const normalizedPath = folderPath.startsWith("/")
@@ -555,19 +665,44 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   // Auto-scroll to bottom when chat history changes or when loading
+  const lastMessageContent = useMemo(() => {
+    const last = filteredMessages[filteredMessages.length - 1];
+    if (!last) return "";
+    return typeof last.content === "string"
+      ? last.content
+      : JSON.stringify(last.content);
+  }, [filteredMessages]);
   useEffect(() => {
-    if (chatContainerRef.current) {
-      chatContainerRef.current.scrollTop =
-        chatContainerRef.current.scrollHeight;
+    if (filteredMessages.length > 0 && isChatAtBottom) {
+      listRef.current?.scrollToItem(filteredMessages.length - 1, "end");
     }
-  }, [chatHistory, isLoading, response]);
+  }, [filteredMessages.length, lastMessageContent, isChatAtBottom]);
+
+  useEffect(() => {
+    updateIsChatAtBottom();
+  }, [filteredMessages.length, lastMessageContent, updateIsChatAtBottom]);
+
+  useEffect(() => {
+    if (!isAIGenerating || filteredMessages.length === 0) return;
+    const id = requestAnimationFrame(() => {
+      listRef.current?.scrollToItem(filteredMessages.length - 1, "end");
+    });
+    return () => cancelAnimationFrame(id);
+  }, [isAIGenerating, filteredMessages.length, lastMessageContent]);
+
+  useEffect(() => {
+    sizeMapRef.current = {};
+    itemObserverRef.current.forEach((ro) => ro.disconnect());
+    itemObserverRef.current.clear();
+    listRef.current?.resetAfterIndex(0, true);
+  }, [messagesSignature]);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
-    if (hasUsedInstructions && instructionRef.current && !isLoading) {
+    if (hasUsedInstructions && instructionRef.current && !isAIGenerating) {
       instructionRef.current.focus();
     }
-  }, [hasUsedInstructions, isLoading]);
+  }, [hasUsedInstructions, isAIGenerating]);
 
   // Add keyboard shortcut to toggle terminal (Ctrl+` or Cmd+`)
   useEffect(() => {
@@ -778,7 +913,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               // Directory might already exist, ignore error
               console.debug(
                 `Directory ${dirPath} might already exist:`,
-                createErr,
+                createErr
               );
             }
           }
@@ -787,7 +922,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
         console.log(
           "📝 Synced to WebContainer:",
-          filesToSync.map((f) => f.path),
+          filesToSync.map((f) => f.path)
         );
       }
     } catch (syncErr) {
@@ -820,7 +955,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     dirPath: string = "/",
     files: File[],
     existingFiles: File[],
-    directories: Set<string>,
+    directories: Set<string>
   ): Promise<File[]> => {
     try {
       const entries = await listDirectory(dirPath);
@@ -870,18 +1005,18 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 err.message.includes("no such file")
               ) {
                 console.debug(
-                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`,
+                  `File ${fullPath} was listed but couldn't be read (likely deleted or temporary file)`
                 );
                 continue;
               }
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err.message,
+                err.message
               );
             } else {
               console.warn(
                 `Could not read file ${fullPath} from WebContainer:`,
-                err,
+                err
               );
             }
             // Try to preserve existing file if it exists
@@ -898,7 +1033,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             fullPath,
             files,
             existingFiles,
-            directories,
+            directories
           );
         }
       }
@@ -917,13 +1052,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const timeSinceUserInteraction = Date.now() - userInteractionRef.current;
     if (timeSinceUserInteraction < 2000) {
       console.debug(
-        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`,
+        `⏭️ Skipping WebContainer->local sync - user active (${timeSinceUserInteraction}ms ago)`
       );
       return;
     }
 
     console.log(
-      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`,
+      `🔄 Syncing WebContainer->local, user last active: ${timeSinceUserInteraction}ms ago`
     );
     syncingFromWebContainer.current = true;
     try {
@@ -939,7 +1074,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         "/",
         newFiles,
         currentFiles,
-        newDirectories,
+        newDirectories
       );
 
       // Update discovered directories
@@ -951,7 +1086,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (!hasActiveFile && newFiles.length > 0 && currentActiveFilePath) {
         // Try to restore previously active file if it still exists
         const previousActive = newFiles.find(
-          (f) => f.path === currentActiveFilePath,
+          (f) => f.path === currentActiveFilePath
         );
         if (previousActive) {
           previousActive.isActive = true;
@@ -994,7 +1129,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         currentFiles.some((existingFile) => {
           // Check if any existing file was deleted
           return !newFiles.some(
-            (newFile) => newFile.path === existingFile.path,
+            (newFile) => newFile.path === existingFile.path
           );
         });
 
@@ -1019,7 +1154,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             Date.now() - userInteractionRef.current;
           if (timeSinceUserInteraction < 1000) {
             const fileToRestore = newFiles.find(
-              (f) => f.path === activeBeforeSync,
+              (f) => f.path === activeBeforeSync
             );
             if (fileToRestore) {
               newFiles.forEach((f) => (f.isActive = f === fileToRestore));
@@ -1080,7 +1215,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             });
             if (toDelete.length > 0) {
               await Promise.all(
-                toDelete.map((df) => deleteFileInProject(projectId, df.path)),
+                toDelete.map((df) => deleteFileInProject(projectId, df.path))
               ).catch(() => undefined);
             }
           }
@@ -1145,7 +1280,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     if (!serverUrl) return;
     const iframe = document.querySelector(
-      'iframe[title="Server Preview"]',
+      'iframe[title="Server Preview"]'
     ) as HTMLIFrameElement | null;
     if (iframe) {
       iframe.src = iframe.src;
@@ -1192,7 +1327,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const rec = await getProjectById(projectId);
       if (!cancelled) {
         setActiveProjectMeta(
-          rec ? { name: rec.name, description: rec.description } : null,
+          rec ? { name: rec.name, description: rec.description } : null
         );
       }
     })();
@@ -1215,7 +1350,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setPendingFileEdits([]);
         setPendingFileUpdates([]);
         setSuggestedCommands([]);
-        setResponse("");
+
         clearTerminalOutput();
 
         // Load project files from DB
@@ -1234,7 +1369,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const filesToWrite = filterOutIgnoredPaths(
           dbFiles
             .filter((f) => !isIgnoredPath(f.path))
-            .map((f) => ({ path: f.path, content: f.content })),
+            .map((f) => ({ path: f.path, content: f.content }))
         );
         // Avoid writing any file whose path is a parent of other files (e.g., '/src' vs '/src/App.tsx').
         // Additionally, coerce any folder marker files like '/src' (with empty content) into directories.
@@ -1299,66 +1434,84 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, webcontainer, isReady, projectGuard]);
 
-  // Load chat messages from IndexedDB on mount and whenever project changes
+  // Load chat messages from stores on mount and whenever project changes
   useEffect(() => {
     (async () => {
       try {
         if (!projectId) {
-          setChatHistory([]);
+          // Clear activity messages for new project
           setSuggestedCommands([]);
           setCanShowCommands(false);
           chatPersistProjectGateRef.current = null;
           return;
         }
         // Reset chat-related state before loading the new project's messages
-        setChatHistory([]);
+        // Clear activity messages for new project
         setSuggestedCommands([]);
         setCanShowCommands(false);
         // Temporarily disable persistence while loading
         chatPersistProjectGateRef.current = null;
-        const msgs = await getMessagesSince(projectId, null);
-        const normalized = msgs.map((m) => {
-          if (m.assistantType === "activity" && Array.isArray(m.activities)) {
-            return {
-              ...m,
-              activities: m.activities.map((a) =>
-                a.type === "commands"
-                  ? {
-                      ...a,
-                      data: {
-                        ...(a.data as CommandsActivity),
-                        status: "rejected",
-                      },
-                    }
-                  : a,
-              ),
-            };
-          }
-          return m;
-        });
-        setChatHistory(normalized);
+
+        // Load messages from database into stores
+        await loadActivityFromDatabase(projectId);
+
         // Re-enable persistence for this project after messages are loaded
         chatPersistProjectGateRef.current = projectId;
       } catch (error) {
         console.error("Failed to load chat messages:", error);
       }
     })();
-  }, [projectId]);
+  }, [projectId, loadActivityFromDatabase]);
 
-  // Persist chat messages when they change
+  // Persist chat messages when they change (only when length changes to avoid excessive persistence)
   useEffect(() => {
-    (async () => {
+    if (activityMessages.length === 0) return;
+
+    const timeoutId = setTimeout(async () => {
       if (!projectId) return;
       // Skip persisting if we're in the middle of a project switch or gate is not set
       if (chatPersistProjectGateRef.current !== projectId) return;
-      if (chatHistory.length === 0) return;
       try {
-        await appendMessages(projectId, [chatHistory[chatHistory.length - 1]]);
+        // Save activity messages to database using store method
+        await saveActivityToDatabase(projectId);
       } catch (e) {
         console.error("Failed to persist chat message:", e);
       }
-    })();
-  }, [chatHistory, projectId]);
+    }, 100); // Debounce by 100ms to avoid excessive saves
+
+    return () => clearTimeout(timeoutId);
+  }, [
+    projectId,
+    activityMessages,
+    saveActivityToDatabase,
+  ]);
+
+  // Keep chat history store in sync with activity messages for model context
+  useEffect(() => {
+    const historyMessages = activityMessages
+      .filter((message) => {
+        if (message.type === "user") return true;
+        if (message.type !== "assistant") return false;
+        if (message.assistantType === "error") return true;
+        if (
+          message.assistantType === "summary" ||
+          message.activityType === "summary"
+        )
+          return true;
+        if (message.activityType === "message") return true;
+        return false;
+      })
+      .map((message) => ({
+        id: message.id,
+        type: message.type,
+        content:
+          typeof message.content === "string"
+            ? message.content
+            : JSON.stringify(message.content),
+        timestamp: message.timestamp,
+      }));
+    setChatHistoryMessages(historyMessages);
+  }, [activityMessages, setChatHistoryMessages]);
 
   // Save sidebar width to localStorage
   useEffect(() => {
@@ -1369,7 +1522,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   useEffect(() => {
     localStorage.setItem(
       "baby-cursor-left-sidebar-width",
-      leftSidebarWidth.toString(),
+      leftSidebarWidth.toString()
     );
   }, [leftSidebarWidth]);
 
@@ -1384,9 +1537,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           if (!projectId) return;
 
           // Get all messages to find which ones are after the rollback point
-          const allMessages = await getMessagesSince(projectId, null);
+          // Use the activity store messages since they're already loaded
+          const allMessages = activityMessages;
           const rollbackIndex = allMessages.findIndex(
-            (m) => m.id === messageId,
+            (m) => m.id === messageId
           );
 
           if (rollbackIndex === -1) {
@@ -1402,7 +1556,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           // The user message might be the rollback message itself (if user clicked rollback on their own message)
           // or it might be the previous message (if user clicked rollback on an assistant response)
-          let userMessageToRestore: ChatMessage | undefined;
+          let userMessageToRestore: ChatActivityMessage | undefined;
 
           if (rollbackMessage?.type === "user") {
             // User clicked rollback on their own message
@@ -1419,7 +1573,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Rollback Debug - Messages to remove:",
-            messagesToRemove.length,
+            messagesToRemove.length
           );
           console.log(
             "🔄 Rollback Debug - Messages to remove:",
@@ -1427,7 +1581,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               id: m.id,
               type: m.assistantType,
               activities: m.activities?.length || 0,
-            })),
+            }))
           );
 
           // Find all file activities that will be removed and need to be reverted
@@ -1463,9 +1617,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     "🔄 Found file edit activity to revert (any status):",
                     filePath,
                     "status:",
-                    activity.data?.status,
+                    activity.data?.status
                   );
-                  filePathsToRevert.add(filePath);
+                  filePathsToRevert.add(filePath as string);
                 }
               }
             }
@@ -1477,7 +1631,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             files.map((f) => ({
               path: f.path,
               hasLastAccepted: f.lastAcceptedContent !== undefined,
-            })),
+            }))
           );
 
           // Also check for any pending file edits that belong to batches being rolled back
@@ -1490,13 +1644,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 (msg) =>
                   msg.assistantType === "activity" &&
                   msg.activities?.some((a) =>
-                    a.id.includes(pending.pendingBatchId || ""),
-                  ),
+                    a.id.includes(pending.pendingBatchId || "")
+                  )
               );
               if (batchBelongsToRemovedMessage) {
                 console.log(
                   "🔄 Found pending file in removed batch:",
-                  pending.path,
+                  pending.path
                 );
                 currentPendingPaths.add(pending.path);
               }
@@ -1516,7 +1670,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               file.content !== file.lastAcceptedContent
             ) {
               console.log(
-                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`,
+                `🔄 Found modified file that differs from lastAcceptedContent: ${file.path}`
               );
               filePathsToRevert.add(file.path);
             }
@@ -1524,14 +1678,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Total files to revert:",
-            Array.from(filePathsToRevert),
+            Array.from(filePathsToRevert)
           );
 
           // For each file that needs to be reverted, restore to lastAcceptedContent or diffBase
           for (const filePath of filePathsToRevert) {
             const currentFile = files.find((f) => f.path === filePath);
             const pendingEntry = pendingFileEdits.find(
-              (p) => p.path === filePath,
+              (p) => p.path === filePath
             );
 
             console.log(`🔄 Processing file ${filePath}:`, {
@@ -1560,7 +1714,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 // File was newly created, mark for deletion
                 revertContent = "";
                 console.log(
-                  `🔄 Marking ${filePath} for deletion (newly created)`,
+                  `🔄 Marking ${filePath} for deletion (newly created)`
                 );
               }
 
@@ -1573,7 +1727,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               ) {
                 fileContentsToRevert.set(filePath, pendingEntry.diffBase);
                 console.log(
-                  `🔄 Reverting pending-only ${filePath} to diffBase`,
+                  `🔄 Reverting pending-only ${filePath} to diffBase`
                 );
               } else {
                 // New file being created, mark for deletion
@@ -1590,8 +1744,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 path,
                 contentLength: content.length,
                 isDelete: content === "",
-              }),
-            ),
+              })
+            )
           );
 
           // Find the user message that triggered this response (should be the first message in messagesToRemove)
@@ -1602,7 +1756,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               type: m.type,
               content: m.content?.substring(0, 50) + "...",
               assistantType: m.assistantType,
-            })),
+            }))
           );
 
           console.log(
@@ -1613,14 +1767,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   content:
                     userMessageToRestore.content?.substring(0, 100) + "...",
                 }
-              : "None found",
+              : "None found"
           );
 
           // Find the message before the user message to use as truncation point
           let truncateAfterMessageId: string | null = null;
           if (userMessageToRestore) {
             const userMessageIndex = allMessages.findIndex(
-              (m) => m.id === userMessageToRestore.id,
+              (m) => m.id === userMessageToRestore.id
             );
             if (userMessageIndex > 0) {
               // Use the message before the user message as truncation point
@@ -1631,21 +1785,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           console.log(
             "🔄 Truncating after message ID:",
-            truncateAfterMessageId,
+            truncateAfterMessageId
           );
 
-          // Truncate messages (this will remove the user message and all responses after it)
+          // Truncate messages in the database
           await truncateMessagesAfter(projectId, truncateAfterMessageId);
 
-          // Reload chat history
-          const msgs = await getMessagesSince(projectId, null);
-          setChatHistory(msgs);
+          // Reload messages from database into stores after rollback
+          await loadActivityFromDatabase(projectId);
 
           // Restore the user message to the instruction input if found
           if (userMessageToRestore && userMessageToRestore.content) {
             console.log(
               "🔄 Restoring user message to instruction input:",
-              userMessageToRestore.content,
+              userMessageToRestore.content
             );
             setInstruction(userMessageToRestore.content);
           } else {
@@ -1657,7 +1810,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           setPendingFileUpdates([]);
           setPendingFileUpdatesBatchId(null);
           setPendingSummary(null);
-          setResponse("");
+
           setSuggestedCommands([]);
           setCommandStatuses([]);
           setCanShowCommands(false);
@@ -1687,7 +1840,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     fileContentsToRevert.has(f.path) &&
                     fileContentsToRevert.get(f.path) === ""
                   );
-                }),
+                })
             );
 
             // Update WebContainer and database
@@ -1708,7 +1861,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 } else {
                   // Restore the file content
                   console.log(
-                    `🔄 Restoring file: ${filePath} (${content.length} chars)`,
+                    `🔄 Restoring file: ${filePath} (${content.length} chars)`
                   );
                   if (webcontainer && isReady) {
                     await writeFile(filePath, content);
@@ -1730,7 +1883,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         } catch (e) {
           console.error("Failed to rollback messages:", e);
         }
-      },
+      }
     );
   };
 
@@ -1740,21 +1893,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!suggestedCommands.length) return;
     if (!webcontainer || !isReady) return; // defer via effect
 
-    // Update commands activity status to accepted in chat history
-    setChatHistory((prev) =>
-      prev.map((msg) =>
-        msg.assistantType === "activity" && msg.activities
-          ? {
-              ...msg,
-              activities: msg.activities.map((a) =>
-                a.type === "commands"
-                  ? { ...a, data: { ...a.data, status: "accepted" } }
-                  : a,
-              ),
-            }
-          : msg,
-      ),
-    );
+    // TODO: Update commands activity status to accepted in activity store
+    // For now, skip updating activity status
 
     try {
       setIsExecutingCommands(true);
@@ -1767,14 +1907,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         onStepStart: (i, cmd) => {
           console.log(`Running command ${i + 1}/${commands.length}:`, cmd);
           setCommandStatuses((prev) =>
-            prev.map((s, idx) => (idx === i ? "running" : s)),
+            prev.map((s, idx) => (idx === i ? "running" : s))
           );
         },
         onStepComplete: (i, _cmd, exitCode) => {
           setCommandStatuses((prev) =>
             prev.map((s, idx) =>
-              idx === i ? (exitCode === 0 ? "done" : "error") : s,
-            ),
+              idx === i ? (exitCode === 0 ? "done" : "error") : s
+            )
           );
         },
         onChunk: (data) => {
@@ -1829,23 +1969,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         setShowTerminal(true);
         // mark as running
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "running" : s)),
+          prev.map((s, idx) => (idx === index ? "running" : s))
         );
         const cmd = suggestedCommands[index].command;
         const code = await runCommandAndWait(cmd);
         setCommandStatuses((prev) =>
           prev.map((s, idx) =>
-            idx === index ? (code === 0 ? "done" : "error") : s,
-          ),
+            idx === index ? (code === 0 ? "done" : "error") : s
+          )
         );
       } catch (e) {
         setCommandStatuses((prev) =>
-          prev.map((s, idx) => (idx === index ? "error" : s)),
+          prev.map((s, idx) => (idx === index ? "error" : s))
         );
         console.error("Failed to run command:", e);
       }
     },
-    [suggestedCommands, webcontainer, isReady, runCommandAndWait],
+    [suggestedCommands, webcontainer, isReady, runCommandAndWait]
   );
 
   useEffect(() => {
@@ -1886,8 +2026,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         });
         setFiles((prev) =>
           prev.map((f) =>
-            f.id === activeFile.id ? { ...f, content: code } : f,
-          ),
+            f.id === activeFile.id ? { ...f, content: code } : f
+          )
         );
         // Immediately persist the single-file generation to disk and DB
         (async () => {
@@ -1914,7 +2054,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           } catch (e) {
             console.error(
               "Failed to persist generated single-file content:",
-              e,
+              e
             );
           }
         })();
@@ -1926,15 +2066,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setCanShowCommands(false);
       setResponseType("explanation");
       if (explanation) {
-        const summaryMessage: ChatMessage = {
-          id: `summary-${Date.now()}`,
-          type: "assistant",
+        const summaryMessage = {
+          id: `summary-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          type: "assistant" as const,
           content: explanation,
           timestamp: new Date(),
-          assistantType: "summary",
+          assistantType: "summary" as const,
+          activityType: "summary" as const,
         };
-        setChatHistory((prev) => [...prev, summaryMessage]);
-        if (projectId) await appendMessages(projectId, [summaryMessage]);
+        addActivityMessage(summaryMessage);
       }
     }
 
@@ -1998,7 +2138,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         // keep lastAcceptedContent as-is (previous accepted state)
                         timestamp: new Date(),
                       }
-                    : f,
+                    : f
                 );
               }
 
@@ -2020,7 +2160,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             console.error(
               "Failed to write LLM file update to disk:",
               fu.path,
-              e,
+              e
             );
           }
         })();
@@ -2048,21 +2188,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       });
 
       if (fileActivities.length > 0) {
-        const activityMessage: ChatMessage = {
-          id: `activity-${Date.now()}`,
-          type: "assistant",
-          content: "",
-          timestamp: new Date(),
-          assistantType: "activity",
-          activities: fileActivities,
-        };
-        setChatHistory((prev) => [...prev, activityMessage]);
-        if (projectId) await appendMessages(projectId, [activityMessage]);
+        // TODO: Convert file activities to individual activity messages
+        // For now, skip adding file activities to activity store
       }
     }
 
     setSuggestedCommands(
-      type === "generation" || type === "execution" ? commands || [] : [],
+      type === "generation" || type === "execution" ? commands || [] : []
     );
     if ((type === "generation" || type === "execution") && explanation) {
       setPendingSummary(explanation);
@@ -2072,26 +2204,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       commands &&
       commands.length > 0
     ) {
-      const commandsActivity: AgentActivity = {
-        id: `commands-${Date.now()}`,
-        type: "commands",
-        timestamp: new Date(),
-        data: {
-          type: "commands",
-          commands,
-          status: "pending",
-        } as CommandsActivity,
-      };
-      const commandsMessage: ChatMessage = {
-        id: `commands-${Date.now()}`,
-        type: "assistant",
-        content: "",
-        timestamp: new Date(),
-        assistantType: "activity",
-        activities: [commandsActivity],
-      };
-      setChatHistory((prev) => [...prev, commandsMessage]);
-      if (projectId) await appendMessages(projectId, [commandsMessage]);
+      // TODO: Convert commands to activity store format
+      // For now, skip adding commands to activity store
     }
     setCanShowCommands(type === "generation");
   };
@@ -2100,45 +2214,36 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
 
-    // Default-skip any pending commands when a new instruction is submitted
-    setChatHistory((prev) =>
-      prev.map((msg) =>
-        msg.assistantType === "activity" && msg.activities
-          ? {
-              ...msg,
-              activities: msg.activities.map((a) =>
-                a.type === "commands" && a.data?.status === "pending"
-                  ? { ...a, data: { ...a.data, status: "rejected" } }
-                  : a,
-              ),
-            }
-          : msg,
-      ),
-    );
+    // TODO: Default-skip any pending commands in activity store
+    // For now, skip command rejection logic
     setSuggestedCommands([]);
     setCommandStatuses([]);
     setCanShowCommands(false);
     setQueuedSingleCommandIndex(null);
     setIsExecutingCommands(false);
 
-    // Get source code (can be empty for new code generation)
-    const sourceCodeToSend =
-      getPendingForPath(activeFile?.path)?.pendingCode ??
-      activeFile?.content ??
-      "";
-
     // No checkpoints; messages are persisted incrementally
 
-    // Add user message to chat history
-    const userMessage: ChatMessage = {
-      id: Date.now().toString(),
-      type: "user",
+    // Add user message to activity store
+    const userMessage = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      type: "user" as const,
       content: currentInstruction,
       timestamp: new Date(),
     };
 
-    setChatHistory((prev) => [...prev, userMessage]);
-    if (projectId) await appendMessages(projectId, [userMessage]);
+    addActivityMessage(userMessage);
+    setIsAIGenerating(true);
+
+    // Add user message to the AI hook's chat history store for context
+    const hookUserMessage = {
+      id: userMessage.id, // Use the same ID as the activity message
+      type: "user" as const,
+      content: currentInstruction,
+      timestamp: userMessage.timestamp, // Use the same timestamp
+    };
+    addChatHistoryMessage(hookUserMessage);
+
     setInstruction("");
     // Reset the Mention component to clear its internal state
     setMentionResetKey((prev) => prev + 1);
@@ -2146,93 +2251,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (instructionRef.current) {
       instructionRef.current.value = "";
     }
-    setIsLoading(true);
-    setResponse("");
     // Don't reset responseType or pendingCode to preserve editor state
     setHasUsedInstructions(true);
 
     try {
-      const mentionedFiles = extractMentionedFiles(currentInstruction, files);
-      const currentDirectoryFiles = files.map((f) => ({
-        path: f.path,
-        name: f.name,
-      }));
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sourceCode: sourceCodeToSend,
-          instruction: currentInstruction,
-          model: selectedModel,
-          chatHistory: chatHistory.slice(-10), // Send last 10 messages for context
-          fileName: activeFile?.name,
-          filePath: activeFile?.path,
-
-          additionalFiles: mentionedFiles.map((f) => ({
-            path: f.path,
-            name: f.name,
-            content: f.content,
-          })),
-          currentDirectoryFiles,
-        }),
+      // Use the AI generation hook instead of fetch
+      const result = await aiGenerate({
+        model: selectedModel,
       });
 
-      if (!res.ok) {
-        let errorData;
-        try {
-          errorData = await res.json();
-        } catch (jsonError) {
-          console.error("Failed to parse error response as JSON:", jsonError);
-          console.error("Response status:", res.status);
-          console.error("Response statusText:", res.statusText);
-          errorData = { error: `HTTP ${res.status}: ${res.statusText}` };
-        }
-        console.error("Generation API error:", errorData);
-
-        // Create error message and add to chat
-        const errorMessage: ChatMessage = {
-          id: `error-${Date.now()}`,
-          type: "assistant",
-          content: errorData.error || "Failed to generate response",
-          timestamp: new Date(),
-          assistantType: "error",
-          error: {
-            message: errorData.error || "Failed to generate response",
-            details: errorData.details,
-            rawContent: errorData.rawContent,
-            retryData: {
-              sourceCode: sourceCodeToSend,
-              instruction: currentInstruction,
-              model: selectedModel,
-              chatHistory: chatHistory.slice(-10),
-              fileName: activeFile?.name,
-              filePath: activeFile?.path,
-              additionalFiles: mentionedFiles.map((f) => ({
-                path: f.path,
-                name: f.name,
-                content: f.content,
-              })),
-              currentDirectoryFiles,
-            },
-          },
-        };
-        setChatHistory((prev) => [...prev, errorMessage]);
-        if (projectId) await appendMessages(projectId, [errorMessage]);
-        setIsLoading(false);
-        return;
-      }
-
-      const result = await res.json();
-      setIsLoading(false);
       await handleGenerationSuccess(result);
     } catch (error) {
       console.error("Error:", error);
 
       // Create error message and add to chat
-      const errorMessage: ChatMessage = {
-        id: `error-${Date.now()}`,
+      const errorMessage: ChatActivityMessage = {
+        id: `error-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         type: "assistant",
         content:
           error instanceof Error ? error.message : "Unknown error occurred",
@@ -2244,10 +2278,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           details: "An unexpected error occurred during generation",
         },
       };
-      setChatHistory((prev) => [...prev, errorMessage]);
-      if (projectId) await appendMessages(projectId, [errorMessage]);
+      addActivityMessage(errorMessage);
     } finally {
-      setIsLoading(false);
+      setIsAIGenerating(false);
     }
   };
 
@@ -2317,7 +2350,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         f.content,
                       timestamp: new Date(),
                     }
-                  : f,
+                  : f
               );
             }
             const name = path.split("/").pop() || "untitled";
@@ -2343,21 +2376,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
       }
 
-      // Update activity status to completed in chat history
-      setChatHistory((prev) =>
-        prev.map((msg) =>
-          msg.assistantType === "activity" && msg.activities
-            ? {
-                ...msg,
-                activities: msg.activities.map((a) =>
-                  a.type === "file_edit"
-                    ? { ...a, data: { ...a.data, status: "completed" } }
-                    : a,
-                ),
-              }
-            : msg,
-        ),
-      );
+      // TODO: Update activity status to completed in activity store
+      // For now, skip updating activity status
 
       // Clear pending file updates and batch id
       setPendingFileUpdates([]);
@@ -2379,8 +2399,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         prev.map((f) =>
           f.id === activeFile.id
             ? { ...f, lastAcceptedContent: accepted, content: accepted }
-            : f,
-        ),
+            : f
+        )
       );
       // Persist to disk/DB too (mirror behavior of batch accept)
       (async () => {
@@ -2423,29 +2443,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         currentActive.content;
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === currentActive.id ? { ...f, content: target } : f,
-        ),
+          f.id === currentActive.id ? { ...f, content: target } : f
+        )
       );
       clearPendingForPath(activeFile?.path);
     }
 
     // Handle multi-file revert
     if (pendingFileUpdatesBatchId) {
-      // Reject the whole batch: update activity status to rejected
-      setChatHistory((prev) =>
-        prev.map((msg) =>
-          msg.assistantType === "activity" && msg.activities
-            ? {
-                ...msg,
-                activities: msg.activities.map((a) =>
-                  a.type === "file_edit"
-                    ? { ...a, data: { ...a.data, status: "rejected" } }
-                    : a,
-                ),
-              }
-            : msg,
-        ),
-      );
+      // TODO: Reject the whole batch in activity store
+      // For now, skip updating activity status
       // Collect all paths belonging to the batch (from pendingFileUpdates and pendingFileEdits)
       const batchId = pendingFileUpdatesBatchId;
       const paths = new Set<string>();
@@ -2484,8 +2491,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           prev.map((f) =>
             f.path === path
               ? { ...f, content: restoreContent, timestamp: new Date() }
-              : f,
-          ),
+              : f
+          )
         );
 
         clearPendingForPath(path);
@@ -2494,21 +2501,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       setPendingFileUpdates([]);
       setPendingFileUpdatesBatchId(null);
     } else if (pendingFileUpdates.length > 0) {
-      // Backwards compatible: if there's no batch id, just clear the collection
-      setChatHistory((prev) =>
-        prev.map((msg) =>
-          msg.assistantType === "activity" && msg.activities
-            ? {
-                ...msg,
-                activities: msg.activities.map((a) =>
-                  a.type === "file_edit"
-                    ? { ...a, data: { ...a.data, status: "rejected" } }
-                    : a,
-                ),
-              }
-            : msg,
-        ),
-      );
+      // TODO: Backwards compatible rejection in activity store
+      // For now, skip updating activity status
       setPendingFileUpdates([]);
     }
 
@@ -2521,15 +2515,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (pending && pending.pendingCode && activeFile) {
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f,
-        ),
+          f.id === activeFile.id ? { ...f, content: pending.pendingCode! } : f
+        )
       );
     }
     // Clear per-file pending edits and pending file updates
     setPendingFileEdits([]);
     setPendingFileUpdates([]);
     setPendingSummary(null);
-    setResponse("");
+
     setResponseType("explanation");
     setSuggestedCommands([]);
     setCommandStatuses([]);
@@ -2542,10 +2536,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         // Disable persistence gate while we clear and update UI to avoid races
         chatPersistProjectGateRef.current = null;
         await truncateMessagesAfter(projectId, null);
-        // Clear in-memory chat history so UI reflects the new chat immediately
-        setChatHistory([]);
-        setSuggestedCommands([]);
-        setCanShowCommands(false);
+        // Clear in-memory chat state for the new chat
+        clearActivityMessages();
+        setChatHistoryMessages([]);
         // Re-enable persistence gate for this project
         chatPersistProjectGateRef.current = projectId;
       }
@@ -2570,8 +2563,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 lastAcceptedContent: pending.pendingInlineCode!,
                 content: pending.pendingInlineCode!,
               }
-            : f,
-        ),
+            : f
+        )
       );
       // Clear inline pending for this file
       setPendingForPath(activeFile!.path, { pendingInlineCode: null });
@@ -2585,7 +2578,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const handleInlineEdit = async (
     selectedText: string,
-    instruction: string,
+    instruction: string
   ): Promise<string | null> => {
     // Validate inputs
     if (!instruction.trim()) {
@@ -2597,54 +2590,39 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const sourceCodeToSend = activeFile?.content || "";
 
     try {
-      const mentionedFiles = extractMentionedFiles(instruction, files);
-      const currentDirectoryFiles = files.map((f) => ({
-        path: f.path,
-        name: f.name,
-      }));
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          sourceCode: sourceCodeToSend,
-          selectedText: selectedText,
-          instruction: instruction,
-          isInlineEdit: true,
-          model: selectedModel,
-          chatHistory: [], // Don't include chat history for inline edits
-          fileName: activeFile?.name,
-          filePath: activeFile?.path,
+      // Create a contextual message for inline edit
+      const contextualInstruction = `Please perform an inline edit on the file "${activeFile?.name}" at path "${activeFile?.path}".
 
-          additionalFiles: mentionedFiles.map((f) => ({
-            path: f.path,
-            name: f.name,
-            content: f.content,
-          })),
-          currentDirectoryFiles,
-        }),
+Selected text to modify:
+\`\`\`
+${selectedText}
+\`\`\`
+
+Instruction: ${instruction}
+
+Current file content:
+\`\`\`
+${sourceCodeToSend}
+\`\`\`
+
+Please modify only the selected text according to the instruction and return the updated code for the entire file.`;
+
+      // Add the inline edit instruction to activity store
+      const inlineEditMessage = {
+        id: `inline-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        type: "user" as const,
+        content: contextualInstruction,
+        timestamp: new Date(),
+      };
+      addActivityMessage(inlineEditMessage);
+      addChatHistoryMessage(inlineEditMessage);
+
+      // Use the AI generation hook
+      const result = await aiGenerate({
+        model: selectedModel,
       });
 
-      if (!res.ok) {
-        const errorData = await res.json();
-        console.error("Inline edit API error:", errorData);
-
-        // For inline edits, we don't add to chat history since they're not part of the conversation
-        // Just log and return null to fail silently
-        return null;
-      }
-
-      const result = await res.json();
-      const {
-        type,
-        code,
-        files: filesUpdates,
-      } = result as {
-        type: "generation" | "explanation" | "execution" | "unsupported";
-        code: string | null;
-        files: FileUpdate[] | null;
-      };
+      const { type, code, files: filesUpdates } = result;
 
       if (type === "generation" && code) {
         // store inline pending code for the active file
@@ -2681,13 +2659,13 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 prev.map((f) =>
                   f.path === normPath
                     ? { ...f, content: code, timestamp: new Date() }
-                    : f,
-                ),
+                    : f
+                )
               );
             } catch (e) {
               console.error(
                 "Failed to persist inline single-file generation:",
-                e,
+                e
               );
             }
           })();
@@ -2748,7 +2726,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           content: fu.content ?? "",
                           timestamp: new Date(),
                         }
-                      : f,
+                      : f
                   );
                 }
                 const name = normPath.split("/").pop() || "untitled";
@@ -2769,7 +2747,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               console.error(
                 "Failed to write inline LLM file update to disk:",
                 fu.path,
-                e,
+                e
               );
             }
           })();
@@ -2800,16 +2778,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         });
 
         if (fileActivities.length > 0) {
-          const activityMessage: ChatMessage = {
-            id: `activity-${Date.now()}`,
-            type: "assistant",
-            content: "",
-            timestamp: new Date(),
-            assistantType: "activity",
-            activities: fileActivities,
-          };
-          setChatHistory((prev) => [...prev, activityMessage]);
-          if (projectId) await appendMessages(projectId, [activityMessage]);
+          // TODO: Convert file activities to individual activity messages
+          // For now, skip adding file activities to activity store
         }
       }
       return null;
@@ -2846,7 +2816,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       instructionRef.current.focus();
       instructionRef.current.setSelectionRange(
         newInstruction.length,
-        newInstruction.length,
+        newInstruction.length
       );
     }
   };
@@ -2866,7 +2836,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     keyboardShortcut,
   } = useKeyboardRecording({
     onTranscriptionComplete: handleTranscriptionComplete,
-    disabled: isLoading,
+    disabled: isAIGenerating,
   });
 
   // Combined recording states
@@ -2898,8 +2868,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (webcontainer && isReady) {
         await runCommandAndWait(
           `bash -lc "printf %s ${JSON.stringify(
-            defaultContent,
-          )} > ${JSON.stringify(fullPath)}"`,
+            defaultContent
+          )} > ${JSON.stringify(fullPath)}"`
         );
       }
       if (projectId) {
@@ -2932,7 +2902,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const deleteFile = async (filePathOrId: string) => {
     console.log("deleteFile", filePathOrId);
     const willDelete = files.some(
-      (f) => f.id === filePathOrId || f.path === filePathOrId,
+      (f) => f.id === filePathOrId || f.path === filePathOrId
     );
     const remaining = willDelete ? files.length - 1 : files.length;
     if (remaining < 1) {
@@ -2942,12 +2912,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     console.log("files", files);
     const fileToDelete = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId,
+      (f) => f.id === filePathOrId || f.path === filePathOrId
     );
     console.log("fileToDelete", fileToDelete);
     if (!fileToDelete) return;
     openConfirm(
-      `Delete ${fileToDelete.path}?`,
+      `Delete ${displayPath(fileToDelete.path)}?`,
       "This action cannot be undone.",
       async () => {
         try {
@@ -2964,7 +2934,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           }
           setFiles((prev) => {
             const filtered = prev.filter(
-              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path,
+              (f) => f.id !== fileToDelete.id && f.path !== fileToDelete.path
             );
             if (fileToDelete.isActive && filtered.length > 0) {
               filtered[0].isActive = true;
@@ -2975,17 +2945,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           console.error("Failed to delete file:", err);
           toast.error("Failed to delete file from filesystem");
         }
-      },
+      }
     );
   };
 
   const deleteFolder = async (folderPath: string) => {
     const filesInFolder = files.filter(
-      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath,
+      (f) => f.path.startsWith(folderPath + "/") || f.path === folderPath
     );
 
     if (filesInFolder.length === 0) {
-      openConfirm(`Delete empty folder ${folderPath}?`, "", async () => {
+      openConfirm(
+        `Delete empty folder ${displayPath(folderPath)}?`,
+        "",
+        async () => {
         try {
           if (webcontainer && isReady) {
             await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
@@ -2999,9 +2972,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 files
                   .filter(
                     (f) =>
-                      f.path.startsWith(folderPrefix) || f.path === folderPath,
+                      f.path.startsWith(folderPrefix) || f.path === folderPath
                   )
-                  .map((f) => deleteFileInProject(projectId, f.path)),
+                  .map((f) => deleteFileInProject(projectId, f.path))
               );
             } catch (err) {
               console.error("Failed to delete files in folder:", err);
@@ -3020,7 +2993,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       });
     } else {
       openConfirm(
-        `Delete folder ${folderPath}?`,
+        `Delete folder ${displayPath(folderPath)}?`,
         `This will delete ${filesInFolder.length} file(s) inside.`,
         async () => {
           try {
@@ -3031,15 +3004,15 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               try {
                 await Promise.all(
                   filesInFolder.map((f) =>
-                    deleteFileInProject(projectId, f.path),
-                  ),
+                    deleteFileInProject(projectId, f.path)
+                  )
                 );
               } catch {}
             }
             setFiles((prev) => {
               const filtered = prev.filter(
                 (f) =>
-                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath,
+                  !f.path.startsWith(folderPath + "/") && f.path !== folderPath
               );
               const deletedActiveFile = filesInFolder.some((f) => f.isActive);
               if (deletedActiveFile && filtered.length > 0) {
@@ -3056,7 +3029,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             console.error("Failed to delete folder:", err);
             toast.error("Failed to delete folder");
           }
-        },
+        }
       );
     }
   };
@@ -3073,7 +3046,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     // Log for debugging
     console.log(
       "🛡️ User interaction timestamp set:",
-      userInteractionRef.current,
+      userInteractionRef.current
     );
 
     // Clear previous timeout
@@ -3087,7 +3060,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         // Only update if selection actually changed to prevent unnecessary re-renders
         const currentActiveFile = prev.find((f) => f.isActive);
         const targetFile = prev.find(
-          (f) => f.id === filePathOrId || f.path === filePathOrId,
+          (f) => f.id === filePathOrId || f.path === filePathOrId
         );
 
         if (currentActiveFile === targetFile) {
@@ -3113,7 +3086,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   const renameFile = (filePathOrId: string) => {
     const file = files.find(
-      (f) => f.id === filePathOrId || f.path === filePathOrId,
+      (f) => f.id === filePathOrId || f.path === filePathOrId
     );
     if (!file) return;
 
@@ -3125,21 +3098,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       prev.map((f) =>
         f.id === filePathOrId || f.path === filePathOrId
           ? { ...f, name: newName, language }
-          : f,
-      ),
+          : f
+      )
     );
   };
-
-  const handleFileClick = useCallback(
-    (filePath: string) => {
-      console.log("🎯 Opening file from activity pill:", filePath);
-      const file = files.find((f) => f.path === filePath);
-      if (file) {
-        selectFile(file.id);
-      }
-    },
-    [files, selectFile],
-  );
 
   // moved to ./lib/editor-utils
 
@@ -3151,7 +3113,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     // Update local state immediately for responsive UI
     const updatedFiles = files.map((f) =>
-      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f,
+      f.id === activeFile.id ? { ...f, content, timestamp: new Date() } : f
     );
     setFiles(updatedFiles);
 
@@ -3252,14 +3214,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           />
           {/* File Explorer Header */}
           <div
-            className="flex-shrink-0 p-3 border-b flex items-center justify-between"
+            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between"
             style={{
               backgroundColor: "var(--sidebar-header-bg)",
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
             <div
-              className="text-sm font-medium"
+              className="text-[13px] font-medium"
               style={{ color: "var(--sidebar-text)" }}
             >
               Files
@@ -3267,7 +3229,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             <div className="flex items-center gap-1">
               <button
                 onClick={() => createNewFile()}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
                 title="New File"
                 style={{ color: "var(--sidebar-text)" }}
               >
@@ -3275,7 +3237,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </button>
               <button
                 onClick={createNewFolder}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
                 title="New Folder"
                 style={{ color: "var(--sidebar-text)" }}
               >
@@ -3283,7 +3245,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </button>
               <button
                 onClick={() => setShowFileExplorer(false)}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
                 title="Hide Explorer"
                 style={{ color: "var(--sidebar-text)" }}
               >
@@ -3326,25 +3288,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         >
           {/* Editor Header */}
           <div
-            className="flex-shrink-0 p-2 border-b flex items-center justify-between"
+            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between"
             style={{
               backgroundColor: "var(--sidebar-header-bg)",
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
-            <div className="flex items-start gap-4 min-w-0">
+            <div className="flex items-start gap-3 min-w-0">
               {/* File and project meta */}
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <div
-                    className="text-sm font-semibold truncate"
+                    className="text-[13px] font-semibold truncate"
                     style={{ color: "var(--sidebar-text)" }}
                   >
                     {activeFile?.name || "No file selected"}
                   </div>
                   {files.length > 1 && (
                     <span
-                      className="px-2 py-0.5 rounded-full text-xs"
+                      className="px-2 py-0.5 rounded-md text-[11px]"
                       style={{
                         backgroundColor: "var(--sidebar-pill-bg)",
                         color: "var(--sidebar-pill-text)",
@@ -3367,14 +3329,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 {activeProjectMeta && (
                   <div className="flex items-center gap-2 mt-0.5 min-w-0">
                     <div
-                      className="text-xs font-medium truncate"
+                      className="text-[11px] font-medium truncate"
                       style={{ color: "var(--sidebar-text)" }}
                     >
                       {activeProjectMeta.name}
                     </div>
                     {activeProjectMeta.description && (
                       <div
-                        className="text-xs opacity-70 truncate"
+                        className="text-[11px] opacity-70 truncate"
                         style={{ color: "var(--sidebar-text)" }}
                       >
                         {activeProjectMeta.description}
@@ -3385,7 +3347,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <a
                 href="https://github.com/amalshaji/baby-cursor"
                 target="_blank"
@@ -3395,10 +3357,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="flex items-center gap-2"
+                  className="flex items-center gap-1.5"
                 >
                   <Github className="h-4 w-4" />
-                  <span className="text-xs font-medium text-gray-700 dark:text-gray-200">
+                  <span className="text-[11px] font-medium text-gray-700 dark:text-gray-200">
                     amalshaji/baby-cursor
                   </span>
                 </Button>
@@ -3416,31 +3378,31 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   )}
                 </div>
                 <span
-                  className="text-xs cursor-help"
+                  className="text-[11px] cursor-help"
                   style={{ color: "var(--sidebar-text-secondary)" }}
                   title={
                     error
                       ? `Error: ${error}`
                       : isReady
-                        ? "WebContainer runtime is ready"
-                        : "Initializing WebContainer runtime..."
+                      ? "WebContainer runtime is ready"
+                      : "Initializing WebContainer runtime..."
                   }
                 >
                   {isReady
                     ? "Runtime Ready"
                     : error
-                      ? "Runtime Error"
-                      : "Starting Runtime..."}
+                    ? "Runtime Error"
+                    : "Starting Runtime..."}
                 </span>
               </div>
 
               {/* Terminal toggle - always visible */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <Button
                   onClick={() => {
                     console.log(
                       "Terminal button clicked, current state:",
-                      showTerminal,
+                      showTerminal
                     );
                     setShowTerminal(!showTerminal);
                   }}
@@ -3450,7 +3412,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   className="flex items-center gap-1"
                 >
                   <TerminalIcon className="size-4" />
-                  <span className="text-xs">Terminal</span>
+                  <span className="text-[11px]">Terminal</span>
                   <span className="text-[10px] text-gray-400">(Ctrl+`)</span>
                 </Button>
               </div>
@@ -3544,7 +3506,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         />
         {/* Header with controls */}
         <div
-          className="flex-shrink-0 p-3 border-b flex items-center justify-between sidebar-header"
+          className="flex-shrink-0 p-1.5 border-b flex items-center justify-between sidebar-header"
           style={{
             backgroundColor: "var(--sidebar-header-bg)",
             borderBottomColor: "var(--sidebar-border)",
@@ -3552,23 +3514,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         >
           <div>
             <div
-              className="text-sm font-medium"
+              className="text-[13px] font-medium"
               style={{ color: "var(--sidebar-text)" }}
             >
               Baby Cursor
             </div>
             <div
-              className="text-xs opacity-70"
+              className="text-[11px] opacity-70"
               style={{ color: "var(--sidebar-text)" }}
             >
               JS • TS • HTML Editor
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <ThemeSwitcher />
             <Button
               onClick={() => setProjectsDialogOpen(true)}
-              className="text-xs"
+              className="text-[11px]"
               size="sm"
               variant="outline"
             >
@@ -3576,7 +3538,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             </Button>
             <Button
               onClick={handleNewChat}
-              className="text-xs"
+              className="text-[11px]"
               size="sm"
               variant="default"
             >
@@ -3594,7 +3556,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             <Button
               onClick={() => setActiveSidebarTab("assistant")}
               variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none ${
+              className={`flex-1 justify-center border-b-2 rounded-none text-xs ${
                 activeSidebarTab === "assistant"
                   ? "border-blue-500"
                   : "border-transparent"
@@ -3613,7 +3575,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
               onClick={() => setActiveSidebarTab("preview")}
               disabled={!serverUrl}
               variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`flex-1 justify-center border-b-2 rounded-none text-xs disabled:opacity-50 disabled:cursor-not-allowed ${
                 activeSidebarTab === "preview"
                   ? "border-blue-500"
                   : "border-transparent"
@@ -3627,10 +3589,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         </div>
 
         {/* Chat limit warning - only show when at limit and no header buttons */}
-        {chatHistory.length >= 10 && activeSidebarTab === "assistant" && (
+        {activityMessages.length >= 50 && activeSidebarTab === "assistant" && (
           <div className="flex-shrink-0 p-3 bg-orange-50 dark:bg-[#1a1a1a] border-b border-orange-600/50">
             <div className="text-orange-600 dark:text-orange-400 text-xs">
-              Chat limit reached - consider starting a new chat for better
+              Activity limit reached - consider starting a new chat for better
               performance
             </div>
           </div>
@@ -3639,9 +3601,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         {/* Baby Cursor Tab Content */}
         {activeSidebarTab === "assistant" && (
           <React.Fragment>
-            {/* Chat History */}
-            <div ref={chatContainerRef} className="flex-1 p-4 overflow-y-auto">
-              {chatHistory.length === 0 ? (
+            {/* Activity Messages as Chat History */}
+            <div ref={chatContainerRef} className="flex-1 p-3 overflow-auto">
+              {activityMessages.length === 0 ? (
                 <div
                   className="text-sm"
                   style={{ color: "var(--sidebar-text-secondary)" }}
@@ -3651,381 +3613,356 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {chatHistory.map((message, idx) => {
-                    const prev = chatHistory[idx - 1];
-                    const showHeader =
-                      message.type === "user" || !prev || prev.type === "user";
-                    const contentForRender = message.content;
-                    return (
-                      <div key={message.id} className="flex flex-col">
-                        {message.type === "user" ? (
-                          <div className="mb-2">
-                            <div className="flex items-center gap-2 mb-2">
-                              <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                              <span
-                                className="text-xs font-medium"
-                                style={{ color: "var(--sidebar-text)" }}
-                              >
-                                You
-                              </span>
-                              <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                                {message.timestamp.toLocaleTimeString()}
-                              </span>
-                            </div>
-                            <div className="relative">
-                              <div
-                                className="rounded-lg border p-3"
-                                style={{
-                                  backgroundColor: "var(--sidebar-message-bg)",
-                                  borderColor: "var(--sidebar-border)",
-                                }}
-                              >
-                                <div className="flex items-center gap-2">
-                                  <div
-                                    className="text-sm flex-1"
+                  <List
+                    ref={listRef}
+                    outerRef={listOuterRef}
+                    height={containerHeight || 0}
+                    width={"100%"}
+                    itemCount={filteredMessages.length}
+                    itemKey={(index, data) => data[index]?.id ?? index}
+                    itemSize={getRowSize}
+                    estimatedItemSize={120}
+                    overscanCount={5}
+                    onScroll={handleListScroll}
+                    itemData={filteredMessages}
+                  >
+                    {({
+                      index,
+                      style,
+                      data,
+                    }: {
+                      index: number;
+                      style: React.CSSProperties;
+                      data: Array<(typeof filteredMessages)[number]>;
+                    }) => {
+                      const message = data[index];
+                      const prev = data[index - 1];
+                      const showHeader =
+                        message.type === "user" ||
+                        !prev ||
+                        prev.type === "user";
+                      const messageContent =
+                        typeof message.content === "string"
+                          ? message.content
+                          : JSON.stringify(message.content);
+                      const contentForRender = messageContent;
+                      return (
+                        <div style={style}>
+                          <div
+                            ref={setItemRef(index)}
+                            className="flex flex-col py-1.5"
+                            key={message.id}
+                          >
+                            {message.type === "user" ? (
+                              <div className="mb-2">
+                                <div className="flex items-center gap-2 mb-2">
+                                  <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
+                                  <span
+                                    className="text-xs font-medium"
                                     style={{ color: "var(--sidebar-text)" }}
                                   >
-                                    {message.content}
-                                  </div>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        onClick={() =>
-                                          rollbackToMessage(message.id)
-                                        }
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-6 px-2"
-                                      >
-                                        <Undo2 className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      Restore to here
-                                    </TooltipContent>
-                                  </Tooltip>
+                                    You
+                                  </span>
+                                  <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                                    {message.timestamp.toLocaleTimeString()}
+                                  </span>
                                 </div>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="mb-2">
-                            {showHeader ? (
-                              <div className="flex items-center gap-2 mb-2">
-                                <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                                <span
-                                  className="text-xs font-medium"
-                                  style={{ color: "var(--sidebar-text)" }}
-                                >
-                                  Baby Cursor
-                                </span>
-                                <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                                  {message.timestamp.toLocaleTimeString()}
-                                </span>
-                              </div>
-                            ) : null}
-
-                            {/* Render based on assistant message type */}
-                            {message.assistantType === "activity" &&
-                            message.activities ? (
-                              <div className="space-y-3">
-                                {message.activities.map((activity) => (
+                                <div className="relative">
                                   <div
-                                    key={activity.id}
-                                    className="flex flex-col gap-2"
-                                  >
-                                    {activity.type !== "commands" && (
-                                      <ActivityPill
-                                        activity={activity}
-                                        onFileClick={handleFileClick}
-                                      />
-                                    )}
-
-                                    {/* Show commands interface if this is a commands activity */}
-                                    {activity.type === "commands" && (
-                                      <div
-                                        className="p-3 border rounded-md"
-                                        style={{
-                                          backgroundColor:
-                                            "var(--sidebar-message-bg)",
-                                          borderColor: "var(--sidebar-border)",
-                                        }}
-                                      >
-                                        <div
-                                          className="flex items-center gap-2 mb-3 pb-2"
-                                          style={{
-                                            borderColor:
-                                              "var(--sidebar-border)",
-                                          }}
-                                        >
-                                          <Badge
-                                            variant="outline"
-                                            className="gap-1.5"
-                                          >
-                                            <Zap className="h-3 w-3" />
-                                            <span>Commands</span>
-                                          </Badge>
-                                        </div>
-                                        <div className="space-y-2 mb-3">
-                                          {activity.data.commands.map(
-                                            (
-                                              cmd: SuggestedCommand,
-                                              cmdIdx: number,
-                                            ) => (
-                                              <div
-                                                key={cmdIdx}
-                                                className="text-xs font-mono p-2 rounded"
-                                                style={{
-                                                  backgroundColor:
-                                                    theme === "dark"
-                                                      ? "#252526"
-                                                      : "#f8f9fa",
-                                                  color: "var(--sidebar-text)",
-                                                }}
-                                              >
-                                                {cmd.command}
-                                              </div>
-                                            ),
-                                          )}
-                                        </div>
-                                        <div className="flex gap-2">
-                                          <Button
-                                            onClick={() => {
-                                              if (!isReady) {
-                                                setShouldRunCommandsWhenReady(
-                                                  true,
-                                                );
-                                                setShowTerminal(true);
-                                                // Show summary immediately when queueing commands
-                                                showPendingSummary();
-                                              } else {
-                                                void runSuggestedCommands();
-                                                // Summary will be shown after commands complete in runSuggestedCommands
-                                              }
-                                            }}
-                                            disabled={
-                                              isExecutingCommands ||
-                                              activity.data.status !== "pending"
-                                            }
-                                            size="sm"
-                                            className="text-xs h-6 px-2"
-                                          >
-                                            {isExecutingCommands
-                                              ? "Running…"
-                                              : isReady
-                                                ? "Accept & Run"
-                                                : "Accept & Queue"}
-                                          </Button>
-                                          <Button
-                                            onClick={() => {
-                                              // Update the activity status in the chat history
-                                              setChatHistory((prev) =>
-                                                prev.map((msg) =>
-                                                  msg.id === message.id &&
-                                                  msg.activities
-                                                    ? {
-                                                        ...msg,
-                                                        activities:
-                                                          msg.activities.map(
-                                                            (a) =>
-                                                              a.id ===
-                                                              activity.id
-                                                                ? {
-                                                                    ...a,
-                                                                    data: {
-                                                                      ...a.data,
-                                                                      status:
-                                                                        "rejected",
-                                                                    },
-                                                                  }
-                                                                : a,
-                                                          ),
-                                                      }
-                                                    : msg,
-                                                ),
-                                              );
-                                              // Don't clear commands on skip - they remain available
-                                              // Show pending summary after commands are skipped
-                                              showPendingSummary();
-                                            }}
-                                            disabled={
-                                              activity.data.status !== "pending"
-                                            }
-                                            variant="outline"
-                                            size="sm"
-                                            className="text-xs h-6 px-2"
-                                          >
-                                            Skip
-                                          </Button>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div
-                                className="rounded-lg border p-3"
-                                style={{
-                                  backgroundColor: "var(--sidebar-message-bg)",
-                                  borderColor: "var(--sidebar-border)",
-                                }}
-                              >
-                                {message.assistantType === "summary" && (
-                                  <div
-                                    className="flex items-center gap-2 mb-3 pb-2 border-b"
+                                    className="rounded-md border p-3"
                                     style={{
+                                      backgroundColor:
+                                        "var(--sidebar-message-bg)",
                                       borderColor: "var(--sidebar-border)",
                                     }}
                                   >
+                                    <div className="flex items-center gap-2">
+                                      <div
+                                        className="text-sm flex-1"
+                                        style={{ color: "var(--sidebar-text)" }}
+                                      >
+                                        {messageContent}
+                                      </div>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Button
+                                            onClick={() =>
+                                              rollbackToMessage(message.id)
+                                            }
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-6 px-2"
+                                          >
+                                            <Undo2 className="h-3.5 w-3.5" />
+                                          </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          Restore to here
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ) : (
+                              <div>
+                                {showHeader ? (
+                                  <div className="flex items-center gap-2 mb-3">
+                                    <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                                     <span
-                                      className="text-sm font-medium"
+                                      className="text-xs font-medium"
                                       style={{ color: "var(--sidebar-text)" }}
                                     >
-                                      Summarizing the changes
+                                      Baby Cursor
+                                    </span>
+                                    <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                                      {message.timestamp.toLocaleTimeString()}
                                     </span>
                                   </div>
-                                )}
-                                {message.assistantType === "error" ? (
-                                  <div className="space-y-3">
-                                    <div className="flex items-center justify-between">
-                                      <span className="text-sm text-red-600 dark:text-red-400">
-                                        Generation failed. Please try again.
-                                      </span>
-                                      <Button
-                                        onClick={async () => {
-                                          if (message.error?.retryData) {
-                                            setIsLoading(true);
-                                            try {
-                                              const res = await fetch(
-                                                "/api/generate",
-                                                {
-                                                  method: "POST",
-                                                  headers: {
-                                                    "Content-Type":
-                                                      "application/json",
-                                                  },
-                                                  body: JSON.stringify(
-                                                    message.error.retryData,
-                                                  ),
-                                                },
-                                              );
+                                ) : null}
 
-                                              if (!res.ok) {
-                                                let errorResponse;
-                                                try {
-                                                  errorResponse =
-                                                    await res.json();
-                                                } catch (jsonError) {
-                                                  console.error(
-                                                    "Failed to parse retry error response as JSON:",
-                                                    jsonError,
-                                                  );
-                                                  console.error(
-                                                    "Retry response status:",
-                                                    res.status,
-                                                  );
-                                                  console.error(
-                                                    "Retry response statusText:",
-                                                    res.statusText,
-                                                  );
-                                                  errorResponse = {
-                                                    error: `HTTP ${res.status}: ${res.statusText}`,
-                                                  };
-                                                }
-                                                console.error(
-                                                  "Retry error response:",
-                                                  errorResponse,
-                                                );
-                                                throw new Error(
-                                                  errorResponse.error ||
-                                                    `HTTP ${res.status}: ${res.statusText}`,
-                                                );
-                                              }
+                                {/* Render activities in conversational style */}
+                                {message.assistantType === "activity" ? (
+                                  // Simple conversational layout for activities
+                                  <div className="mb-1">
+                                    {message.activityType === "reasoning" ? (
+                                      // Reasoning with markdown
+                                      <div className="flex gap-1 items-baseline">
+                                        <Brain className="h-3 w-3 flex-shrink-0" />
+                                        <div className="italic text-[10px]">
+                                          <MarkdownRenderer
+                                            content={messageContent}
+                                          />
+                                        </div>
+                                      </div>
+                                    ) : message.activityType === "message" ? (
+                                      // Reasoning with markdown
+                                      <div className="text-sm leading-relaxed">
+                                        <MarkdownRenderer
+                                          content={messageContent}
+                                        />
+                                      </div>
+                                    ) : message.activityType === "tool_call" ? (
+                                      // Tool call with appropriate icon and formatted parameters
+                                      <div className="text-xs text-gray-500 dark:text-gray-500 italic">
+                                        <div className="flex items-center gap-1.5 mb-1">
+                                          {(() => {
+                                            const toolName =
+                                              message.activityData?.toolName;
+                                            const isDone =
+                                              message.activityData?.isDone !==
+                                              false;
 
-                                              const result = await res.json();
-
-                                              // Remove the error message from chat
-                                              setChatHistory((prev) =>
-                                                prev.filter(
-                                                  (msg) =>
-                                                    msg.id !== message.id,
-                                                ),
+                                            // Show loader if not done
+                                            if (!isDone) {
+                                              return (
+                                                <LoaderCircle className="h-3 w-3 animate-spin" />
                                               );
-
-                                              // Handle successful retry using the same logic as main flow
-                                              await handleGenerationSuccess(
-                                                result,
-                                              );
-                                            } catch (retryError) {
-                                              console.error(
-                                                "Retry failed:",
-                                                retryError,
-                                              );
-                                              // Update the existing error message instead of adding a new one
-                                              setChatHistory((prev) =>
-                                                prev.map((msg) =>
-                                                  msg.id === message.id
-                                                    ? {
-                                                        ...msg,
-                                                        content: `Retry failed: ${retryError instanceof Error ? retryError.message : "Unknown error"}`,
-                                                      }
-                                                    : msg,
-                                                ),
-                                              );
-                                            } finally {
-                                              setIsLoading(false);
                                             }
+
+                                            // Show appropriate tool icon when done
+                                            switch (toolName) {
+                                              case "listFiles":
+                                                return (
+                                                  <Folder className="h-3 w-3" />
+                                                );
+                                              case "readFile":
+                                                return (
+                                                  <FileText className="h-3 w-3" />
+                                                );
+                                              case "writeFile":
+                                                return (
+                                                  <FileEdit className="h-3 w-3" />
+                                                );
+                                              case "deleteFile":
+                                                return (
+                                                  <Trash2 className="h-3 w-3" />
+                                                );
+                                              case "runCommand":
+                                                return (
+                                                  <TerminalIcon className="h-3 w-3" />
+                                                );
+                                              default:
+                                                return (
+                                                  <Play className="h-3 w-3" />
+                                                );
+                                            }
+                                          })()}
+                                          {messageContent}
+                                        </div>
+                                        {(() => {
+                                          const toolName =
+                                            message.activityData?.toolName;
+                                          const input =
+                                            message.activityData?.input;
+
+                                          // Only show additional details for runCommand
+                                          if (
+                                            toolName !== "runCommand" ||
+                                            !input
+                                          )
+                                            return null;
+
+                                          let parsedInput;
+                                          try {
+                                            parsedInput =
+                                              typeof input === "string"
+                                                ? JSON.parse(input)
+                                                : input;
+                                          } catch {
+                                            return null;
                                           }
-                                        }}
-                                        disabled={isLoading}
-                                        size="sm"
-                                        className="h-7 px-3 text-xs"
-                                      >
-                                        {isLoading ? (
-                                          <>
-                                            <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-current mr-1"></div>
-                                            Retrying...
-                                          </>
-                                        ) : (
-                                          <>
-                                            <RotateCcw className="h-3 w-3 mr-1" />
-                                            Retry
-                                          </>
-                                        )}
-                                      </Button>
+
+                                          const command = parsedInput.command;
+                                          return command ? (
+                                            <div className="ml-4 text-[10px] text-gray-400 dark:text-gray-600">
+                                              ⚡ Command:{" "}
+                                              <span className="font-mono bg-gray-100 dark:bg-gray-800 px-1 rounded">
+                                                {command.length > 50
+                                                  ? command.substring(0, 50) +
+                                                    "..."
+                                                  : command}
+                                              </span>
+                                            </div>
+                                          ) : null;
+                                        })()}
+                                      </div>
+                                    ) : message.activityType ===
+                                      "tool_result" ? (
+                                      // Tool result - show content directly
+                                      <div className="text-xs text-gray-500 dark:text-gray-500 italic">
+                                        <div className="flex items-start gap-1.5">
+                                          {(() => {
+                                            const toolName =
+                                              message.activityData?.toolName;
+                                            const success =
+                                              message.activityData?.success !==
+                                              false;
+                                            switch (toolName) {
+                                              case "listFiles":
+                                                return (
+                                                  <Folder
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
+                                                  />
+                                                );
+                                              case "readFile":
+                                                return (
+                                                  <FileText
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
+                                                  />
+                                                );
+                                              case "writeFile":
+                                                return (
+                                                  <FileEdit
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
+                                                  />
+                                                );
+                                              case "deleteFile":
+                                                return (
+                                                  <Trash2
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
+                                                  />
+                                                );
+                                              case "runCommand":
+                                                return (
+                                                  <TerminalIcon
+                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
+                                                  />
+                                                );
+                                              default:
+                                                return (
+                                                  <span
+                                                    className={`mt-0.5 flex-shrink-0 ${
+                                                      success
+                                                        ? "text-green-500"
+                                                        : "text-red-500"
+                                                    }`}
+                                                  >
+                                                    ✅
+                                                  </span>
+                                                );
+                                            }
+                                          })()}
+                                          <div className="flex-1">
+                                            {messageContent}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      // Fallback for other activity types with markdown
+                                      <div className="text-sm">
+                                        <MarkdownRenderer
+                                          content={messageContent}
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : message.assistantType &&
+                                  message.assistantType === "error" ? (
+                                  <div className="p-3 border rounded-lg bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
+                                    <div className="text-red-800 dark:text-red-200 text-sm">
+                                      {messageContent}
                                     </div>
                                   </div>
                                 ) : (
-                                  <MarkdownRenderer
-                                    content={contentForRender}
-                                  />
+                                  <div
+                                    className="rounded-lg border p-3"
+                                    style={{
+                                      backgroundColor:
+                                        "var(--sidebar-message-bg)",
+                                      borderColor: "var(--sidebar-border)",
+                                    }}
+                                  >
+                                    {message.assistantType === "summary" &&
+                                      message.activityType === "summary" && (
+                                      <div
+                                        className="flex items-center gap-2 mb-3 pb-2 border-b"
+                                        style={{
+                                          borderColor: "var(--sidebar-border)",
+                                        }}
+                                      >
+                                        <span
+                                          className="text-sm font-medium"
+                                          style={{
+                                            color: "var(--sidebar-text)",
+                                          }}
+                                        >
+                                          Summarizing the changes
+                                        </span>
+                                      </div>
+                                    )}
+                                    <MarkdownRenderer
+                                      content={contentForRender}
+                                    />
+                                  </div>
                                 )}
                               </div>
                             )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {/* Loading indicator */}
-                  {isLoading && (
-                    <div className="flex flex-col mb-2">
-                      <div className="flex items-center gap-2 mb-2">
-                        <LoaderCircle className="h-4 w-4 animate-spin" />
-                        <span
-                          className="text-xs font-medium"
-                          style={{ color: "var(--sidebar-text)" }}
-                        >
-                          Baby Cursor
-                        </span>
-                        <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
-                          Generating...
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                        </div>
+                      );
+                    }}
+                  </List>
 
                   {/* Suggested Commands - Hidden when using new activity display */}
                   {false && canShowCommands && suggestedCommands.length > 0 && (
@@ -4071,8 +4008,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             {isExecutingCommands
                               ? "Running…"
                               : isReady
-                                ? "Accept & Run"
-                                : "Accept & Queue"}
+                              ? "Accept & Run"
+                              : "Accept & Queue"}
                           </Button>
                         </div>
                       </div>
@@ -4151,11 +4088,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             {/* Batch Accept/Reject UI */}
             {pendingFileUpdatesBatchId && (
               <div className="flex-shrink-0 px-4 pb-4">
-                <div
-                  className="p-4 border rounded-lg"
-                  style={{
-                    backgroundColor: "var(--sidebar-message-bg)",
-                    borderColor: "var(--sidebar-border)",
+                  <div
+                    className="p-3 border rounded-md"
+                    style={{
+                      backgroundColor: "var(--sidebar-message-bg)",
+                      borderColor: "var(--sidebar-border)",
                   }}
                 >
                   <div className="flex items-center gap-2 mb-3">
@@ -4184,7 +4121,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       // Also add any files from pendingFileEdits with the same batch ID
                       // (in case some files were added later or modified)
                       const batchFiles = pendingFileEdits.filter(
-                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId,
+                        (p) => p.pendingBatchId === pendingFileUpdatesBatchId
                       );
                       batchFiles.forEach((f) => allBatchFiles.add(f.path));
 
@@ -4192,10 +4129,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
                       return (
                         <>
-                          <div
-                            className="text-sm mb-2"
-                            style={{ color: "var(--sidebar-text)" }}
-                          >
+                      <div
+                        className="text-[13px] mb-2"
+                        style={{ color: "var(--sidebar-text)" }}
+                      >
                             {filesArray.length} file
                             {filesArray.length !== 1 ? "s" : ""} will be
                             modified:
@@ -4204,7 +4141,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                             {filesArray.map((filePath, idx) => (
                               <div
                                 key={idx}
-                                className="text-xs px-2 py-1 rounded border"
+                                className="text-[11px] px-2 py-1 rounded-md border"
                                 style={{
                                   backgroundColor:
                                     theme === "dark" ? "#2a2a2a" : "#f5f5f5",
@@ -4212,7 +4149,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                                   color: "var(--sidebar-text-secondary)",
                                 }}
                               >
-                                {String(filePath)}
+                                {displayPath(String(filePath))}
                               </div>
                             ))}
                           </div>
@@ -4225,7 +4162,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     <Button
                       size="sm"
                       onClick={handleAcceptCode}
-                      className="h-7 px-3 text-sm"
+                      className="h-7 px-3 text-[11px]"
                     >
                       Accept All Changes
                     </Button>
@@ -4233,16 +4170,17 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                       size="sm"
                       variant="destructive"
                       onClick={handleUndoCode}
-                      className="h-7 px-3 text-sm"
+                      className="h-7 px-3 text-[11px]"
                     >
                       Reject All Changes
                     </Button>
                   </div>
                 </div>
               </div>
-            )}{" "}
+            )}
+
             {/* Sample Prompts - Show when no messages */}
-            {chatHistory.length === 0 && (
+            {activityMessages.length === 0 && (
               <div className="flex-shrink-0 px-4 pb-2">
                 <div
                   className="text-xs mb-2"
@@ -4250,12 +4188,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                 >
                   Try these suggestions:
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {samplePrompts.map((prompt, index) => (
                     <button
                       key={index}
                       onClick={() => handleSamplePrompt(prompt)}
-                      className="sidebar-pill px-3 py-1 text-xs rounded-full transition-colors border"
+                      className="sidebar-pill px-3 py-1 text-[11px] rounded-md transition-colors border"
                     >
                       {prompt}
                     </button>
@@ -4265,23 +4203,28 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
             )}
             {/* Instructions Input - Moved to bottom */}
             <div
-              className="flex-shrink-0 p-4 border-t"
+              className="flex-shrink-0 p-3 border-t"
               style={{ borderTopColor: "var(--sidebar-border)" }}
             >
-              <div className="sidebar-input rounded-lg border p-3">
-                <div className="flex items-start gap-3 mb-2">
+              <div className="sidebar-input rounded-md border p-2.5">
+                <div className="flex items-start gap-2 mb-2">
                   <div className="flex-1">
                     <Mention.Root
                       key={mentionResetKey}
                       className="w-full **:data-tag:rounded **:data-tag:bg-blue-200 **:data-tag:py-px **:data-tag:text-blue-950 dark:**:data-tag:bg-blue-800 dark:**:data-tag:text-blue-50"
                       onInputValueChange={(value) => {
-                        setInstruction(value);
+                        if (instructionUpdateTimeout.current) {
+                          clearTimeout(instructionUpdateTimeout.current);
+                        }
+                        instructionUpdateTimeout.current = setTimeout(() => {
+                          setInstruction(value);
+                        }, 120);
                       }}
                     >
                       <Mention.Input
                         placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
-                        disabled={isLoading}
-                        className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
+                        disabled={isAIGenerating}
+                      className="sidebar-textarea w-full h-20 bg-transparent text-sm resize-none border-none outline-none"
                         onKeyDown={handleKeyDown}
                         asChild
                       >
@@ -4405,14 +4348,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                     </div>
                   ) : (
                     /* Normal interface */
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       <Button
                         onClick={() => handleSubmit()}
-                        disabled={!instruction.trim() || isLoading}
+                        disabled={!instruction.trim() || isAIGenerating}
                         size="sm"
                         className="flex-shrink-0"
                       >
-                        {isLoading ? (
+                        {isAIGenerating ? (
                           <>
                             <LoaderCircle className="h-3 w-3 animate-spin mr-1" />
                             Generating...
@@ -4429,7 +4372,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                           }}
                           variant="outline"
                           size="sm"
-                          disabled={isLoading}
+                          disabled={isAIGenerating}
                           className="flex items-center gap-1 text-xs"
                           title={`Click to record or hold ${keyboardShortcut}`}
                         >
@@ -4458,25 +4401,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                         >
                           Model:
                         </span>
-                        <Select
-                          value={selectedModel}
-                          onValueChange={(v) => setSelectedModel(v)}
-                        >
-                          <SelectTrigger
-                            className="h-7 px-2 py-0 text-xs w-[140px] sm:w-[150px] min-w-[110px] max-w-[40%] truncate"
-                            size="sm"
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="gpt-oss-120b">
-                              gpt-oss-120b
-                            </SelectItem>
-                            <SelectItem value="qwen-3-coder-480b">
-                              qwen-3-coder-480b
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
+                        <span className="text-xs text-gray-400">
+                          Auto (gpt-oss-120b)
+                        </span>
                       </div>
                     </div>
                   )}
@@ -4496,7 +4423,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
                   tooltip="Refresh preview"
                   onClick={() => {
                     const iframe = document.querySelector(
-                      'iframe[title="Preview"]',
+                      'iframe[title="Preview"]'
                     ) as HTMLIFrameElement | null;
                     if (iframe) iframe.src = iframe.src;
                   }}

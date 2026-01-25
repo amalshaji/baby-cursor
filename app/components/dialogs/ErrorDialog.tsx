@@ -52,7 +52,7 @@ export default function ErrorDialog({ state, onClose, onFix }: { state: ErrorSta
                         <div>
                             <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">Output:</p>
                             <pre className="text-xs bg-gray-100 dark:bg-gray-800 p-2 rounded max-h-40 overflow-y-auto overflow-x-hidden font-mono whitespace-pre-wrap break-all w-full">
-                                {state.output}
+                                {typeof state.output === 'object' ? JSON.stringify(state.output, null, 2) : String(state.output)}
                             </pre>
                         </div>
                     )}
