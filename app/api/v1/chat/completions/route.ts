@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-export const runtime = "edge";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
@@ -137,11 +138,15 @@ export async function POST(request: NextRequest) {
       headers: responseHeaders,
     });
   } catch (error) {
-    console.error("Cerebras API proxy error:", error);
+    const errorMessage = error instanceof Error ? error.message : "Unknown error";
+    const errorName = error instanceof Error ? error.name : "Error";
+    const errorCause = error instanceof Error && error.cause ? String(error.cause) : undefined;
+    console.error("Cerebras API proxy error:", { name: errorName, message: errorMessage, cause: errorCause });
     return NextResponse.json(
       {
         error: "Internal server error",
-        details: error instanceof Error ? error.message : "Unknown error",
+        details: errorMessage || "Fetch failed - check CEREBRAS_API_KEY is set",
+        name: errorName,
       },
       { status: 500 },
     );
@@ -301,11 +306,15 @@ async function handleRequest(request: NextRequest, method: string) {
       headers: responseHeaders,
     });
   } catch (error) {
-    console.error("Cerebras API proxy error:", error);
+    const errorMessage = error instanceof Error ? error.message : "Unknown error";
+    const errorName = error instanceof Error ? error.name : "Error";
+    const errorCause = error instanceof Error && error.cause ? String(error.cause) : undefined;
+    console.error("Cerebras API proxy error:", { name: errorName, message: errorMessage, cause: errorCause });
     return NextResponse.json(
       {
         error: "Internal server error",
-        details: error instanceof Error ? error.message : "Unknown error",
+        details: errorMessage || "Fetch failed - check CEREBRAS_API_KEY is set",
+        name: errorName,
       },
       { status: 500 },
     );

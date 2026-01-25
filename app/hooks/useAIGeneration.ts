@@ -325,7 +325,7 @@ export function useAIGeneration() {
           const writeFileName = writeFilePath
             ? writeFilePath.split("/").pop() || writeFilePath
             : "file";
-          return `Updating file ${writeFileName}`;
+          return `Editing file ${writeFileName}`;
         case "deleteFile":
           const deleteFilePath = parsedInput?.filePath;
           const deleteFileName = deleteFilePath
@@ -353,7 +353,7 @@ export function useAIGeneration() {
         throw new Error("WebContainer not ready");
       }
 
-      const { model = "llama3.1-8b" } = params;
+      const { model = "gpt-oss-120b" } = params;
 
       // Build messages array
       const messages: Array<{
@@ -470,6 +470,8 @@ export function useAIGeneration() {
         const startTime = Date.now();
         let streamEventCounter = 0;
         const nextTimestamp = () => new Date(startTime + ++streamEventCounter);
+        let didStreamAssistantText = false;
+        let didStreamReasoning = false;
         for await (const part of result.fullStream as unknown as AsyncIterable<unknown>) {
           const timestamp = nextTimestamp();
           const anyPart = part as { [key: string]: unknown };
@@ -575,6 +577,7 @@ export function useAIGeneration() {
               };
               addChatActivityMessage(reasoningMessage);
               assistantMessageId = null;
+              didStreamReasoning = true;
             }
           } else if (type === "reasoning-delta") {
             let rDelta: unknown = "";
@@ -600,6 +603,7 @@ export function useAIGeneration() {
                 },
               });
             }
+            didStreamReasoning = true;
           } else if (type === "reasoning-end") {
             reasoningMessageId = null;
             assistantMessageId = null;
@@ -616,6 +620,7 @@ export function useAIGeneration() {
               activityData: { type: "message", content: "" },
             };
             addChatActivityMessage(assistantMessage);
+            didStreamAssistantText = true;
           } else if (type === "text-delta") {
             let tDelta: unknown = "";
             if (
@@ -642,12 +647,14 @@ export function useAIGeneration() {
                 activityData: { type: "message", content: "" },
               };
               addChatActivityMessage(assistantMessage);
+              didStreamAssistantText = true;
             }
             assistantTextBuffer += String(tDelta);
             updateChatActivityMessage(assistantMessageId, {
               content: assistantTextBuffer,
               activityData: { type: "message", content: assistantTextBuffer },
             });
+            didStreamAssistantText = true;
           }
         }
 
@@ -657,7 +664,7 @@ export function useAIGeneration() {
         ]);
 
         // Add reasoning and final message activities (only if not streamed already)
-        if (!reasoningMessageId && reasoningBuffer.trim().length > 0) {
+        if (!didStreamReasoning && reasoningBuffer.trim().length > 0) {
           const reasoningMessage = {
             id: `${finalResponse.id}-reasoning-${Date.now()}`,
             type: "assistant" as const,
@@ -673,7 +680,7 @@ export function useAIGeneration() {
           addChatActivityMessage(reasoningMessage);
         }
 
-        if (!assistantMessageId && finalText && finalText.trim().length > 0) {
+        if (!didStreamAssistantText && finalText && finalText.trim().length > 0) {
           const assistantMessage = {
             id: `${finalResponse.id}-final`,
             type: "assistant" as const,

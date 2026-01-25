@@ -9,7 +9,10 @@ interface MarkdownRendererProps {
 
 export default function MarkdownRenderer({ content }: MarkdownRendererProps) {
   return (
-    <div className="prose prose-slate prose-sm max-w-none" style={{ color: "var(--sidebar-text)" }}>
+    <div
+      className="prose prose-slate prose-sm max-w-none prose-pre:bg-transparent prose-pre:p-0 prose-code:bg-transparent prose-code:p-0 prose-code:before:content-none prose-code:after:content-none"
+      style={{ color: "var(--sidebar-text)" }}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -61,14 +64,9 @@ export default function MarkdownRenderer({ content }: MarkdownRendererProps) {
               );
             }
             return (
-              <pre
-                className="rounded p-3 mb-3 overflow-x-auto border"
-                style={{ backgroundColor: "var(--sidebar-message-bg)", borderColor: "var(--sidebar-border)" }}
-              >
-                <code className="text-xs font-mono" style={{ color: "var(--sidebar-text)" }}>
-                  {children}
-                </code>
-              </pre>
+              <code className="text-xs font-mono" style={{ color: "var(--sidebar-text)" }}>
+                {children}
+              </code>
             );
           },
           pre: ({ children }) => (

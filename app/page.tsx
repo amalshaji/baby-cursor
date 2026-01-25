@@ -227,7 +227,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   >(null);
   // UI: show/hide left file explorer pane
   const [showFileExplorer, setShowFileExplorer] = useState(false);
-  const [selectedModel, setSelectedModel] = useState("qwen-3-coder-480b");
+  const selectedModel = "gpt-oss-120b";
   const [instruction, setInstruction] = useState("");
   const instructionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -283,16 +283,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setConfirmDialog({ open: true, title, description, onConfirm: once });
   };
 
+  const displayPath = useCallback(
+    (path?: string | null) =>
+      path && path.startsWith("/") ? path.slice(1) : path || "",
+    []
+  );
+
   // Update mention data when files change (use full paths for uniqueness and display)
   useEffect(() => {
     const uniquePaths = new Set<string>();
     for (const f of files) uniquePaths.add(f.path);
     const data = Array.from(uniquePaths).map((path) => ({
       id: path,
-      name: path,
+      name: displayPath(path),
     }));
     setMentionData(data);
-  }, [files]);
+  }, [files, displayPath]);
 
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
   const [activeSidebarTab, setActiveSidebarTab] = useState<
@@ -300,7 +306,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<List>(null);
+  const listOuterRef = useRef<HTMLDivElement>(null);
   const sizeMapRef = useRef<Record<number, number>>({});
+  const itemObserverRef = useRef<Map<number, ResizeObserver>>(new Map());
 
   const getRowSize = useCallback((index: number) => {
     return sizeMapRef.current[index] ?? 120;
@@ -313,11 +321,29 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           sizeMapRef.current[index] = h;
           listRef.current?.resetAfterIndex(index, false);
         }
+        if (!itemObserverRef.current.has(index)) {
+          const ro = new ResizeObserver(() => {
+            const next = Math.ceil(el.getBoundingClientRect().height);
+            if (sizeMapRef.current[index] !== next) {
+              sizeMapRef.current[index] = next;
+              listRef.current?.resetAfterIndex(index, false);
+            }
+          });
+          ro.observe(el);
+          itemObserverRef.current.set(index, ro);
+        }
+      } else {
+        const ro = itemObserverRef.current.get(index);
+        if (ro) {
+          ro.disconnect();
+          itemObserverRef.current.delete(index);
+        }
       }
     },
     []
   );
   const [containerHeight, setContainerHeight] = useState<number>(0);
+  const [isChatAtBottom, setIsChatAtBottom] = useState(true);
   useEffect(() => {
     const el = chatContainerRef.current;
     if (!el) return;
@@ -328,6 +354,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     setContainerHeight(el.clientHeight);
     return () => ro.disconnect();
   }, []);
+  const updateIsChatAtBottom = useCallback(() => {
+    const el = listOuterRef.current;
+    if (!el) return;
+    const threshold = 24;
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setIsChatAtBottom(remaining <= threshold);
+  }, []);
+  const handleListScroll = useCallback(
+    ({ scrollUpdateWasRequested }: { scrollUpdateWasRequested: boolean }) => {
+      if (scrollUpdateWasRequested) return;
+      updateIsChatAtBottom();
+    },
+    [updateIsChatAtBottom]
+  );
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
@@ -360,12 +400,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const { generate: aiGenerate } = useAIGeneration();
   const {
     addMessage: addChatHistoryMessage,
-    loadFromDatabase: loadChatHistoryFromDatabase,
-    saveToDatabase: saveChatHistoryToDatabase,
+    setMessages: setChatHistoryMessages,
   } = useChatHistoryStore();
   const {
     messages: activityMessages,
     addMessage: addActivityMessage,
+    clearMessages: clearActivityMessages,
     loadFromDatabase: loadActivityFromDatabase,
     saveToDatabase: saveActivityToDatabase,
   } = useChatActivityStore();
@@ -379,6 +419,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         content: pendingSummary,
         timestamp: new Date(),
         assistantType: "summary" as const,
+        activityType: "summary" as const,
       };
       addActivityMessage(summaryMessage);
       setPendingSummary(null);
@@ -400,6 +441,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       (message) => message.activityType !== "tool_result"
     );
   }, [activityMessages]);
+
+  const messagesSignature = useMemo(
+    () => filteredMessages.map((m) => m.id).join("|"),
+    [filteredMessages]
+  );
 
   // Project routing & state
   const {
@@ -619,11 +665,37 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   };
 
   // Auto-scroll to bottom when chat history changes or when loading
+  const lastMessageContent = useMemo(() => {
+    const last = filteredMessages[filteredMessages.length - 1];
+    if (!last) return "";
+    return typeof last.content === "string"
+      ? last.content
+      : JSON.stringify(last.content);
+  }, [filteredMessages]);
   useEffect(() => {
-    if (filteredMessages.length > 0) {
+    if (filteredMessages.length > 0 && isChatAtBottom) {
       listRef.current?.scrollToItem(filteredMessages.length - 1, "end");
     }
-  }, [filteredMessages.length]);
+  }, [filteredMessages.length, lastMessageContent, isChatAtBottom]);
+
+  useEffect(() => {
+    updateIsChatAtBottom();
+  }, [filteredMessages.length, lastMessageContent, updateIsChatAtBottom]);
+
+  useEffect(() => {
+    if (!isAIGenerating || filteredMessages.length === 0) return;
+    const id = requestAnimationFrame(() => {
+      listRef.current?.scrollToItem(filteredMessages.length - 1, "end");
+    });
+    return () => cancelAnimationFrame(id);
+  }, [isAIGenerating, filteredMessages.length, lastMessageContent]);
+
+  useEffect(() => {
+    sizeMapRef.current = {};
+    itemObserverRef.current.forEach((ro) => ro.disconnect());
+    itemObserverRef.current.clear();
+    listRef.current?.resetAfterIndex(0, true);
+  }, [messagesSignature]);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
@@ -1382,7 +1454,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
         // Load messages from database into stores
         await loadActivityFromDatabase(projectId);
-        await loadChatHistoryFromDatabase(projectId);
 
         // Re-enable persistence for this project after messages are loaded
         chatPersistProjectGateRef.current = projectId;
@@ -1390,7 +1461,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         console.error("Failed to load chat messages:", error);
       }
     })();
-  }, [projectId, loadActivityFromDatabase, loadChatHistoryFromDatabase]);
+  }, [projectId, loadActivityFromDatabase]);
 
   // Persist chat messages when they change (only when length changes to avoid excessive persistence)
   useEffect(() => {
@@ -1403,8 +1474,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       try {
         // Save activity messages to database using store method
         await saveActivityToDatabase(projectId);
-        // Also save chat history messages to database
-        await saveChatHistoryToDatabase(projectId);
       } catch (e) {
         console.error("Failed to persist chat message:", e);
       }
@@ -1415,8 +1484,34 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     projectId,
     activityMessages,
     saveActivityToDatabase,
-    saveChatHistoryToDatabase,
   ]);
+
+  // Keep chat history store in sync with activity messages for model context
+  useEffect(() => {
+    const historyMessages = activityMessages
+      .filter((message) => {
+        if (message.type === "user") return true;
+        if (message.type !== "assistant") return false;
+        if (message.assistantType === "error") return true;
+        if (
+          message.assistantType === "summary" ||
+          message.activityType === "summary"
+        )
+          return true;
+        if (message.activityType === "message") return true;
+        return false;
+      })
+      .map((message) => ({
+        id: message.id,
+        type: message.type,
+        content:
+          typeof message.content === "string"
+            ? message.content
+            : JSON.stringify(message.content),
+        timestamp: message.timestamp,
+      }));
+    setChatHistoryMessages(historyMessages);
+  }, [activityMessages, setChatHistoryMessages]);
 
   // Save sidebar width to localStorage
   useEffect(() => {
@@ -1698,7 +1793,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
           // Reload messages from database into stores after rollback
           await loadActivityFromDatabase(projectId);
-          await loadChatHistoryFromDatabase(projectId);
 
           // Restore the user message to the instruction input if found
           if (userMessageToRestore && userMessageToRestore.content) {
@@ -1978,6 +2072,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
           content: explanation,
           timestamp: new Date(),
           assistantType: "summary" as const,
+          activityType: "summary" as const,
         };
         addActivityMessage(summaryMessage);
       }
@@ -2441,9 +2536,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         // Disable persistence gate while we clear and update UI to avoid races
         chatPersistProjectGateRef.current = null;
         await truncateMessagesAfter(projectId, null);
-        // TODO: Clear activity messages for new chat
-        setSuggestedCommands([]);
-        setCanShowCommands(false);
+        // Clear in-memory chat state for the new chat
+        clearActivityMessages();
+        setChatHistoryMessages([]);
         // Re-enable persistence gate for this project
         chatPersistProjectGateRef.current = projectId;
       }
@@ -2822,7 +2917,7 @@ Please modify only the selected text according to the instruction and return the
     console.log("fileToDelete", fileToDelete);
     if (!fileToDelete) return;
     openConfirm(
-      `Delete ${fileToDelete.path}?`,
+      `Delete ${displayPath(fileToDelete.path)}?`,
       "This action cannot be undone.",
       async () => {
         try {
@@ -2860,7 +2955,10 @@ Please modify only the selected text according to the instruction and return the
     );
 
     if (filesInFolder.length === 0) {
-      openConfirm(`Delete empty folder ${folderPath}?`, "", async () => {
+      openConfirm(
+        `Delete empty folder ${displayPath(folderPath)}?`,
+        "",
+        async () => {
         try {
           if (webcontainer && isReady) {
             await runCommandAndWait(`rm -rf ${JSON.stringify(folderPath)}`);
@@ -2895,7 +2993,7 @@ Please modify only the selected text according to the instruction and return the
       });
     } else {
       openConfirm(
-        `Delete folder ${folderPath}?`,
+        `Delete folder ${displayPath(folderPath)}?`,
         `This will delete ${filesInFolder.length} file(s) inside.`,
         async () => {
           try {
@@ -3116,14 +3214,14 @@ Please modify only the selected text according to the instruction and return the
           />
           {/* File Explorer Header */}
           <div
-            className="flex-shrink-0 p-3 border-b flex items-center justify-between"
+            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between"
             style={{
               backgroundColor: "var(--sidebar-header-bg)",
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
             <div
-              className="text-sm font-medium"
+              className="text-[13px] font-medium"
               style={{ color: "var(--sidebar-text)" }}
             >
               Files
@@ -3131,7 +3229,7 @@ Please modify only the selected text according to the instruction and return the
             <div className="flex items-center gap-1">
               <button
                 onClick={() => createNewFile()}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
                 title="New File"
                 style={{ color: "var(--sidebar-text)" }}
               >
@@ -3139,7 +3237,7 @@ Please modify only the selected text according to the instruction and return the
               </button>
               <button
                 onClick={createNewFolder}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
                 title="New Folder"
                 style={{ color: "var(--sidebar-text)" }}
               >
@@ -3147,7 +3245,7 @@ Please modify only the selected text according to the instruction and return the
               </button>
               <button
                 onClick={() => setShowFileExplorer(false)}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded transition-colors"
+                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
                 title="Hide Explorer"
                 style={{ color: "var(--sidebar-text)" }}
               >
@@ -3190,25 +3288,25 @@ Please modify only the selected text according to the instruction and return the
         >
           {/* Editor Header */}
           <div
-            className="flex-shrink-0 p-2 border-b flex items-center justify-between"
+            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between"
             style={{
               backgroundColor: "var(--sidebar-header-bg)",
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
-            <div className="flex items-start gap-4 min-w-0">
+            <div className="flex items-start gap-3 min-w-0">
               {/* File and project meta */}
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <div
-                    className="text-sm font-semibold truncate"
+                    className="text-[13px] font-semibold truncate"
                     style={{ color: "var(--sidebar-text)" }}
                   >
                     {activeFile?.name || "No file selected"}
                   </div>
                   {files.length > 1 && (
                     <span
-                      className="px-2 py-0.5 rounded-full text-xs"
+                      className="px-2 py-0.5 rounded-md text-[11px]"
                       style={{
                         backgroundColor: "var(--sidebar-pill-bg)",
                         color: "var(--sidebar-pill-text)",
@@ -3231,14 +3329,14 @@ Please modify only the selected text according to the instruction and return the
                 {activeProjectMeta && (
                   <div className="flex items-center gap-2 mt-0.5 min-w-0">
                     <div
-                      className="text-xs font-medium truncate"
+                      className="text-[11px] font-medium truncate"
                       style={{ color: "var(--sidebar-text)" }}
                     >
                       {activeProjectMeta.name}
                     </div>
                     {activeProjectMeta.description && (
                       <div
-                        className="text-xs opacity-70 truncate"
+                        className="text-[11px] opacity-70 truncate"
                         style={{ color: "var(--sidebar-text)" }}
                       >
                         {activeProjectMeta.description}
@@ -3249,7 +3347,7 @@ Please modify only the selected text according to the instruction and return the
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <a
                 href="https://github.com/amalshaji/baby-cursor"
                 target="_blank"
@@ -3259,10 +3357,10 @@ Please modify only the selected text according to the instruction and return the
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="flex items-center gap-2"
+                  className="flex items-center gap-1.5"
                 >
                   <Github className="h-4 w-4" />
-                  <span className="text-xs font-medium text-gray-700 dark:text-gray-200">
+                  <span className="text-[11px] font-medium text-gray-700 dark:text-gray-200">
                     amalshaji/baby-cursor
                   </span>
                 </Button>
@@ -3280,7 +3378,7 @@ Please modify only the selected text according to the instruction and return the
                   )}
                 </div>
                 <span
-                  className="text-xs cursor-help"
+                  className="text-[11px] cursor-help"
                   style={{ color: "var(--sidebar-text-secondary)" }}
                   title={
                     error
@@ -3299,7 +3397,7 @@ Please modify only the selected text according to the instruction and return the
               </div>
 
               {/* Terminal toggle - always visible */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <Button
                   onClick={() => {
                     console.log(
@@ -3314,7 +3412,7 @@ Please modify only the selected text according to the instruction and return the
                   className="flex items-center gap-1"
                 >
                   <TerminalIcon className="size-4" />
-                  <span className="text-xs">Terminal</span>
+                  <span className="text-[11px]">Terminal</span>
                   <span className="text-[10px] text-gray-400">(Ctrl+`)</span>
                 </Button>
               </div>
@@ -3408,7 +3506,7 @@ Please modify only the selected text according to the instruction and return the
         />
         {/* Header with controls */}
         <div
-          className="flex-shrink-0 p-3 border-b flex items-center justify-between sidebar-header"
+          className="flex-shrink-0 p-1.5 border-b flex items-center justify-between sidebar-header"
           style={{
             backgroundColor: "var(--sidebar-header-bg)",
             borderBottomColor: "var(--sidebar-border)",
@@ -3416,23 +3514,23 @@ Please modify only the selected text according to the instruction and return the
         >
           <div>
             <div
-              className="text-sm font-medium"
+              className="text-[13px] font-medium"
               style={{ color: "var(--sidebar-text)" }}
             >
               Baby Cursor
             </div>
             <div
-              className="text-xs opacity-70"
+              className="text-[11px] opacity-70"
               style={{ color: "var(--sidebar-text)" }}
             >
               JS • TS • HTML Editor
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <ThemeSwitcher />
             <Button
               onClick={() => setProjectsDialogOpen(true)}
-              className="text-xs"
+              className="text-[11px]"
               size="sm"
               variant="outline"
             >
@@ -3440,7 +3538,7 @@ Please modify only the selected text according to the instruction and return the
             </Button>
             <Button
               onClick={handleNewChat}
-              className="text-xs"
+              className="text-[11px]"
               size="sm"
               variant="default"
             >
@@ -3458,7 +3556,7 @@ Please modify only the selected text according to the instruction and return the
             <Button
               onClick={() => setActiveSidebarTab("assistant")}
               variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none ${
+              className={`flex-1 justify-center border-b-2 rounded-none text-xs ${
                 activeSidebarTab === "assistant"
                   ? "border-blue-500"
                   : "border-transparent"
@@ -3477,7 +3575,7 @@ Please modify only the selected text according to the instruction and return the
               onClick={() => setActiveSidebarTab("preview")}
               disabled={!serverUrl}
               variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`flex-1 justify-center border-b-2 rounded-none text-xs disabled:opacity-50 disabled:cursor-not-allowed ${
                 activeSidebarTab === "preview"
                   ? "border-blue-500"
                   : "border-transparent"
@@ -3504,7 +3602,7 @@ Please modify only the selected text according to the instruction and return the
         {activeSidebarTab === "assistant" && (
           <React.Fragment>
             {/* Activity Messages as Chat History */}
-            <div ref={chatContainerRef} className="flex-1 p-4 overflow-auto">
+            <div ref={chatContainerRef} className="flex-1 p-3 overflow-auto">
               {activityMessages.length === 0 ? (
                 <div
                   className="text-sm"
@@ -3517,12 +3615,15 @@ Please modify only the selected text according to the instruction and return the
                 <div className="space-y-4">
                   <List
                     ref={listRef}
+                    outerRef={listOuterRef}
                     height={containerHeight || 0}
                     width={"100%"}
                     itemCount={filteredMessages.length}
+                    itemKey={(index, data) => data[index]?.id ?? index}
                     itemSize={getRowSize}
                     estimatedItemSize={120}
                     overscanCount={5}
+                    onScroll={handleListScroll}
                     itemData={filteredMessages}
                   >
                     {({
@@ -3540,7 +3641,11 @@ Please modify only the selected text according to the instruction and return the
                         message.type === "user" ||
                         !prev ||
                         prev.type === "user";
-                      const contentForRender = message.content;
+                      const messageContent =
+                        typeof message.content === "string"
+                          ? message.content
+                          : JSON.stringify(message.content);
+                      const contentForRender = messageContent;
                       return (
                         <div style={style}>
                           <div
@@ -3564,7 +3669,7 @@ Please modify only the selected text according to the instruction and return the
                                 </div>
                                 <div className="relative">
                                   <div
-                                    className="rounded-lg border p-3"
+                                    className="rounded-md border p-3"
                                     style={{
                                       backgroundColor:
                                         "var(--sidebar-message-bg)",
@@ -3576,7 +3681,7 @@ Please modify only the selected text according to the instruction and return the
                                         className="text-sm flex-1"
                                         style={{ color: "var(--sidebar-text)" }}
                                       >
-                                        {message.content}
+                                        {messageContent}
                                       </div>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -3626,7 +3731,7 @@ Please modify only the selected text according to the instruction and return the
                                         <Brain className="h-3 w-3 flex-shrink-0" />
                                         <div className="italic text-[10px]">
                                           <MarkdownRenderer
-                                            content={message.content}
+                                            content={messageContent}
                                           />
                                         </div>
                                       </div>
@@ -3634,7 +3739,7 @@ Please modify only the selected text according to the instruction and return the
                                       // Reasoning with markdown
                                       <div className="text-sm leading-relaxed">
                                         <MarkdownRenderer
-                                          content={message.content}
+                                          content={messageContent}
                                         />
                                       </div>
                                     ) : message.activityType === "tool_call" ? (
@@ -3683,7 +3788,7 @@ Please modify only the selected text according to the instruction and return the
                                                 );
                                             }
                                           })()}
-                                          {message.content}
+                                          {messageContent}
                                         </div>
                                         {(() => {
                                           const toolName =
@@ -3799,7 +3904,7 @@ Please modify only the selected text according to the instruction and return the
                                             }
                                           })()}
                                           <div className="flex-1">
-                                            {message.content}
+                                            {messageContent}
                                           </div>
                                         </div>
                                       </div>
@@ -3807,7 +3912,7 @@ Please modify only the selected text according to the instruction and return the
                                       // Fallback for other activity types with markdown
                                       <div className="text-sm">
                                         <MarkdownRenderer
-                                          content={message.content}
+                                          content={messageContent}
                                         />
                                       </div>
                                     )}
@@ -3816,7 +3921,7 @@ Please modify only the selected text according to the instruction and return the
                                   message.assistantType === "error" ? (
                                   <div className="p-3 border rounded-lg bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
                                     <div className="text-red-800 dark:text-red-200 text-sm">
-                                      {message.content}
+                                      {messageContent}
                                     </div>
                                   </div>
                                 ) : (
@@ -3828,7 +3933,8 @@ Please modify only the selected text according to the instruction and return the
                                       borderColor: "var(--sidebar-border)",
                                     }}
                                   >
-                                    {message.assistantType === "summary" && (
+                                    {message.assistantType === "summary" &&
+                                      message.activityType === "summary" && (
                                       <div
                                         className="flex items-center gap-2 mb-3 pb-2 border-b"
                                         style={{
@@ -3982,11 +4088,11 @@ Please modify only the selected text according to the instruction and return the
             {/* Batch Accept/Reject UI */}
             {pendingFileUpdatesBatchId && (
               <div className="flex-shrink-0 px-4 pb-4">
-                <div
-                  className="p-4 border rounded-lg"
-                  style={{
-                    backgroundColor: "var(--sidebar-message-bg)",
-                    borderColor: "var(--sidebar-border)",
+                  <div
+                    className="p-3 border rounded-md"
+                    style={{
+                      backgroundColor: "var(--sidebar-message-bg)",
+                      borderColor: "var(--sidebar-border)",
                   }}
                 >
                   <div className="flex items-center gap-2 mb-3">
@@ -4023,10 +4129,10 @@ Please modify only the selected text according to the instruction and return the
 
                       return (
                         <>
-                          <div
-                            className="text-sm mb-2"
-                            style={{ color: "var(--sidebar-text)" }}
-                          >
+                      <div
+                        className="text-[13px] mb-2"
+                        style={{ color: "var(--sidebar-text)" }}
+                      >
                             {filesArray.length} file
                             {filesArray.length !== 1 ? "s" : ""} will be
                             modified:
@@ -4035,7 +4141,7 @@ Please modify only the selected text according to the instruction and return the
                             {filesArray.map((filePath, idx) => (
                               <div
                                 key={idx}
-                                className="text-xs px-2 py-1 rounded border"
+                                className="text-[11px] px-2 py-1 rounded-md border"
                                 style={{
                                   backgroundColor:
                                     theme === "dark" ? "#2a2a2a" : "#f5f5f5",
@@ -4043,7 +4149,7 @@ Please modify only the selected text according to the instruction and return the
                                   color: "var(--sidebar-text-secondary)",
                                 }}
                               >
-                                {String(filePath)}
+                                {displayPath(String(filePath))}
                               </div>
                             ))}
                           </div>
@@ -4056,7 +4162,7 @@ Please modify only the selected text according to the instruction and return the
                     <Button
                       size="sm"
                       onClick={handleAcceptCode}
-                      className="h-7 px-3 text-sm"
+                      className="h-7 px-3 text-[11px]"
                     >
                       Accept All Changes
                     </Button>
@@ -4064,7 +4170,7 @@ Please modify only the selected text according to the instruction and return the
                       size="sm"
                       variant="destructive"
                       onClick={handleUndoCode}
-                      className="h-7 px-3 text-sm"
+                      className="h-7 px-3 text-[11px]"
                     >
                       Reject All Changes
                     </Button>
@@ -4082,12 +4188,12 @@ Please modify only the selected text according to the instruction and return the
                 >
                   Try these suggestions:
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {samplePrompts.map((prompt, index) => (
                     <button
                       key={index}
                       onClick={() => handleSamplePrompt(prompt)}
-                      className="sidebar-pill px-3 py-1 text-xs rounded-full transition-colors border"
+                      className="sidebar-pill px-3 py-1 text-[11px] rounded-md transition-colors border"
                     >
                       {prompt}
                     </button>
@@ -4097,11 +4203,11 @@ Please modify only the selected text according to the instruction and return the
             )}
             {/* Instructions Input - Moved to bottom */}
             <div
-              className="flex-shrink-0 p-4 border-t"
+              className="flex-shrink-0 p-3 border-t"
               style={{ borderTopColor: "var(--sidebar-border)" }}
             >
-              <div className="sidebar-input rounded-lg border p-3">
-                <div className="flex items-start gap-3 mb-2">
+              <div className="sidebar-input rounded-md border p-2.5">
+                <div className="flex items-start gap-2 mb-2">
                   <div className="flex-1">
                     <Mention.Root
                       key={mentionResetKey}
@@ -4118,7 +4224,7 @@ Please modify only the selected text according to the instruction and return the
                       <Mention.Input
                         placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
                         disabled={isAIGenerating}
-                        className="sidebar-textarea w-full h-24 bg-transparent text-sm resize-none border-none outline-none"
+                      className="sidebar-textarea w-full h-20 bg-transparent text-sm resize-none border-none outline-none"
                         onKeyDown={handleKeyDown}
                         asChild
                       >
@@ -4242,7 +4348,7 @@ Please modify only the selected text according to the instruction and return the
                     </div>
                   ) : (
                     /* Normal interface */
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       <Button
                         onClick={() => handleSubmit()}
                         disabled={!instruction.trim() || isAIGenerating}
@@ -4295,34 +4401,9 @@ Please modify only the selected text according to the instruction and return the
                         >
                           Model:
                         </span>
-                        <Select
-                          value={selectedModel}
-                          onValueChange={(v) => setSelectedModel(v)}
-                        >
-                          <SelectTrigger
-                            className="h-7 px-2 py-0 text-xs w-[140px] sm:w-[150px] min-w-[110px] max-w-[40%] truncate"
-                            size="sm"
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {/*<SelectItem value="gpt-oss-120b">
-                              gpt-oss-120b
-                            </SelectItem>*/}
-                            <SelectItem value="qwen-3-235b-a22b-instruct-2507">
-                              qwen-3-235b-a22b-instruct-2507
-                            </SelectItem>
-                            <SelectItem value="qwen-3-32b">
-                              qwen-3-32b
-                            </SelectItem>
-                            <SelectItem value="qwen-3-235b-a22b-thinking-2507">
-                              qwen-3-235b-a22b-thinking-2507
-                            </SelectItem>
-                            <SelectItem value="qwen-3-coder-480b">
-                              qwen-3-coder-480b
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
+                        <span className="text-xs text-gray-400">
+                          Auto (gpt-oss-120b)
+                        </span>
                       </div>
                     </div>
                   )}

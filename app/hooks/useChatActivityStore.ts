@@ -86,17 +86,25 @@ export const useChatActivityStore = create<ChatActivityState>((set, get) => ({
       const dbMessages = await getMessagesSince(projectId, null);
 
       // Convert ChatMessage[] to ChatActivityMessage[]
-      const activityMessages: ChatActivityMessage[] = dbMessages.map(msg => ({
-        id: msg.id,
-        type: msg.type,
-        content: msg.content,
-        timestamp: msg.timestamp,
-        assistantType: msg.assistantType,
-        activities: msg.activities,
-        activityType: msg.activityType as ChatActivityMessage['activityType'],
-        activityData: msg.activityData,
-        error: msg.error as ChatActivityMessage['error'],
-      }));
+      const activityMessages: ChatActivityMessage[] = dbMessages
+        .filter((msg) => {
+          const isChatHistorySummary =
+            msg.type === "assistant" &&
+            typeof msg.id === "string" &&
+            msg.id.endsWith("-summary");
+          return !isChatHistorySummary;
+        })
+        .map((msg) => ({
+          id: msg.id,
+          type: msg.type,
+          content: msg.content,
+          timestamp: msg.timestamp,
+          assistantType: msg.assistantType,
+          activities: msg.activities,
+          activityType: msg.activityType as ChatActivityMessage["activityType"],
+          activityData: msg.activityData,
+          error: msg.error as ChatActivityMessage["error"],
+        }));
 
       set({ messages: activityMessages });
     } catch (error) {

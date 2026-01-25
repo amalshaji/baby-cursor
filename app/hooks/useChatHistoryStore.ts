@@ -65,12 +65,11 @@ export const useChatHistoryStore = create<ChatHistoryState>((set, get) => ({
       const { messages } = get();
 
       // Convert ChatHistoryMessage[] to ChatMessage[]
-      const dbMessages: ChatMessage[] = messages.map(msg => ({
+      const dbMessages: ChatMessage[] = messages.map((msg) => ({
         id: msg.id,
         type: msg.type,
         content: msg.content,
         timestamp: msg.timestamp,
-        assistantType: msg.type === 'assistant' ? 'summary' : undefined,
       }));
 
       await appendMessages(projectId, dbMessages);

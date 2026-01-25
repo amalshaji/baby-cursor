@@ -85,13 +85,15 @@ export default function ActivityPill({
     runCommand: "Run command",
   };
 
-  const toFriendlyLabel = (toolName: string | undefined) => {
-    if (!toolName) return "Unknown";
-    return (
-      TOOL_LABELS[toolName] ||
-      toolName.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase())
-    );
-  };
+const toFriendlyLabel = (toolName: string | undefined) => {
+  if (!toolName) return "Unknown";
+  return (
+    TOOL_LABELS[toolName] ||
+    toolName.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase())
+  );
+};
+const stripLeadingSlash = (value: string) =>
+  value.startsWith("/") ? value.slice(1) : value;
 
   const extractKeyParam = (
     toolName: string,
@@ -109,7 +111,10 @@ export default function ActivityPill({
         return dirPath
           ? {
               key: "📁 Directory",
-              value: dirPath === "." ? "current directory" : dirPath,
+              value:
+                dirPath === "."
+                  ? "current directory"
+                  : stripLeadingSlash(dirPath),
             }
           : null;
       }

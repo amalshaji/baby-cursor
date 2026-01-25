@@ -71,6 +71,8 @@ const toFriendlyLabel = (toolName: string | undefined) => {
     toolName.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase())
   );
 };
+const stripLeadingSlash = (value: string) =>
+  value.startsWith("/") ? value.slice(1) : value;
 
 const extractKeyParam = (
   toolName: string,
@@ -86,7 +88,10 @@ const extractKeyParam = (
         return dirPath
           ? {
               key: "📁 Directory",
-              value: dirPath === "." ? "current directory" : dirPath,
+              value:
+                dirPath === "."
+                  ? "current directory"
+                  : stripLeadingSlash(dirPath),
             }
           : null;
       }
