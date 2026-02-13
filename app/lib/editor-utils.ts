@@ -1,4 +1,5 @@
 import type { File } from "@/app/types";
+import { getDiffCountsFromContents } from "./diff-ops";
 
 export function extractMentionedFiles(instruction: string, allFiles: File[]): File[] {
     if (!instruction) return [];
@@ -22,25 +23,37 @@ export function extractMentionedFiles(instruction: string, allFiles: File[]): Fi
     return found;
 }
 
-export function calculateDiffCounts(oldContent: string, newContent: string): { added: number; removed: number } {
-    const oldLines = oldContent.split('\n');
-    const newLines = newContent.split('\n');
+export function calculateDiffCounts(
+    oldContent: string,
+    newContent: string,
+    fileName = "file.ts"
+): { added: number; removed: number } {
+    try {
+        return getDiffCountsFromContents({
+            fileName,
+            oldContent,
+            newContent,
+        });
+    } catch {
+        // Fallback for any parsing edge case.
+        const oldLines = oldContent.split('\n');
+        const newLines = newContent.split('\n');
+        const oldSet = new Set(oldLines);
+        const newSet = new Set(newLines);
 
-    const oldSet = new Set(oldLines);
-    const newSet = new Set(newLines);
+        let added = 0;
+        let removed = 0;
 
-    let added = 0;
-    let removed = 0;
+        for (const line of newLines) {
+            if (!oldSet.has(line)) added++;
+        }
 
-    for (const line of newLines) {
-        if (!oldSet.has(line)) added++;
+        for (const line of oldLines) {
+            if (!newSet.has(line)) removed++;
+        }
+
+        return { added, removed };
     }
-
-    for (const line of oldLines) {
-        if (!newSet.has(line)) removed++;
-    }
-
-    return { added, removed };
 }
 
 export function getLanguageFromFileName(fileName: string): string {
@@ -68,5 +81,4 @@ export function getLanguageFromFileName(fileName: string): string {
             return "plaintext";
     }
 }
-
 

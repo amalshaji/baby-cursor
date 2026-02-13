@@ -1,6 +1,13 @@
 "use client";
 
 import {
+  Message,
+  MessageContent,
+  MessageResponse,
+} from "@/components/ai-elements/message";
+import { Reasoning } from "@/components/ai-elements/reasoning";
+import { Tool, ToolOutput } from "@/components/ai-elements/tool";
+import {
   WebPreview,
   WebPreviewBody,
   WebPreviewConsole,
@@ -12,33 +19,20 @@ import {
 
 import { Button } from "@/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
 import {
-  Brain,
   Eye,
-  File as FileEdit,
-  FileText,
-  Folder,
   Github,
   LoaderCircle,
   Mic,
   MicOff,
-  Play,
   RotateCw,
   Square,
   TerminalIcon,
-  Trash2,
   Undo2,
 } from "lucide-react";
 import Image from "next/image";
@@ -55,7 +49,6 @@ import { toast } from "sonner";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import FolderTree from "./components/FolderTree";
-import MarkdownRenderer from "./components/MarkdownRenderer";
 import TerminalPane from "./components/TerminalPane";
 import ThemeSwitcher from "./components/ThemeSwitcher";
 import WaveformVisualizer from "./components/WaveformVisualizer";
@@ -73,6 +66,7 @@ import { useProjects } from "./hooks/useProjects";
 
 import { useSpeechRecording } from "./hooks/useSpeechRecording";
 import { useWebContainer } from "./hooks/useWebContainer";
+import { applyHunkAction } from "./lib/diff-ops";
 import {
   calculateDiffCounts,
   getLanguageFromFileName,
@@ -91,6 +85,7 @@ import type { ChatActivityMessage } from "./hooks/useChatActivityStore";
 // Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
 import { markFileDeleted, truncateMessagesAfter } from "./lib/projects-db";
+import { getToolDisplayName } from "./lib/tool-display";
 
 // moved to ./lib/editor-utils
 
@@ -185,6 +180,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       diffBase?: string | null;
       pendingBatchId?: string | null;
       prevExisted?: boolean;
+      hunkCount?: number;
     }>
   >([]);
 
@@ -203,6 +199,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       diffBase?: string | null;
       pendingBatchId?: string | null;
       prevExisted?: boolean;
+      hunkCount?: number;
     }
   ) => {
     setPendingFileEdits((prev) => {
@@ -309,6 +306,35 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const listOuterRef = useRef<HTMLDivElement>(null);
   const sizeMapRef = useRef<Record<number, number>>({});
   const itemObserverRef = useRef<Map<number, ResizeObserver>>(new Map());
+  const filteredCountRef = useRef(0);
+  const shouldAutoScrollRef = useRef(true);
+
+  const isListNearBottom = useCallback(() => {
+    const el = listOuterRef.current;
+    if (!el) return false;
+    const threshold = 40;
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    return remaining <= threshold;
+  }, []);
+
+  const scrollListToBottom = useCallback(() => {
+    const count = filteredCountRef.current;
+    if (count <= 0) return;
+    listRef.current?.scrollToItem(count - 1, "end");
+  }, []);
+
+  const resetListAfterIndex = useCallback(
+    (index: number) => {
+      const stickToBottom = shouldAutoScrollRef.current || isListNearBottom();
+      listRef.current?.resetAfterIndex(index, true);
+      if (stickToBottom) {
+        requestAnimationFrame(() => {
+          scrollListToBottom();
+        });
+      }
+    },
+    [isListNearBottom, scrollListToBottom]
+  );
 
   const getRowSize = useCallback((index: number) => {
     return sizeMapRef.current[index] ?? 120;
@@ -319,14 +345,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         const h = Math.ceil(el.getBoundingClientRect().height);
         if (sizeMapRef.current[index] !== h) {
           sizeMapRef.current[index] = h;
-          listRef.current?.resetAfterIndex(index, false);
+          resetListAfterIndex(index);
         }
         if (!itemObserverRef.current.has(index)) {
           const ro = new ResizeObserver(() => {
             const next = Math.ceil(el.getBoundingClientRect().height);
             if (sizeMapRef.current[index] !== next) {
               sizeMapRef.current[index] = next;
-              listRef.current?.resetAfterIndex(index, false);
+              resetListAfterIndex(index);
             }
           });
           ro.observe(el);
@@ -340,18 +366,25 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
         }
       }
     },
-    []
+    [resetListAfterIndex]
   );
   const [containerHeight, setContainerHeight] = useState<number>(0);
   const [isChatAtBottom, setIsChatAtBottom] = useState(true);
   useEffect(() => {
     const el = chatContainerRef.current;
     if (!el) return;
+    const updateHeight = () => {
+      const styles = window.getComputedStyle(el);
+      const paddingTop = Number.parseFloat(styles.paddingTop || "0");
+      const paddingBottom = Number.parseFloat(styles.paddingBottom || "0");
+      const contentHeight = el.clientHeight - paddingTop - paddingBottom;
+      setContainerHeight(Math.max(0, Math.floor(contentHeight)));
+    };
     const ro = new ResizeObserver(() => {
-      setContainerHeight(el.clientHeight);
+      updateHeight();
     });
     ro.observe(el);
-    setContainerHeight(el.clientHeight);
+    updateHeight();
     return () => ro.disconnect();
   }, []);
   const updateIsChatAtBottom = useCallback(() => {
@@ -359,7 +392,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!el) return;
     const threshold = 24;
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setIsChatAtBottom(remaining <= threshold);
+    const atBottom = remaining <= threshold;
+    shouldAutoScrollRef.current = atBottom;
+    setIsChatAtBottom(atBottom);
   }, []);
   const handleListScroll = useCallback(
     ({ scrollUpdateWasRequested }: { scrollUpdateWasRequested: boolean }) => {
@@ -441,6 +476,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       (message) => message.activityType !== "tool_result"
     );
   }, [activityMessages]);
+  useEffect(() => {
+    filteredCountRef.current = filteredMessages.length;
+  }, [filteredMessages.length]);
 
   const messagesSignature = useMemo(
     () => filteredMessages.map((m) => m.id).join("|"),
@@ -673,29 +711,43 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       : JSON.stringify(last.content);
   }, [filteredMessages]);
   useEffect(() => {
-    if (filteredMessages.length > 0 && isChatAtBottom) {
-      listRef.current?.scrollToItem(filteredMessages.length - 1, "end");
+    if (filteredMessages.length > 0 && shouldAutoScrollRef.current) {
+      scrollListToBottom();
     }
-  }, [filteredMessages.length, lastMessageContent, isChatAtBottom]);
+  }, [filteredMessages.length, lastMessageContent, isChatAtBottom, scrollListToBottom]);
 
   useEffect(() => {
     updateIsChatAtBottom();
   }, [filteredMessages.length, lastMessageContent, updateIsChatAtBottom]);
 
   useEffect(() => {
-    if (!isAIGenerating || filteredMessages.length === 0) return;
+    if (
+      !isAIGenerating ||
+      filteredMessages.length === 0 ||
+      !shouldAutoScrollRef.current
+    )
+      return;
     const id = requestAnimationFrame(() => {
-      listRef.current?.scrollToItem(filteredMessages.length - 1, "end");
+      scrollListToBottom();
     });
     return () => cancelAnimationFrame(id);
-  }, [isAIGenerating, filteredMessages.length, lastMessageContent]);
+  }, [isAIGenerating, filteredMessages.length, lastMessageContent, scrollListToBottom]);
 
   useEffect(() => {
     sizeMapRef.current = {};
     itemObserverRef.current.forEach((ro) => ro.disconnect());
     itemObserverRef.current.clear();
-    listRef.current?.resetAfterIndex(0, true);
-  }, [messagesSignature]);
+    resetListAfterIndex(0);
+  }, [messagesSignature, resetListAfterIndex]);
+
+  useEffect(() => {
+    const handleChatRowResize = () => {
+      resetListAfterIndex(0);
+    };
+    window.addEventListener("app:chat-row-resize", handleChatRowResize);
+    return () =>
+      window.removeEventListener("app:chat-row-resize", handleChatRowResize);
+  }, [resetListAfterIndex]);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
@@ -2170,7 +2222,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       const fileActivities: AgentActivity[] = filesUpdates.map((fu) => {
         const existingFile = files.find((f) => f.path === fu.path);
         const oldContent = existingFile?.content || "";
-        const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
+        const diffCount = calculateDiffCounts(
+          oldContent,
+          fu.content ?? "",
+          fu.path
+        );
         const fileName = fu.path.split("/").pop() || "untitled";
 
         return {
@@ -2282,6 +2338,105 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     } finally {
       setIsAIGenerating(false);
     }
+  };
+
+  const handleHunkAction = (
+    filePath: string,
+    hunkIndex: number,
+    action: "accept" | "reject"
+  ) => {
+    const pending = getPendingForPath(filePath);
+    if (!pending?.pendingCode) return;
+
+    const currentFile = files.find((f) => f.path === filePath);
+    const fileName = currentFile?.name || filePath.split("/").pop() || "file.ts";
+    const baseContent =
+      pending.diffBase ??
+      currentFile?.lastAcceptedContent ??
+      currentFile?.content ??
+      "";
+
+    try {
+      const result = applyHunkAction({
+        fileName,
+        baseContent,
+        pendingContent: pending.pendingCode,
+        hunkIndex,
+        action,
+      });
+
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.path === filePath
+            ? {
+                ...f,
+                content: result.nextPendingContent,
+                ...(action === "accept" && !result.hasChanges
+                  ? { lastAcceptedContent: result.nextPendingContent }
+                  : {}),
+                timestamp: new Date(),
+              }
+            : f
+        )
+      );
+
+      (async () => {
+        try {
+          if (webcontainer && isReady) {
+            await writeFile(filePath, result.nextPendingContent);
+          }
+          if (projectId) {
+            try {
+              await saveFile(projectId, filePath, result.nextPendingContent);
+            } catch {}
+          }
+        } catch (persistError) {
+          console.error("Failed to persist hunk action update:", persistError);
+        }
+      })();
+
+      if (result.hasChanges) {
+        setPendingForPath(filePath, {
+          pendingCode: result.nextPendingContent,
+          diffBase: result.nextBaseContent,
+          hunkCount: result.remainingHunks,
+        });
+      } else {
+        clearPendingForPath(filePath);
+      }
+
+      const normalized = filePath.startsWith("/") ? filePath : `/${filePath}`;
+      const nextBatchUpdates = pendingFileUpdates
+        .map((fu) => {
+          const fuPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          if (fuPath !== normalized) return fu;
+          return { ...fu, content: result.nextPendingContent };
+        })
+        .filter((fu) => {
+          if (result.hasChanges) return true;
+          const fuPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
+          return fuPath !== normalized;
+        });
+
+      setPendingFileUpdates(nextBatchUpdates);
+      if (pendingFileUpdatesBatchId && nextBatchUpdates.length === 0) {
+        setPendingFileUpdatesBatchId(null);
+      }
+    } catch (error) {
+      console.error(
+        `Failed to ${action} hunk ${hunkIndex} for ${filePath}:`,
+        error
+      );
+      toast.error(`Couldn't ${action} this change hunk. Try again.`);
+    }
+  };
+
+  const handleAcceptHunk = (filePath: string, hunkIndex: number) => {
+    handleHunkAction(filePath, hunkIndex, "accept");
+  };
+
+  const handleRejectHunk = (filePath: string, hunkIndex: number) => {
+    handleHunkAction(filePath, hunkIndex, "reject");
   };
 
   const handleAcceptCode = async () => {
@@ -2758,7 +2913,11 @@ Please modify only the selected text according to the instruction and return the
           const normPath = fu.path.startsWith("/") ? fu.path : `/${fu.path}`;
           const existingFile = files.find((f) => f.path === normPath);
           const oldContent = existingFile?.content || "";
-          const diffCount = calculateDiffCounts(oldContent, fu.content ?? "");
+          const diffCount = calculateDiffCounts(
+            oldContent,
+            fu.content ?? "",
+            fu.path
+          );
           const fileName = normPath.split("/").pop() || "untitled";
 
           return {
@@ -3145,7 +3304,7 @@ Please modify only the selected text according to the instruction and return the
 
   return (
     <div
-      className="relative h-screen w-full flex overflow-hidden"
+      className="relative h-screen w-full flex overflow-hidden ai-shell"
       style={{ backgroundColor: "var(--background)" }}
     >
       {(!isReady || isBootstrapping || projectGuard !== "valid") && (
@@ -3165,7 +3324,7 @@ Please modify only the selected text according to the instruction and return the
             const phrase =
               phrases[Math.floor(Date.now() / 3000) % phrases.length];
             return (
-              <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-md border bg-background shadow-sm">
+              <div className="ai-card flex flex-col items-center gap-3 px-6 py-5 rounded-md border bg-background shadow-sm">
                 <Image
                   src="/icon.svg"
                   alt="Baby Cursor"
@@ -3196,7 +3355,7 @@ Please modify only the selected text according to the instruction and return the
       {projectGuard === "valid" && showFileExplorer && (
         <div
           ref={leftSidebarRef}
-          className="h-full border-r flex flex-col relative"
+          className="h-full border-r flex flex-col relative ai-panel"
           style={{
             backgroundColor: "var(--sidebar-bg)",
             borderRightColor: "var(--sidebar-border)",
@@ -3274,7 +3433,7 @@ Please modify only the selected text according to the instruction and return the
 
       {/* Main Content Area */}
       <div
-        className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0"
+        className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0 ai-main-panel"
         style={{ maxWidth: `calc(100% - ${sidebarWidth}px)` }}
       >
         {/* Editor Section */}
@@ -3288,7 +3447,7 @@ Please modify only the selected text according to the instruction and return the
         >
           {/* Editor Header */}
           <div
-            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between"
+            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between ai-toolbar"
             style={{
               backgroundColor: "var(--sidebar-header-bg)",
               borderBottomColor: "var(--sidebar-border)",
@@ -3420,7 +3579,7 @@ Please modify only the selected text according to the instruction and return the
           </div>
 
           {/* Code Editor */}
-          <div className="flex-1">
+          <div className="flex-1 ai-editor-surface">
             {activeFile ? (
               (() => {
                 const pending = getPendingForPath(activeFile.path);
@@ -3442,6 +3601,13 @@ Please modify only the selected text according to the instruction and return the
                       !!editorPendingCode && responseType === "generation"
                     }
                     diffBase={editorDiffBase}
+                    diffRenderer="pierre"
+                    onAcceptHunk={(hunkIndex) =>
+                      handleAcceptHunk(activeFile.path, hunkIndex)
+                    }
+                    onRejectHunk={(hunkIndex) =>
+                      handleRejectHunk(activeFile.path, hunkIndex)
+                    }
                     onInlineEdit={handleInlineEdit}
                     pendingInlineCode={editorPendingInline}
                     onAcceptInlineEdit={handleAcceptInlineEdit}
@@ -3480,7 +3646,7 @@ Please modify only the selected text according to the instruction and return the
       {/* Chat Sidebar */}
       <div
         ref={sidebarRef}
-        className="h-full border-l flex flex-col relative sidebar"
+        className="h-full border-l flex flex-col relative sidebar ai-panel ai-chat-panel"
         style={{
           width: `${sidebarWidth}px`,
           backgroundColor: "var(--sidebar-bg)",
@@ -3506,7 +3672,7 @@ Please modify only the selected text according to the instruction and return the
         />
         {/* Header with controls */}
         <div
-          className="flex-shrink-0 p-1.5 border-b flex items-center justify-between sidebar-header"
+          className="flex-shrink-0 p-1.5 border-b flex items-center justify-between sidebar-header ai-toolbar"
           style={{
             backgroundColor: "var(--sidebar-header-bg)",
             borderBottomColor: "var(--sidebar-border)",
@@ -3553,15 +3719,15 @@ Please modify only the selected text according to the instruction and return the
           style={{ borderBottomColor: "var(--sidebar-border)" }}
         >
           <div className="flex">
-            <Button
-              onClick={() => setActiveSidebarTab("assistant")}
-              variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none text-xs ${
-                activeSidebarTab === "assistant"
-                  ? "border-blue-500"
-                  : "border-transparent"
-              }`}
-            >
+              <Button
+                onClick={() => setActiveSidebarTab("assistant")}
+                variant="ghost"
+                className={`ai-tab-button flex-1 justify-center border-b-2 rounded-none text-xs ${
+                  activeSidebarTab === "assistant"
+                    ? "ai-tab-button-active border-blue-500"
+                    : "border-transparent"
+                }`}
+              >
               <Image
                 src="/icon.svg"
                 alt="Baby Cursor"
@@ -3571,17 +3737,17 @@ Please modify only the selected text according to the instruction and return the
               />
               Baby Cursor
             </Button>
-            <Button
-              onClick={() => setActiveSidebarTab("preview")}
-              disabled={!serverUrl}
-              variant="ghost"
-              className={`flex-1 justify-center border-b-2 rounded-none text-xs disabled:opacity-50 disabled:cursor-not-allowed ${
-                activeSidebarTab === "preview"
-                  ? "border-blue-500"
-                  : "border-transparent"
-              }`}
-              title={!serverUrl ? "No server running" : "View live preview"}
-            >
+              <Button
+                onClick={() => setActiveSidebarTab("preview")}
+                disabled={!serverUrl}
+                variant="ghost"
+                className={`ai-tab-button flex-1 justify-center border-b-2 rounded-none text-xs disabled:opacity-50 disabled:cursor-not-allowed ${
+                  activeSidebarTab === "preview"
+                    ? "ai-tab-button-active border-blue-500"
+                    : "border-transparent"
+                }`}
+                title={!serverUrl ? "No server running" : "View live preview"}
+              >
               <Eye className="h-4 w-4 mr-2" />
               Preview {!serverUrl && "(start server first)"}
             </Button>
@@ -3602,7 +3768,7 @@ Please modify only the selected text according to the instruction and return the
         {activeSidebarTab === "assistant" && (
           <React.Fragment>
             {/* Activity Messages as Chat History */}
-            <div ref={chatContainerRef} className="flex-1 p-3 overflow-auto">
+            <div ref={chatContainerRef} className="flex-1 p-3 overflow-hidden ai-chat-surface">
               {activityMessages.length === 0 ? (
                 <div
                   className="text-sm"
@@ -3612,7 +3778,7 @@ Please modify only the selected text according to the instruction and return the
                   and explanations.
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="h-full">
                   <List
                     ref={listRef}
                     outerRef={listOuterRef}
@@ -3654,9 +3820,9 @@ Please modify only the selected text according to the instruction and return the
                             key={message.id}
                           >
                             {message.type === "user" ? (
-                              <div className="mb-2">
-                                <div className="flex items-center gap-2 mb-2">
-                                  <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
+                              <Message from="user" className="mb-2">
+                                <div className="mb-2 flex items-center gap-2 self-stretch">
+                                  <div className="h-2 w-2 rounded-full bg-blue-500" />
                                   <span
                                     className="text-xs font-medium"
                                     style={{ color: "var(--sidebar-text)" }}
@@ -3667,48 +3833,34 @@ Please modify only the selected text according to the instruction and return the
                                     {message.timestamp.toLocaleTimeString()}
                                   </span>
                                 </div>
-                                <div className="relative">
-                                  <div
-                                    className="rounded-md border p-3"
-                                    style={{
-                                      backgroundColor:
-                                        "var(--sidebar-message-bg)",
-                                      borderColor: "var(--sidebar-border)",
-                                    }}
-                                  >
-                                    <div className="flex items-center gap-2">
-                                      <div
-                                        className="text-sm flex-1"
-                                        style={{ color: "var(--sidebar-text)" }}
-                                      >
-                                        {messageContent}
-                                      </div>
-                                      <Tooltip>
-                                        <TooltipTrigger asChild>
-                                          <Button
-                                            onClick={() =>
-                                              rollbackToMessage(message.id)
-                                            }
-                                            variant="ghost"
-                                            size="sm"
-                                            className="h-6 px-2"
-                                          >
-                                            <Undo2 className="h-3.5 w-3.5" />
-                                          </Button>
-                                        </TooltipTrigger>
-                                        <TooltipContent>
-                                          Restore to here
-                                        </TooltipContent>
-                                      </Tooltip>
-                                    </div>
+                                <MessageContent className="rounded-xl ai-bubble-user">
+                                  <div className="flex items-center gap-2">
+                                    <div className="text-sm flex-1">{messageContent}</div>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <Button
+                                          onClick={() =>
+                                            rollbackToMessage(message.id)
+                                          }
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-6 px-2"
+                                        >
+                                          <Undo2 className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </TooltipTrigger>
+                                      <TooltipContent>
+                                        Restore to here
+                                      </TooltipContent>
+                                    </Tooltip>
                                   </div>
-                                </div>
-                              </div>
+                                </MessageContent>
+                              </Message>
                             ) : (
-                              <div>
+                              <Message from="assistant">
                                 {showHeader ? (
-                                  <div className="flex items-center gap-2 mb-3">
-                                    <div className="w-2 h-2 bg-green-500 rounded-full"></div>
+                                  <div className="mb-3 flex items-center gap-2">
+                                    <div className="h-2 w-2 rounded-full bg-green-500" />
                                     <span
                                       className="text-xs font-medium"
                                       style={{ color: "var(--sidebar-text)" }}
@@ -3721,222 +3873,124 @@ Please modify only the selected text according to the instruction and return the
                                   </div>
                                 ) : null}
 
-                                {/* Render activities in conversational style */}
                                 {message.assistantType === "activity" ? (
-                                  // Simple conversational layout for activities
-                                  <div className="mb-1">
+                                  <div className="mb-1 w-full">
                                     {message.activityType === "reasoning" ? (
-                                      // Reasoning with markdown
-                                      <div className="flex gap-1 items-baseline">
-                                        <Brain className="h-3 w-3 flex-shrink-0" />
-                                        <div className="italic text-[10px]">
-                                          <MarkdownRenderer
-                                            content={messageContent}
-                                          />
-                                        </div>
-                                      </div>
-                                    ) : message.activityType === "message" ? (
-                                      // Reasoning with markdown
-                                      <div className="text-sm leading-relaxed">
-                                        <MarkdownRenderer
-                                          content={messageContent}
-                                        />
-                                      </div>
-                                    ) : message.activityType === "tool_call" ? (
-                                      // Tool call with appropriate icon and formatted parameters
-                                      <div className="text-xs text-gray-500 dark:text-gray-500 italic">
-                                        <div className="flex items-center gap-1.5 mb-1">
-                                          {(() => {
-                                            const toolName =
-                                              message.activityData?.toolName;
-                                            const isDone =
-                                              message.activityData?.isDone !==
-                                              false;
-
-                                            // Show loader if not done
-                                            if (!isDone) {
-                                              return (
-                                                <LoaderCircle className="h-3 w-3 animate-spin" />
-                                              );
-                                            }
-
-                                            // Show appropriate tool icon when done
-                                            switch (toolName) {
-                                              case "listFiles":
-                                                return (
-                                                  <Folder className="h-3 w-3" />
-                                                );
-                                              case "readFile":
-                                                return (
-                                                  <FileText className="h-3 w-3" />
-                                                );
-                                              case "writeFile":
-                                                return (
-                                                  <FileEdit className="h-3 w-3" />
-                                                );
-                                              case "deleteFile":
-                                                return (
-                                                  <Trash2 className="h-3 w-3" />
-                                                );
-                                              case "runCommand":
-                                                return (
-                                                  <TerminalIcon className="h-3 w-3" />
-                                                );
-                                              default:
-                                                return (
-                                                  <Play className="h-3 w-3" />
-                                                );
-                                            }
-                                          })()}
+                                      <Reasoning defaultOpen className="ai-reasoning-shell">
+                                        <MessageResponse className="ai-response-reasoning">
                                           {messageContent}
-                                        </div>
-                                        {(() => {
-                                          const toolName =
-                                            message.activityData?.toolName;
-                                          const input =
-                                            message.activityData?.input;
+                                        </MessageResponse>
+                                      </Reasoning>
+                                    ) : message.activityType === "message" ? (
+                                      <MessageResponse className="ai-response-normal">
+                                        {messageContent}
+                                      </MessageResponse>
+                                    ) : message.activityType === "tool_call" ? (
+                                      (() => {
+                                        const rawToolName = String(
+                                          message.activityData?.toolName || "tool"
+                                        );
+                                        const isRunning =
+                                          message.activityData?.isDone === false;
+                                        const input = message.activityData?.input;
+                                        const displayToolName =
+                                          messageContent &&
+                                          messageContent.trim() &&
+                                          messageContent.trim() !== rawToolName
+                                            ? messageContent.trim()
+                                            : getToolDisplayName(rawToolName, input);
 
-                                          // Only show additional details for runCommand
-                                          if (
-                                            toolName !== "runCommand" ||
-                                            !input
-                                          )
-                                            return null;
-
-                                          let parsedInput;
+                                        let command = "";
+                                        if (rawToolName === "runCommand" && input) {
                                           try {
-                                            parsedInput =
+                                            const parsedInput =
                                               typeof input === "string"
                                                 ? JSON.parse(input)
                                                 : input;
-                                          } catch {
-                                            return null;
-                                          }
+                                            command = String(
+                                              (
+                                                parsedInput as {
+                                                  command?: string;
+                                                }
+                                              )?.command || ""
+                                            );
+                                          } catch {}
+                                        }
 
-                                          const command = parsedInput.command;
-                                          return command ? (
-                                            <div className="ml-4 text-[10px] text-gray-400 dark:text-gray-600">
-                                              ⚡ Command:{" "}
-                                              <span className="font-mono bg-gray-100 dark:bg-gray-800 px-1 rounded">
-                                                {command.length > 50
-                                                  ? command.substring(0, 50) +
-                                                    "..."
-                                                  : command}
+                                        return (
+                                          <div className="ai-tool-call-row rounded-lg border border-[var(--sidebar-border)] px-3 py-2.5">
+                                            <div className="flex items-center gap-2 text-xs">
+                                              {isRunning ? (
+                                                <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--sidebar-text-secondary)]" />
+                                              ) : (
+                                                <span className="ai-tool-call-dot inline-block h-2 w-2 rounded-full" />
+                                              )}
+                                              <span className="text-[var(--sidebar-text)]">
+                                                {displayToolName}
                                               </span>
                                             </div>
-                                          ) : null;
-                                        })()}
-                                      </div>
-                                    ) : message.activityType ===
-                                      "tool_result" ? (
-                                      // Tool result - show content directly
-                                      <div className="text-xs text-gray-500 dark:text-gray-500 italic">
-                                        <div className="flex items-start gap-1.5">
-                                          {(() => {
-                                            const toolName =
-                                              message.activityData?.toolName;
-                                            const success =
-                                              message.activityData?.success !==
-                                              false;
-                                            switch (toolName) {
-                                              case "listFiles":
-                                                return (
-                                                  <Folder
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
-                                                      success
-                                                        ? "text-green-500"
-                                                        : "text-red-500"
-                                                    }`}
-                                                  />
-                                                );
-                                              case "readFile":
-                                                return (
-                                                  <FileText
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
-                                                      success
-                                                        ? "text-green-500"
-                                                        : "text-red-500"
-                                                    }`}
-                                                  />
-                                                );
-                                              case "writeFile":
-                                                return (
-                                                  <FileEdit
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
-                                                      success
-                                                        ? "text-green-500"
-                                                        : "text-red-500"
-                                                    }`}
-                                                  />
-                                                );
-                                              case "deleteFile":
-                                                return (
-                                                  <Trash2
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
-                                                      success
-                                                        ? "text-green-500"
-                                                        : "text-red-500"
-                                                    }`}
-                                                  />
-                                                );
-                                              case "runCommand":
-                                                return (
-                                                  <TerminalIcon
-                                                    className={`h-3 w-3 mt-0.5 flex-shrink-0 ${
-                                                      success
-                                                        ? "text-green-500"
-                                                        : "text-red-500"
-                                                    }`}
-                                                  />
-                                                );
-                                              default:
-                                                return (
-                                                  <span
-                                                    className={`mt-0.5 flex-shrink-0 ${
-                                                      success
-                                                        ? "text-green-500"
-                                                        : "text-red-500"
-                                                    }`}
-                                                  >
-                                                    ✅
-                                                  </span>
-                                                );
-                                            }
-                                          })()}
-                                          <div className="flex-1">
-                                            {messageContent}
+                                            {command ? (
+                                              <div className="mt-1 text-[10px] text-[var(--sidebar-text-secondary)]">
+                                                Command:{" "}
+                                                <span className="ai-inline-command rounded px-1 font-mono">
+                                                  {command.length > 50
+                                                    ? `${command.substring(0, 50)}...`
+                                                    : command}
+                                                </span>
+                                              </div>
+                                            ) : null}
                                           </div>
-                                        </div>
-                                      </div>
+                                        );
+                                      })()
+                                    ) : message.activityType === "tool_result" ? (
+                                      (() => {
+                                        const rawToolName = String(
+                                          message.activityData?.toolName || "tool"
+                                        );
+                                        const input = message.activityData?.input;
+                                        const displayToolName =
+                                          messageContent &&
+                                          messageContent.trim() &&
+                                          messageContent.trim() !== rawToolName
+                                            ? messageContent.trim()
+                                            : getToolDisplayName(rawToolName, input);
+                                        const success =
+                                          message.activityData?.success !== false;
+                                        return (
+                                          <Tool
+                                            status={
+                                              success
+                                                ? "output-available"
+                                                : "output-error"
+                                            }
+                                            toolName={displayToolName}
+                                          >
+                                            <ToolOutput>
+                                              <MessageResponse className="ai-response-tool">
+                                                {messageContent}
+                                              </MessageResponse>
+                                            </ToolOutput>
+                                          </Tool>
+                                        );
+                                      })()
                                     ) : (
-                                      // Fallback for other activity types with markdown
-                                      <div className="text-sm">
-                                        <MarkdownRenderer
-                                          content={messageContent}
-                                        />
-                                      </div>
+                                      <MessageResponse className="ai-response-normal">
+                                        {messageContent}
+                                      </MessageResponse>
                                     )}
                                   </div>
-                                ) : message.assistantType &&
-                                  message.assistantType === "error" ? (
-                                  <div className="p-3 border rounded-lg bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800">
-                                    <div className="text-red-800 dark:text-red-200 text-sm">
+                                ) : message.assistantType === "error" ? (
+                                  <div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+                                    <div className="text-sm text-red-800 dark:text-red-200">
                                       {messageContent}
                                     </div>
                                   </div>
                                 ) : (
-                                  <div
-                                    className="rounded-lg border p-3"
-                                    style={{
-                                      backgroundColor:
-                                        "var(--sidebar-message-bg)",
-                                      borderColor: "var(--sidebar-border)",
-                                    }}
-                                  >
+                                  <MessageContent className="ai-bubble-assistant">
                                     {message.assistantType === "summary" &&
-                                      message.activityType === "summary" && (
+                                    message.activityType === "summary" ? (
                                       <div
-                                        className="flex items-center gap-2 mb-3 pb-2 border-b"
+                                        className="mb-3 flex items-center gap-2 border-b pb-2"
                                         style={{
                                           borderColor: "var(--sidebar-border)",
                                         }}
@@ -3950,13 +4004,13 @@ Please modify only the selected text according to the instruction and return the
                                           Summarizing the changes
                                         </span>
                                       </div>
-                                    )}
-                                    <MarkdownRenderer
-                                      content={contentForRender}
-                                    />
-                                  </div>
+                                    ) : null}
+                                    <MessageResponse className="ai-response-normal">
+                                      {contentForRender}
+                                    </MessageResponse>
+                                  </MessageContent>
                                 )}
-                              </div>
+                              </Message>
                             )}
                           </div>
                         </div>
@@ -4193,7 +4247,7 @@ Please modify only the selected text according to the instruction and return the
                     <button
                       key={index}
                       onClick={() => handleSamplePrompt(prompt)}
-                      className="sidebar-pill px-3 py-1 text-[11px] rounded-md transition-colors border"
+                      className="ai-suggestion-pill px-3 py-1 text-[11px] rounded-md transition-colors border"
                     >
                       {prompt}
                     </button>
@@ -4206,7 +4260,7 @@ Please modify only the selected text according to the instruction and return the
               className="flex-shrink-0 p-3 border-t"
               style={{ borderTopColor: "var(--sidebar-border)" }}
             >
-              <div className="sidebar-input rounded-md border p-2.5">
+              <div className="sidebar-input ai-composer-shell rounded-xl border p-2.5">
                 <div className="flex items-start gap-2 mb-2">
                   <div className="flex-1">
                     <Mention.Root
@@ -4224,7 +4278,7 @@ Please modify only the selected text according to the instruction and return the
                       <Mention.Input
                         placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
                         disabled={isAIGenerating}
-                      className="sidebar-textarea w-full h-20 bg-transparent text-sm resize-none border-none outline-none"
+                      className="sidebar-textarea ai-composer-input w-full h-20 bg-transparent text-sm resize-none border-none outline-none"
                         onKeyDown={handleKeyDown}
                         asChild
                       >
@@ -4269,7 +4323,7 @@ Please modify only the selected text according to the instruction and return the
                     )}
                 </div>
                 <div
-                  className="flex items-center justify-between mt-2 pt-2 border-t"
+                  className="ai-composer-footer flex items-center justify-between mt-2 pt-2 border-t"
                   style={{ borderTopColor: "var(--sidebar-border)" }}
                 >
                   {isRecording ? (
@@ -4353,7 +4407,7 @@ Please modify only the selected text according to the instruction and return the
                         onClick={() => handleSubmit()}
                         disabled={!instruction.trim() || isAIGenerating}
                         size="sm"
-                        className="flex-shrink-0"
+                        className="ai-primary-action flex-shrink-0"
                       >
                         {isAIGenerating ? (
                           <>

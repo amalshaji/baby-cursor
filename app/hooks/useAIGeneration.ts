@@ -10,6 +10,7 @@ import { useChatActivityStore } from "./useChatActivityStore";
 
 import { z } from "zod";
 import type { ChatMessage, SuggestedCommand, FileUpdate } from "../types";
+import { getToolDisplayName } from "../lib/tool-display";
 
 const cerebras = createCerebras({
   apiKey: "dummy", // Not needed since proxy handles auth
@@ -297,54 +298,6 @@ export function useAIGeneration() {
       createDirectory,
       runCommandAndWait,
     ],
-  );
-
-  // Helper function to get user-friendly tool display names with parameters
-  const getToolDisplayName = useCallback(
-    (toolName: string, input: unknown): string => {
-      let parsedInput;
-      try {
-        parsedInput = typeof input === "string" ? JSON.parse(input) : input;
-      } catch {
-        parsedInput = input;
-      }
-
-      switch (toolName) {
-        case "listFiles":
-          const dirPath = parsedInput?.directoryPath || ".";
-          const dirDisplay = dirPath === "." ? "current directory" : dirPath;
-          return `Exploring ${dirDisplay}`;
-        case "readFile":
-          const readFilePath = parsedInput?.filePath;
-          const readFileName = readFilePath
-            ? readFilePath.split("/").pop() || readFilePath
-            : "file";
-          return `Reading file ${readFileName}`;
-        case "writeFile":
-          const writeFilePath = parsedInput?.filePath;
-          const writeFileName = writeFilePath
-            ? writeFilePath.split("/").pop() || writeFilePath
-            : "file";
-          return `Editing file ${writeFileName}`;
-        case "deleteFile":
-          const deleteFilePath = parsedInput?.filePath;
-          const deleteFileName = deleteFilePath
-            ? deleteFilePath.split("/").pop() || deleteFilePath
-            : "file";
-          return `Removing file ${deleteFileName}`;
-        case "runCommand":
-          const command = parsedInput?.command;
-          if (command) {
-            const shortCommand =
-              command.length > 40 ? command.substring(0, 40) + "..." : command;
-            return `Running command: ${shortCommand}`;
-          }
-          return "Running command";
-        default:
-          return `Executing ${toolName}`;
-      }
-    },
-    [],
   );
 
   const generate = useCallback(
@@ -740,7 +693,6 @@ export function useAIGeneration() {
       addChatActivityMessage,
       updateChatActivityMessage,
       getRecentMessages,
-      getToolDisplayName,
     ],
   );
 

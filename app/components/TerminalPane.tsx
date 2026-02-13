@@ -30,7 +30,7 @@ export default function TerminalPane({
     if (!show) return null;
     return (
         <div
-            className="border-t relative bg-white dark:bg-[#1a1a1a] z-20 flex-shrink-0 overflow-hidden"
+            className="border-t relative bg-white dark:bg-[#1a1a1a] z-20 flex-shrink-0 overflow-hidden ai-panel ai-terminal-pane"
             style={{ height: `${height}px`, borderTopColor: "var(--sidebar-border)" }}
         >
             <div
@@ -53,5 +53,4 @@ export default function TerminalPane({
         </div>
     );
 }
-
 

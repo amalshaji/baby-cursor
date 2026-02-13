@@ -1,6 +1,7 @@
 "use client";
 
 import { Editor, DiffEditor } from "@monaco-editor/react";
+import { FileDiff } from "@pierre/diffs/react";
 import React, {
   useState,
   useRef,
@@ -9,12 +10,14 @@ import React, {
   useImperativeHandle,
   useEffect,
 } from "react";
+import type { FileDiffOptions, HunkData } from "@pierre/diffs";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore - Monaco editor types not available in production build environment
 import type { editor } from "monaco-editor";
 
 import { useTheme } from "../contexts/ThemeContext";
+import { buildFileDiffFromContents } from "../lib/diff-ops";
 
 // Minimal TypeScript worker interfaces to avoid using 'any'
 type TypeScriptWorkerAccessor = (
@@ -58,6 +61,9 @@ interface CodeEditorProps {
   pendingInlineCode?: string | null;
   onAcceptInlineEdit?: () => void;
   onRejectInlineEdit?: () => void;
+  diffRenderer?: "pierre" | "monaco";
+  onAcceptHunk?: (hunkIndex: number) => void;
+  onRejectHunk?: (hunkIndex: number) => void;
 }
 
 type MonacoMarker = {
@@ -93,6 +99,9 @@ function CodeEditorInternal(
     pendingInlineCode,
     onAcceptInlineEdit,
     onRejectInlineEdit,
+    diffRenderer,
+    onAcceptHunk,
+    onRejectHunk,
   }: CodeEditorProps,
   ref: React.Ref<CodeEditorRef>
 ) {
@@ -118,6 +127,11 @@ function CodeEditorInternal(
 
   const currentValue =
     externalValue !== undefined ? externalValue : internalValue;
+  const resolvedDiffRenderer: "pierre" | "monaco" =
+    diffRenderer ??
+    (process.env.NEXT_PUBLIC_DIFF_RENDERER === "monaco"
+      ? "monaco"
+      : "pierre");
 
   const handleEditorChange = (value: string | undefined) => {
     if (externalValue === undefined) {
@@ -515,6 +529,115 @@ function CodeEditorInternal(
     };
   }, [diffCode, diffBase, currentValue, language]);
 
+  const pierreFileDiff = React.useMemo(() => {
+    if (!memoizedDiffContent) return null;
+    try {
+      return buildFileDiffFromContents({
+        fileName: path ?? "untitled.ts",
+        baseContent: memoizedDiffContent.original,
+        pendingContent: memoizedDiffContent.modified,
+      });
+    } catch (error) {
+      console.warn("Failed to build Pierre diff metadata:", error);
+      return null;
+    }
+  }, [memoizedDiffContent, path]);
+
+  const canUsePierreDiff =
+    resolvedDiffRenderer === "pierre" &&
+    !!memoizedDiffContent &&
+    pierreFileDiff !== null;
+
+  const pierreDiffOptions = React.useMemo<FileDiffOptions<undefined>>(
+    () => ({
+      theme: currentTheme === "dark" ? "pierre-dark" : "pierre-light",
+      themeType: currentTheme === "dark" ? "dark" : "light",
+      diffStyle: "unified",
+      lineDiffType: "word",
+      overflow: "scroll",
+      // Keep unchanged regions visible so the diff feels like a full editor view.
+      expandUnchanged: true,
+      expansionLineCount: 1000000,
+      // Apply overrides inside Pierre's shadow-root styles so Monaco background wins.
+      unsafeCSS: `
+        [data-diffs-header],
+        [data-diffs],
+        [data-error-wrapper] {
+          --diffs-light-bg: #ffffff !important;
+          --diffs-dark-bg: #1e1e1e !important;
+          --diffs-bg: light-dark(var(--diffs-light-bg), var(--diffs-dark-bg)) !important;
+          background-color: var(--diffs-bg) !important;
+        }
+
+        [data-line],
+        [data-column-number] {
+          background-color: var(--diffs-line-bg, var(--diffs-bg)) !important;
+        }
+
+        [data-separator='metadata'],
+        [data-separator]:empty,
+        [data-expand-button],
+        [data-separator-content] {
+          background-color: color-mix(in lab, var(--diffs-bg) 96%, var(--diffs-fg)) !important;
+        }
+      `,
+      disableFileHeader: true,
+      hunkSeparators: (hunk: HunkData) => {
+        const wrapper = document.createElement("div");
+        wrapper.className = "pierre-hunk-separator";
+
+        const label = document.createElement("span");
+        label.className = "pierre-hunk-label";
+        label.textContent = `Change #${hunk.hunkIndex + 1}`;
+        wrapper.appendChild(label);
+
+        if (onAcceptHunk || onRejectHunk) {
+          const actions = document.createElement("div");
+          actions.className = "pierre-hunk-actions";
+
+          if (onAcceptHunk) {
+            const acceptBtn = document.createElement("button");
+            acceptBtn.type = "button";
+            acceptBtn.className = "pierre-hunk-action pierre-hunk-action-accept";
+            acceptBtn.textContent = "Accept";
+            acceptBtn.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onAcceptHunk(hunk.hunkIndex);
+            });
+            actions.appendChild(acceptBtn);
+          }
+
+          if (onRejectHunk) {
+            const rejectBtn = document.createElement("button");
+            rejectBtn.type = "button";
+            rejectBtn.className = "pierre-hunk-action pierre-hunk-action-reject";
+            rejectBtn.textContent = "Reject";
+            rejectBtn.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onRejectHunk(hunk.hunkIndex);
+            });
+            actions.appendChild(rejectBtn);
+          }
+
+          wrapper.appendChild(actions);
+        }
+
+        return wrapper;
+      },
+    }),
+    [currentTheme, onAcceptHunk, onRejectHunk]
+  );
+
+  useEffect(() => {
+    if (canUsePierreDiff) {
+      // Monaco diff API is unavailable in Pierre mode.
+      diffEditorRef.current = null;
+      setIsEditorReady(true);
+    }
+  }, [canUsePierreDiff, memoizedDiffContent, path]);
+
   // Update language without remounting editor to prevent flashing
   useEffect(() => {
     if (!isEditorReady) return;
@@ -661,16 +784,31 @@ function CodeEditorInternal(
         }`}
       >
         {memoizedDiffContent ? (
-          <DiffEditor
-            key={`diff-${path || "default"}`} // Stable key per file path
-            height={height}
-            language={memoizedDiffContent.language}
-            original={memoizedDiffContent.original}
-            modified={memoizedDiffContent.modified}
-            theme={diffTheme}
-            onMount={handleDiffEditorDidMount}
-            options={diffEditorOptions}
-          />
+          canUsePierreDiff && pierreFileDiff ? (
+            <div
+              className="h-full overflow-auto pierre-diff-shell"
+              style={{ paddingBottom: Math.max(0, bottomPadding) }}
+            >
+              <FileDiff
+                key={`pierre-diff-${path || "default"}`}
+                fileDiff={pierreFileDiff}
+                options={pierreDiffOptions}
+                className="pierre-diff-view"
+                style={{ height: "100%" }}
+              />
+            </div>
+          ) : (
+            <DiffEditor
+              key={`diff-${path || "default"}`} // Stable key per file path
+              height={height}
+              language={memoizedDiffContent.language}
+              original={memoizedDiffContent.original}
+              modified={memoizedDiffContent.modified}
+              theme={diffTheme}
+              onMount={handleDiffEditorDidMount}
+              options={diffEditorOptions}
+            />
+          )
         ) : (
           <Editor
             key={`editor-${path || "default"}`} // Stable key per file path

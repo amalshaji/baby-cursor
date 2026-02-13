@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
+import "streamdown/styles.css";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
