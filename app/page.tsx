@@ -390,7 +390,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const updateIsChatAtBottom = useCallback(() => {
     const el = listOuterRef.current;
     if (!el) return;
-    const threshold = 24;
+    const threshold = 64;
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = remaining <= threshold;
     shouldAutoScrollRef.current = atBottom;
@@ -403,6 +403,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     },
     [updateIsChatAtBottom]
   );
+  const enableAutoScroll = useCallback(() => {
+    shouldAutoScrollRef.current = true;
+    setIsChatAtBottom(true);
+  }, []);
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
@@ -717,21 +721,30 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   }, [filteredMessages.length, lastMessageContent, isChatAtBottom, scrollListToBottom]);
 
   useEffect(() => {
-    updateIsChatAtBottom();
-  }, [filteredMessages.length, lastMessageContent, updateIsChatAtBottom]);
+    // Only recalc on structural changes; recalculating on every token stream can
+    // temporarily mark the list as "not at bottom" before measurements settle.
+    const id = requestAnimationFrame(() => {
+      updateIsChatAtBottom();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [filteredMessages.length, updateIsChatAtBottom]);
 
   useEffect(() => {
-    if (
-      !isAIGenerating ||
-      filteredMessages.length === 0 ||
-      !shouldAutoScrollRef.current
-    )
+    if (!isAIGenerating || filteredMessages.length === 0)
       return;
+    if (!shouldAutoScrollRef.current && !isListNearBottom()) return;
+    shouldAutoScrollRef.current = true;
     const id = requestAnimationFrame(() => {
       scrollListToBottom();
     });
     return () => cancelAnimationFrame(id);
-  }, [isAIGenerating, filteredMessages.length, lastMessageContent, scrollListToBottom]);
+  }, [
+    isAIGenerating,
+    filteredMessages.length,
+    lastMessageContent,
+    isListNearBottom,
+    scrollListToBottom,
+  ]);
 
   useEffect(() => {
     sizeMapRef.current = {};
@@ -2269,6 +2282,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
+    enableAutoScroll();
 
     // TODO: Default-skip any pending commands in activity store
     // For now, skip command rejection logic
@@ -2290,6 +2304,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
     addActivityMessage(userMessage);
     setIsAIGenerating(true);
+    requestAnimationFrame(() => {
+      scrollListToBottom();
+    });
 
     // Add user message to the AI hook's chat history store for context
     const hookUserMessage = {
