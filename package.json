@@ -28,7 +28,7 @@
     "@webcontainer/api": "^1.6.1",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-web-links": "^0.11.0",
-    "ai": "^5.0.22",
+    "ai": "^5.0.52",
     "ansi-to-html": "^0.7.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
