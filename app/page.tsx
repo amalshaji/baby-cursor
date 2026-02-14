@@ -26,10 +26,19 @@ import {
 import * as Mention from "@diceui/mention";
 import {
   Eye,
+  FileCode2,
+  FileJson,
+  FilePlus2,
+  FileText,
+  FolderOpen,
+  FolderPlus,
   Github,
   LoaderCircle,
+  MessageSquarePlus,
   Mic,
   MicOff,
+  PanelLeft,
+  PanelLeftClose,
   RotateCw,
   Square,
   TerminalIcon,
@@ -149,9 +158,9 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-left-sidebar-width");
-      return saved ? parseInt(saved, 10) : 280;
+      return saved ? parseInt(saved, 10) : 240;
     }
-    return 280;
+    return 240;
   });
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
@@ -159,11 +168,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (saved) return parseInt(saved, 10);
       // Derive a sane default based on viewport width: ~28% clamped between 320 and 480px
       const vw = Math.round(window.innerWidth * 0.28);
-      const minDefault = 320;
-      const maxDefault = 480;
+      const minDefault = 340;
+      const maxDefault = 460;
       return Math.max(minDefault, Math.min(maxDefault, vw));
     }
-    return 320;
+    return 360;
   });
   const [isResizing, setIsResizing] = useState(false);
   const [isResizingLeft, setIsResizingLeft] = useState(false);
@@ -223,16 +232,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     string | null
   >(null);
   // UI: show/hide left file explorer pane
-  const [showFileExplorer, setShowFileExplorer] = useState(false);
+  const [showFileExplorer, setShowFileExplorer] = useState(true);
   const selectedModel = "gpt-oss-120b";
   const [instruction, setInstruction] = useState("");
   const instructionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
-  // File mention data for instructions textarea
-  const [mentionData, setMentionData] = useState<
-    Array<{ id: string; name: string }>
-  >([]);
   // Key to force Mention component reset
   const [mentionResetKey, setMentionResetKey] = useState(0);
   const [suggestedCommands, setSuggestedCommands] = useState<
@@ -286,15 +291,43 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     []
   );
 
-  // Update mention data when files change (use full paths for uniqueness and display)
-  useEffect(() => {
-    const uniquePaths = new Set<string>();
-    for (const f of files) uniquePaths.add(f.path);
-    const data = Array.from(uniquePaths).map((path) => ({
-      id: path,
-      name: displayPath(path),
-    }));
-    setMentionData(data);
+  const mentionData = useMemo<
+    Array<{
+      id: string;
+      mentionValue: string;
+      fileName: string;
+      parentPath: string;
+      language: string;
+    }>
+  >(() => {
+    const byPath = new Map<
+      string,
+      {
+        id: string;
+        mentionValue: string;
+        fileName: string;
+        parentPath: string;
+        language: string;
+      }
+    >();
+    for (const f of files) {
+      const mentionValue = displayPath(f.path);
+      const slash = mentionValue.lastIndexOf("/");
+      const fileName = slash >= 0 ? mentionValue.slice(slash + 1) : mentionValue;
+      const parentPath = slash >= 0 ? mentionValue.slice(0, slash) : "";
+      byPath.set(f.path, {
+        id: f.path,
+        mentionValue,
+        fileName,
+        parentPath: parentPath || "root",
+        language: f.language || getLanguageFromFileName(f.name),
+      });
+    }
+    return Array.from(byPath.values()).sort((a, b) => {
+      const byName = a.fileName.localeCompare(b.fileName);
+      if (byName !== 0) return byName;
+      return a.mentionValue.localeCompare(b.mentionValue);
+    });
   }, [files, displayPath]);
 
   const [hasUsedInstructions, setHasUsedInstructions] = useState(false);
@@ -317,11 +350,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     return remaining <= threshold;
   }, []);
 
-  const scrollListToBottom = useCallback(() => {
-    const count = filteredCountRef.current;
-    if (count <= 0) return;
-    listRef.current?.scrollToItem(count - 1, "end");
-  }, []);
+  const scrollListToBottom = useCallback(
+    (behavior: ScrollBehavior = "smooth") => {
+      const el = listOuterRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior });
+        return;
+      }
+      const count = filteredCountRef.current;
+      if (count <= 0) return;
+      listRef.current?.scrollToItem(count - 1, "end");
+    },
+    []
+  );
 
   const resetListAfterIndex = useCallback(
     (index: number) => {
@@ -329,7 +370,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       listRef.current?.resetAfterIndex(index, true);
       if (stickToBottom) {
         requestAnimationFrame(() => {
-          scrollListToBottom();
+          scrollListToBottom("auto");
         });
       }
     },
@@ -369,7 +410,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     [resetListAfterIndex]
   );
   const [containerHeight, setContainerHeight] = useState<number>(0);
-  const [isChatAtBottom, setIsChatAtBottom] = useState(true);
   useEffect(() => {
     const el = chatContainerRef.current;
     if (!el) return;
@@ -394,7 +434,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = remaining <= threshold;
     shouldAutoScrollRef.current = atBottom;
-    setIsChatAtBottom(atBottom);
   }, []);
   const handleListScroll = useCallback(
     ({ scrollUpdateWasRequested }: { scrollUpdateWasRequested: boolean }) => {
@@ -405,7 +444,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   );
   const enableAutoScroll = useCallback(() => {
     shouldAutoScrollRef.current = true;
-    setIsChatAtBottom(true);
   }, []);
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
@@ -716,9 +754,14 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   }, [filteredMessages]);
   useEffect(() => {
     if (filteredMessages.length > 0 && shouldAutoScrollRef.current) {
-      scrollListToBottom();
+      scrollListToBottom(isAIGenerating ? "auto" : "smooth");
     }
-  }, [filteredMessages.length, lastMessageContent, isChatAtBottom, scrollListToBottom]);
+  }, [
+    filteredMessages.length,
+    lastMessageContent,
+    isAIGenerating,
+    scrollListToBottom,
+  ]);
 
   useEffect(() => {
     // Only recalc on structural changes; recalculating on every token stream can
@@ -735,7 +778,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     if (!shouldAutoScrollRef.current && !isListNearBottom()) return;
     shouldAutoScrollRef.current = true;
     const id = requestAnimationFrame(() => {
-      scrollListToBottom();
+      scrollListToBottom("auto");
     });
     return () => cancelAnimationFrame(id);
   }, [
@@ -2305,7 +2348,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     addActivityMessage(userMessage);
     setIsAIGenerating(true);
     requestAnimationFrame(() => {
-      scrollListToBottom();
+      scrollListToBottom("smooth");
     });
 
     // Add user message to the AI hook's chat history store for context
@@ -3318,6 +3361,15 @@ Please modify only the selected text according to the instruction and return the
     "Write a function to fetch data from GitHub API",
     "Explain this code",
   ];
+  const getMentionIcon = (language: string) => {
+    if (language === "json") {
+      return <FileJson className="h-3.5 w-3.5 text-amber-500" />;
+    }
+    if (language === "markdown" || language === "plaintext") {
+      return <FileText className="h-3.5 w-3.5 text-slate-500" />;
+    }
+    return <FileCode2 className="h-3.5 w-3.5 text-blue-500" />;
+  };
 
   return (
     <div
@@ -3382,50 +3434,69 @@ Please modify only the selected text according to the instruction and return the
           <div
             className={`absolute top-0 right-0 w-1 h-full cursor-ew-resize transition-all z-10 ${
               isResizingLeft
-                ? "bg-blue-500 opacity-100"
-                : "hover:bg-blue-500 hover:opacity-50"
+                ? "bg-[var(--sidebar-border)] opacity-100"
+                : "hover:bg-[var(--sidebar-border)] hover:opacity-80"
             }`}
             onMouseDown={handleLeftResizeStart}
             title="Drag to resize file explorer"
           />
+          <div
+            className="flex-shrink-0 h-8 px-2 border-b flex items-center justify-between"
+            style={{
+              backgroundColor: "var(--sidebar-header-bg)",
+              borderBottomColor: "var(--sidebar-border)",
+            }}
+          >
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="h-6 w-6 rounded-sm flex items-center justify-center hover:bg-[var(--sidebar-hover-bg)]"
+                title="New file"
+                style={{ color: "var(--sidebar-text-secondary)" }}
+                onClick={() => createNewFile()}
+              >
+                <FilePlus2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                className="h-6 w-6 rounded-sm flex items-center justify-center hover:bg-[var(--sidebar-hover-bg)]"
+                title="New folder"
+                style={{ color: "var(--sidebar-text-secondary)" }}
+                onClick={createNewFolder}
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div
+              className="text-[10px] font-semibold tracking-[0.08em]"
+              style={{ color: "var(--sidebar-text-secondary)" }}
+            >
+              BABY-CURSOR
+            </div>
+          </div>
           {/* File Explorer Header */}
           <div
-            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between"
+            className="flex-shrink-0 px-3 py-1.5 border-b flex items-center justify-between"
             style={{
               backgroundColor: "var(--sidebar-header-bg)",
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
             <div
-              className="text-[13px] font-medium"
+              className="text-[11px] font-semibold tracking-wide uppercase"
               style={{ color: "var(--sidebar-text)" }}
             >
-              Files
+              Explorer
             </div>
             <div className="flex items-center gap-1">
               <button
-                onClick={() => createNewFile()}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
-                title="New File"
-                style={{ color: "var(--sidebar-text)" }}
-              >
-                📄
-              </button>
-              <button
-                onClick={createNewFolder}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
-                title="New Folder"
-                style={{ color: "var(--sidebar-text)" }}
-              >
-                📁
-              </button>
-              <button
                 onClick={() => setShowFileExplorer(false)}
-                className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded-sm transition-colors"
+                type="button"
+                className="p-1.5 text-xs rounded-sm transition-colors hover:bg-[var(--sidebar-hover-bg)]"
                 title="Hide Explorer"
                 style={{ color: "var(--sidebar-text)" }}
               >
-                ×
+                <PanelLeftClose className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
@@ -3464,133 +3535,104 @@ Please modify only the selected text according to the instruction and return the
         >
           {/* Editor Header */}
           <div
-            className="flex-shrink-0 p-1.5 border-b flex items-center justify-between ai-toolbar"
+            className="flex-shrink-0 border-b ai-toolbar"
             style={{
               backgroundColor: "var(--sidebar-header-bg)",
               borderBottomColor: "var(--sidebar-border)",
             }}
           >
-            <div className="flex items-start gap-3 min-w-0">
-              {/* File and project meta */}
-              <div className="flex flex-col min-w-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div
-                    className="text-[13px] font-semibold truncate"
-                    style={{ color: "var(--sidebar-text)" }}
+            <div
+              className="h-8 px-2 border-b flex items-center justify-between"
+              style={{ borderBottomColor: "var(--sidebar-border)" }}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                {!showFileExplorer && (
+                  <button
+                    type="button"
+                    className="h-6 w-6 rounded-sm flex items-center justify-center hover:bg-[var(--sidebar-hover-bg)]"
+                    onClick={() => setShowFileExplorer(true)}
+                    title="Show explorer"
+                    style={{ color: "var(--sidebar-text-secondary)" }}
                   >
-                    {activeFile?.name || "No file selected"}
-                  </div>
-                  {files.length > 1 && (
-                    <span
-                      className="px-2 py-0.5 rounded-md text-[11px]"
-                      style={{
-                        backgroundColor: "var(--sidebar-pill-bg)",
-                        color: "var(--sidebar-pill-text)",
-                        border: `1px solid var(--sidebar-pill-border)`,
-                      }}
-                    >
-                      {files.findIndex((f) => f.isActive) + 1} of {files.length}
-                    </span>
-                  )}
-                  {syncingFromWebContainer.current && (
-                    <span
-                      className="flex items-center gap-1 text-xs"
-                      style={{ color: "var(--sidebar-text-secondary)" }}
-                    >
-                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                      Syncing
-                    </span>
-                  )}
+                    <PanelLeft className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <div className="ai-editor-tab px-2.5 h-6 rounded-sm border flex items-center text-[11px] min-w-0">
+                  <span className="truncate">
+                    {activeFile?.name || "Untitled"}
+                  </span>
                 </div>
-                {activeProjectMeta && (
-                  <div className="flex items-center gap-2 mt-0.5 min-w-0">
-                    <div
-                      className="text-[11px] font-medium truncate"
-                      style={{ color: "var(--sidebar-text)" }}
-                    >
-                      {activeProjectMeta.name}
-                    </div>
-                    {activeProjectMeta.description && (
-                      <div
-                        className="text-[11px] opacity-70 truncate"
-                        style={{ color: "var(--sidebar-text)" }}
-                      >
-                        {activeProjectMeta.description}
-                      </div>
-                    )}
-                  </div>
+                {syncingFromWebContainer.current && (
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--sidebar-text-secondary)]" />
                 )}
               </div>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <a
-                href="https://github.com/amalshaji/baby-cursor"
-                target="_blank"
-                rel="noreferrer"
-                title="Open repository"
-              >
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="flex items-center gap-1.5"
-                >
-                  <Github className="h-4 w-4" />
-                  <span className="text-[11px] font-medium text-gray-700 dark:text-gray-200">
-                    amalshaji/baby-cursor
-                  </span>
-                </Button>
-              </a>
-
-              {/* WebContainer status */}
               <div className="flex items-center gap-1">
-                <div className="w-4 h-4 flex items-center justify-center">
-                  {isReady ? (
-                    <div className="w-2 h-2 rounded-full bg-green-500"></div>
-                  ) : error ? (
-                    <div className="w-2 h-2 rounded-full bg-red-500"></div>
-                  ) : (
-                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                  )}
-                </div>
-                <span
-                  className="text-[11px] cursor-help"
+                <button
+                  type="button"
+                  className="h-6 w-6 rounded-sm flex items-center justify-center hover:bg-[var(--sidebar-hover-bg)]"
+                  onClick={() => setShowTerminal(!showTerminal)}
+                  title="Toggle terminal (Ctrl+`)"
                   style={{ color: "var(--sidebar-text-secondary)" }}
-                  title={
-                    error
-                      ? `Error: ${error}`
-                      : isReady
-                      ? "WebContainer runtime is ready"
-                      : "Initializing WebContainer runtime..."
-                  }
                 >
-                  {isReady
-                    ? "Runtime Ready"
-                    : error
-                    ? "Runtime Error"
-                    : "Starting Runtime..."}
+                  <TerminalIcon className="h-3.5 w-3.5" />
+                </button>
+                <a
+                  href="https://github.com/amalshaji/baby-cursor"
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Open repository"
+                  className="h-6 w-6 rounded-sm flex items-center justify-center hover:bg-[var(--sidebar-hover-bg)]"
+                  style={{ color: "var(--sidebar-text-secondary)" }}
+                >
+                  <Github className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </div>
+            <div className="h-8 px-3 flex items-center justify-between">
+              <div
+                className="text-[11px] truncate"
+                style={{ color: "var(--sidebar-text-secondary)" }}
+              >
+                {displayPath(activeFile?.path)}{" "}
+                {activeFile?.path ? ">" : ""}
+                {" "}
+                <span style={{ color: "var(--sidebar-text)" }}>
+                  {activeFile?.name}
                 </span>
               </div>
-
-              {/* Terminal toggle - always visible */}
-              <div className="flex items-center gap-1.5">
-                <Button
-                  onClick={() => {
-                    console.log(
-                      "Terminal button clicked, current state:",
-                      showTerminal
-                    );
-                    setShowTerminal(!showTerminal);
-                  }}
-                  size="sm"
-                  variant={showTerminal ? "default" : "outline"}
-                  title="Toggle terminal (Ctrl+`)"
-                  className="flex items-center gap-1"
-                >
-                  <TerminalIcon className="size-4" />
-                  <span className="text-[11px]">Terminal</span>
-                  <span className="text-[10px] text-gray-400">(Ctrl+`)</span>
-                </Button>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1">
+                  <div className="w-4 h-4 flex items-center justify-center">
+                    {isReady ? (
+                      <div className="w-2 h-2 rounded-full bg-green-500"></div>
+                    ) : error ? (
+                      <div className="w-2 h-2 rounded-full bg-red-500"></div>
+                    ) : (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                  </div>
+                  <span
+                    className="text-[10px]"
+                    style={{ color: "var(--sidebar-text-secondary)" }}
+                  >
+                    {isReady
+                      ? "Runtime Ready"
+                      : error
+                      ? "Runtime Error"
+                      : "Starting Runtime..."}
+                  </span>
+                </div>
+                {activeProjectMeta && (
+                  <span
+                    className="text-[10px] px-1.5 py-0.5 rounded-sm border"
+                    style={{
+                      color: "var(--sidebar-text-secondary)",
+                      borderColor: "var(--sidebar-border)",
+                    }}
+                  >
+                    {activeProjectMeta.name}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -3681,52 +3723,66 @@ Please modify only the selected text according to the instruction and return the
           ref={resizeRef}
           className={`absolute left-0 top-0 w-1 h-full cursor-ew-resize transition-all z-10 ${
             isResizing
-              ? "bg-blue-500 opacity-100"
-              : "hover:bg-blue-500 hover:opacity-50"
+              ? "bg-[var(--sidebar-border)] opacity-100"
+              : "hover:bg-[var(--sidebar-border)] hover:opacity-80"
           }`}
           onMouseDown={handleResizeStart}
           title="Drag to resize sidebar"
         />
         {/* Header with controls */}
         <div
-          className="flex-shrink-0 p-1.5 border-b flex items-center justify-between sidebar-header ai-toolbar"
+          className="flex-shrink-0 border-b sidebar-header ai-toolbar"
           style={{
             backgroundColor: "var(--sidebar-header-bg)",
             borderBottomColor: "var(--sidebar-border)",
           }}
         >
-          <div>
-            <div
-              className="text-[13px] font-medium"
-              style={{ color: "var(--sidebar-text)" }}
-            >
-              Baby Cursor
+          <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+            <div>
+              <div
+                className="text-[12px] font-medium"
+                style={{ color: "var(--sidebar-text)" }}
+              >
+                Baby Cursor
+              </div>
+              <div
+                className="text-[10px]"
+                style={{ color: "var(--sidebar-text-secondary)" }}
+              >
+                JS • TS • HTML Editor
+              </div>
             </div>
-            <div
-              className="text-[11px] opacity-70"
-              style={{ color: "var(--sidebar-text)" }}
-            >
-              JS • TS • HTML Editor
+            <div className="flex items-center gap-1.5">
+              <ThemeSwitcher />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    onClick={() => setProjectsDialogOpen(true)}
+                    className="h-7 w-7 p-0"
+                    size="sm"
+                    variant="outline"
+                    aria-label="Manage projects"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Manage Projects</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    onClick={handleNewChat}
+                    className="h-7 w-7 p-0"
+                    size="sm"
+                    variant="default"
+                    aria-label="New chat"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>New Chat</TooltipContent>
+              </Tooltip>
             </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <ThemeSwitcher />
-            <Button
-              onClick={() => setProjectsDialogOpen(true)}
-              className="text-[11px]"
-              size="sm"
-              variant="outline"
-            >
-              Manage Projects
-            </Button>
-            <Button
-              onClick={handleNewChat}
-              className="text-[11px]"
-              size="sm"
-              variant="default"
-            >
-              New Chat
-            </Button>
           </div>
         </div>
 
@@ -3741,16 +3797,16 @@ Please modify only the selected text according to the instruction and return the
                 variant="ghost"
                 className={`ai-tab-button flex-1 justify-center border-b-2 rounded-none text-xs ${
                   activeSidebarTab === "assistant"
-                    ? "ai-tab-button-active border-blue-500"
+                    ? "ai-tab-button-active border-[var(--ai-accent)]"
                     : "border-transparent"
                 }`}
               >
               <Image
                 src="/icon.svg"
                 alt="Baby Cursor"
-                width={16}
-                height={16}
-                className="h-4 w-4 mr-2 inline-block align-[-2px]"
+                width={14}
+                height={14}
+                className="h-3.5 w-3.5 mr-1.5"
               />
               Baby Cursor
             </Button>
@@ -3760,13 +3816,13 @@ Please modify only the selected text according to the instruction and return the
                 variant="ghost"
                 className={`ai-tab-button flex-1 justify-center border-b-2 rounded-none text-xs disabled:opacity-50 disabled:cursor-not-allowed ${
                   activeSidebarTab === "preview"
-                    ? "ai-tab-button-active border-blue-500"
+                    ? "ai-tab-button-active border-[var(--ai-accent)]"
                     : "border-transparent"
                 }`}
                 title={!serverUrl ? "No server running" : "View live preview"}
               >
               <Eye className="h-4 w-4 mr-2" />
-              Preview {!serverUrl && "(start server first)"}
+              Preview
             </Button>
           </div>
         </div>
@@ -3785,7 +3841,7 @@ Please modify only the selected text according to the instruction and return the
         {activeSidebarTab === "assistant" && (
           <React.Fragment>
             {/* Activity Messages as Chat History */}
-            <div ref={chatContainerRef} className="flex-1 p-3 overflow-hidden ai-chat-surface">
+            <div ref={chatContainerRef} className="flex-1 px-2 py-1.5 overflow-hidden ai-chat-surface">
               {activityMessages.length === 0 ? (
                 <div
                   className="text-sm"
@@ -3801,6 +3857,9 @@ Please modify only the selected text according to the instruction and return the
                     outerRef={listOuterRef}
                     height={containerHeight || 0}
                     width={"100%"}
+                    style={{
+                      scrollBehavior: isAIGenerating ? "auto" : "smooth",
+                    }}
                     itemCount={filteredMessages.length}
                     itemKey={(index, data) => data[index]?.id ?? index}
                     itemSize={getRowSize}
@@ -3838,21 +3897,22 @@ Please modify only the selected text according to the instruction and return the
                           >
                             {message.type === "user" ? (
                               <Message from="user" className="mb-2">
-                                <div className="mb-2 flex items-center gap-2 self-stretch">
-                                  <div className="h-2 w-2 rounded-full bg-blue-500" />
-                                  <span
-                                    className="text-xs font-medium"
-                                    style={{ color: "var(--sidebar-text)" }}
-                                  >
+                                <div className="mb-1.5 flex items-center gap-1.5 self-stretch">
+                                  <span className="text-[11px] font-medium text-[var(--sidebar-text-secondary)]">
                                     You
                                   </span>
-                                  <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                                  <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                                    •
+                                  </span>
+                                  <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
                                     {message.timestamp.toLocaleTimeString()}
                                   </span>
                                 </div>
-                                <MessageContent className="rounded-xl ai-bubble-user">
+                                <MessageContent className="rounded-md ai-bubble-user ai-activity-card ai-activity-card-user p-2">
                                   <div className="flex items-center gap-2">
-                                    <div className="text-sm flex-1">{messageContent}</div>
+                                    <div className="text-[12px] leading-5 flex-1">
+                                      {messageContent}
+                                    </div>
                                     <Tooltip>
                                       <TooltipTrigger asChild>
                                         <Button
@@ -3861,9 +3921,9 @@ Please modify only the selected text according to the instruction and return the
                                           }
                                           variant="ghost"
                                           size="sm"
-                                          className="h-6 px-2"
+                                          className="h-5 w-5 p-0"
                                         >
-                                          <Undo2 className="h-3.5 w-3.5" />
+                                          <Undo2 className="h-3 w-3" />
                                         </Button>
                                       </TooltipTrigger>
                                       <TooltipContent>
@@ -3876,15 +3936,14 @@ Please modify only the selected text according to the instruction and return the
                             ) : (
                               <Message from="assistant">
                                 {showHeader ? (
-                                  <div className="mb-3 flex items-center gap-2">
-                                    <div className="h-2 w-2 rounded-full bg-green-500" />
-                                    <span
-                                      className="text-xs font-medium"
-                                      style={{ color: "var(--sidebar-text)" }}
-                                    >
+                                  <div className="mb-1.5 flex items-center gap-1.5">
+                                    <span className="text-[11px] font-medium text-[var(--sidebar-text-secondary)]">
                                       Baby Cursor
                                     </span>
-                                    <span className="text-xs text-gray-500 dark:text-[#6a6a6a]">
+                                    <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                                      •
+                                    </span>
+                                    <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
                                       {message.timestamp.toLocaleTimeString()}
                                     </span>
                                   </div>
@@ -3935,7 +3994,7 @@ Please modify only the selected text according to the instruction and return the
                                         }
 
                                         return (
-                                          <div className="ai-tool-call-row rounded-lg border border-[var(--sidebar-border)] px-3 py-2.5">
+                                          <div className="ai-tool-call-row ai-activity-card rounded-md border border-[var(--sidebar-border)] px-3 py-2">
                                             <div className="flex items-center gap-2 text-xs">
                                               {isRunning ? (
                                                 <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--sidebar-text-secondary)]" />
@@ -3997,23 +4056,23 @@ Please modify only the selected text according to the instruction and return the
                                     )}
                                   </div>
                                 ) : message.assistantType === "error" ? (
-                                  <div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
-                                    <div className="text-sm text-red-800 dark:text-red-200">
+                                  <div className="rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
+                                    <div className="text-[12px] text-red-800 dark:text-red-200">
                                       {messageContent}
                                     </div>
                                   </div>
                                 ) : (
-                                  <MessageContent className="ai-bubble-assistant">
+                                  <MessageContent className="ai-bubble-assistant ai-activity-card rounded-md">
                                     {message.assistantType === "summary" &&
                                     message.activityType === "summary" ? (
                                       <div
-                                        className="mb-3 flex items-center gap-2 border-b pb-2"
+                                        className="mb-2 flex items-center gap-2 border-b pb-1.5"
                                         style={{
                                           borderColor: "var(--sidebar-border)",
                                         }}
                                       >
                                         <span
-                                          className="text-sm font-medium"
+                                          className="text-[11px] font-medium uppercase tracking-wide"
                                           style={{
                                             color: "var(--sidebar-text)",
                                           }}
@@ -4274,11 +4333,11 @@ Please modify only the selected text according to the instruction and return the
             )}
             {/* Instructions Input - Moved to bottom */}
             <div
-              className="flex-shrink-0 p-3 border-t"
+              className="flex-shrink-0 p-2.5 border-t"
               style={{ borderTopColor: "var(--sidebar-border)" }}
             >
-              <div className="sidebar-input ai-composer-shell rounded-xl border p-2.5">
-                <div className="flex items-start gap-2 mb-2">
+              <div className="sidebar-input ai-composer-shell rounded-md border p-2">
+                <div className="flex items-start gap-2 mb-1">
                   <div className="flex-1">
                     <Mention.Root
                       key={mentionResetKey}
@@ -4295,23 +4354,40 @@ Please modify only the selected text according to the instruction and return the
                       <Mention.Input
                         placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
                         disabled={isAIGenerating}
-                      className="sidebar-textarea ai-composer-input w-full h-20 bg-transparent text-sm resize-none border-none outline-none"
+                      className="sidebar-textarea ai-composer-input w-full h-11 bg-transparent text-[12px] leading-5 resize-none border-none outline-none"
                         onKeyDown={handleKeyDown}
                         asChild
                       >
                         <textarea ref={instructionRef} />
                       </Mention.Input>
                       <Mention.Portal>
-                        <Mention.Content className="data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 min-w-[var(--dice-anchor-width)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[state=closed]:animate-out data-[state=open]:animate-in">
-                          {mentionData.map((file) => (
-                            <Mention.Item
-                              key={file.id}
-                              value={file.name}
-                              className="relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-hidden data-disabled:pointer-events-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50"
-                            >
-                              {file.name}
-                            </Mention.Item>
-                          ))}
+                        <Mention.Content className="data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 min-w-[320px] max-w-[440px] overflow-hidden rounded-md border border-[var(--sidebar-border)] bg-[var(--sidebar-bg)] p-1 shadow-md data-[state=closed]:animate-out data-[state=open]:animate-in">
+                          {mentionData.length === 0 ? (
+                            <div className="px-2 py-1.5 text-[11px] text-[var(--sidebar-text-secondary)]">
+                              No files in this project
+                            </div>
+                          ) : (
+                            mentionData.map((file) => (
+                              <Mention.Item
+                                key={file.id}
+                                value={file.mentionValue}
+                                label={file.mentionValue}
+                                className="relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 outline-hidden data-disabled:pointer-events-none data-highlighted:bg-[var(--sidebar-hover-bg)] data-disabled:opacity-50"
+                              >
+                                <div className="flex h-5 w-5 shrink-0 items-center justify-center">
+                                  {getMentionIcon(file.language)}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[12px] leading-4 text-[var(--sidebar-text)]">
+                                    {file.fileName}
+                                  </div>
+                                  <div className="truncate text-[10px] leading-4 text-[var(--sidebar-text-secondary)]">
+                                    {file.parentPath}
+                                  </div>
+                                </div>
+                              </Mention.Item>
+                            ))
+                          )}
                         </Mention.Content>
                       </Mention.Portal>
                     </Mention.Root>
@@ -4340,7 +4416,7 @@ Please modify only the selected text according to the instruction and return the
                     )}
                 </div>
                 <div
-                  className="ai-composer-footer flex items-center justify-between mt-2 pt-2 border-t"
+                  className="ai-composer-footer flex items-center justify-between mt-1 pt-1.5 border-t"
                   style={{ borderTopColor: "var(--sidebar-border)" }}
                 >
                   {isRecording ? (
@@ -4419,12 +4495,21 @@ Please modify only the selected text according to the instruction and return the
                     </div>
                   ) : (
                     /* Normal interface */
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <div className="flex w-full items-center justify-between gap-1.5 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                          Apply with ⌘↵
+                        </span>
+                        <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                          Auto (gpt-oss-120b)
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
                       <Button
                         onClick={() => handleSubmit()}
                         disabled={!instruction.trim() || isAIGenerating}
                         size="sm"
-                        className="ai-primary-action flex-shrink-0"
+                        className="ai-primary-action flex-shrink-0 h-7 px-3 text-[11px]"
                       >
                         {isAIGenerating ? (
                           <>
@@ -4432,49 +4517,48 @@ Please modify only the selected text according to the instruction and return the
                             Generating...
                           </>
                         ) : (
-                          <span className="text-xs">Apply (⌘↵)</span>
+                          <span className="text-[11px]">Apply (⌘↵)</span>
                         )}
                       </Button>
 
                       {speechSupported ? (
-                        <Button
-                          onClick={async () => {
-                            await startRecording();
-                          }}
-                          variant="outline"
-                          size="sm"
-                          disabled={isAIGenerating}
-                          className="flex items-center gap-1 text-xs"
-                          title={`Click to record or hold ${keyboardShortcut}`}
-                        >
-                          <Mic className="h-3 w-3" />
-                          <span className="text-gray-400 text-[10px]">
-                            ({keyboardShortcut})
-                          </span>
-                        </Button>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              onClick={async () => {
+                                await startRecording();
+                              }}
+                              variant="outline"
+                              size="sm"
+                              disabled={isAIGenerating}
+                              className="h-7 w-7 p-0"
+                              aria-label={`Record (${keyboardShortcut})`}
+                            >
+                              <Mic className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            Record ({keyboardShortcut})
+                          </TooltipContent>
+                        </Tooltip>
                       ) : (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled
-                          className="flex items-center gap-1 text-xs"
-                          title="Speech recording not supported in this browser"
-                        >
-                          <MicOff className="h-3 w-3" />
-                          <span>Record</span>
-                        </Button>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled
+                              className="h-7 w-7 p-0"
+                              aria-label="Record unavailable"
+                            >
+                              <MicOff className="h-3.5 w-3.5" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            Speech recording not supported in this browser
+                          </TooltipContent>
+                        </Tooltip>
                       )}
-
-                      <div className="flex items-center gap-1">
-                        <span
-                          className="text-xs"
-                          style={{ color: "var(--sidebar-text-secondary)" }}
-                        >
-                          Model:
-                        </span>
-                        <span className="text-xs text-gray-400">
-                          Auto (gpt-oss-120b)
-                        </span>
                       </div>
                     </div>
                   )}

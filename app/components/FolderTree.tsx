@@ -1,5 +1,17 @@
 "use client";
 import React from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  File,
+  FileCode2,
+  FileJson,
+  FilePenLine,
+  Folder,
+  FolderOpen,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import type { FolderTreeItem } from "../types";
 
 type Props = {
@@ -16,24 +28,24 @@ type Props = {
   dirtyPaths?: Set<string>;
 };
 
-function getFileIcon(language: string): string {
+function getFileIconColor(language: string): string {
   switch (language) {
     case "javascript":
-      return "bg-yellow-500";
+      return "text-amber-500";
     case "typescript":
-      return "bg-blue-500";
+      return "text-blue-500";
     case "python":
-      return "bg-green-500";
+      return "text-green-500";
     case "css":
-      return "bg-purple-500";
+      return "text-violet-500";
     case "html":
-      return "bg-orange-500";
+      return "text-orange-500";
     case "json":
-      return "bg-gray-500";
+      return "text-slate-500";
     case "markdown":
-      return "bg-gray-700";
+      return "text-slate-600";
     default:
-      return "bg-gray-400";
+      return "text-slate-400";
   }
 }
 
@@ -53,7 +65,7 @@ export default function FolderTree({
     nodes.map((item) => (
       <div key={item.path}>
         <div
-          className={`group sidebar-item flex items-center justify-between p-1 mb-1 rounded cursor-pointer transition-colors ${
+          className={`group sidebar-item flex items-center justify-between py-1.5 pr-1 mb-0.5 rounded-sm cursor-pointer transition-colors ${
             item.type === "file" && item.file?.isActive
               ? "sidebar-item-active"
               : ""
@@ -78,17 +90,18 @@ export default function FolderTree({
           <div className="flex items-center gap-2 flex-1 min-w-0">
             {item.type === "folder" ? (
               <>
-                <span className="text-sm">
-                  {isSystemFolder(item.name)
-                    ? item.isExpanded
-                      ? "📦"
-                      : "📦"
-                    : item.isExpanded
-                    ? "📂"
-                    : "📁"}
-                </span>
+                {item.isExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
+                )}
+                {item.isExpanded ? (
+                  <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
+                )}
                 <span
-                  className={`text-sm truncate font-medium ${
+                  className={`text-[12px] truncate font-medium ${
                     isSystemFolder(item.name) ? "opacity-60 italic" : ""
                   }`}
                 >
@@ -97,12 +110,22 @@ export default function FolderTree({
               </>
             ) : (
               <>
-                <div
-                  className={`w-2 h-2 rounded-full ${
-                    item.file ? getFileIcon(item.file.language) : "bg-gray-400"
-                  }`}
-                />
-                <span className="text-sm truncate">{item.name}</span>
+                {item.file?.language === "json" ? (
+                  <FileJson
+                    className={`h-3.5 w-3.5 ${getFileIconColor(item.file.language)}`}
+                  />
+                ) : item.file?.language === "markdown" ? (
+                  <FilePenLine
+                    className={`h-3.5 w-3.5 ${getFileIconColor(item.file.language)}`}
+                  />
+                ) : item.file ? (
+                  <FileCode2
+                    className={`h-3.5 w-3.5 ${getFileIconColor(item.file.language)}`}
+                  />
+                ) : (
+                  <File className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                <span className="text-[12px] truncate">{item.name}</span>
                 {/* Dirty indicator: small dot to the right when file has pending edits */}
                 {item.file && dirtyPaths && dirtyPaths.has(item.file.path) && (
                   <span
@@ -115,7 +138,7 @@ export default function FolderTree({
           </div>
 
           {/* Action buttons */}
-          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
             {item.type === "folder" ? (
               <>
                 <button
@@ -124,10 +147,10 @@ export default function FolderTree({
                     e.stopPropagation();
                     createNewFile(item.path);
                   }}
-                  className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded"
+                  className="p-1 text-xs rounded hover:bg-[var(--sidebar-hover-bg)]"
                   title="New File in Folder"
                 >
-                  +
+                  <Plus className="h-3 w-3" />
                 </button>
                 {!isSystemFolder(item.name) && (
                   <button
@@ -137,10 +160,10 @@ export default function FolderTree({
                       e.stopPropagation();
                       deleteFolder(item.path);
                     }}
-                    className="p-1 text-xs hover:bg-red-200 dark:hover:bg-red-900/30 rounded text-red-600"
+                    className="p-1 text-xs rounded text-red-600 hover:bg-red-100/70 dark:hover:bg-red-900/30"
                     title="Delete Folder"
                   >
-                    ×
+                    <Trash2 className="h-3 w-3" />
                   </button>
                 )}
               </>
@@ -153,10 +176,10 @@ export default function FolderTree({
                       e.stopPropagation();
                       renameFile(item.file!.path);
                     }}
-                    className="p-1 text-xs hover:bg-gray-200 dark:hover:bg-[#3e3e3e] rounded"
+                    className="p-1 text-xs rounded hover:bg-[var(--sidebar-hover-bg)]"
                     title="Rename"
                   >
-                    ✎
+                    <FilePenLine className="h-3 w-3" />
                   </button>
                 )}
                 <button
@@ -166,10 +189,10 @@ export default function FolderTree({
                     e.stopPropagation();
                     deleteFile(item.file!.path);
                   }}
-                  className="p-1 text-xs hover:bg-red-200 dark:hover:bg-red-900/30 rounded text-red-600"
+                  className="p-1 text-xs rounded text-red-600 hover:bg-red-100/70 dark:hover:bg-red-900/30"
                   title="Delete"
                 >
-                  ×
+                  <Trash2 className="h-3 w-3" />
                 </button>
               </>
             ) : null}

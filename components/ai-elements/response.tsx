@@ -21,6 +21,7 @@ export function Response({ className, children, ...props }: ResponseProps) {
       <Streamdown
         className="streamdown-ai"
         mode="streaming"
+        controls={{ code: false, table: true, mermaid: true }}
         components={{
           a: ({ href, children: linkChildren, ...linkProps }) => (
             <a

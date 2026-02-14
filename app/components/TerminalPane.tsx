@@ -35,7 +35,7 @@ export default function TerminalPane({
         >
             <div
                 ref={resizeHandleRef}
-                className={`absolute top-0 left-0 right-0 w-full h-1 cursor-ns-resize hover:bg-blue-500 hover:opacity-50 transition-all z-30`}
+                className={`absolute top-0 left-0 right-0 w-full h-1 cursor-ns-resize hover:bg-[var(--sidebar-border)] hover:opacity-80 transition-all z-30`}
                 onMouseDown={onResizeStart}
                 title="Drag to resize terminal"
             />
@@ -53,4 +53,3 @@ export default function TerminalPane({
         </div>
     );
 }
-

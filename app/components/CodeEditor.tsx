@@ -497,9 +497,10 @@ function CodeEditorInternal(
   const diffEditorOptions = React.useMemo(
     () => ({
       minimap: { enabled: false },
-      fontSize: 13,
+      fontSize: 12,
+      fontWeight: "500",
       fontFamily:
-        "'Berkeley Mono', var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+        "'Fragment Mono', 'Berkeley Mono', var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
       lineNumbers: "on" as const,
       roundedSelection: false,
       scrollBeyondLastLine: true,
@@ -821,9 +822,10 @@ function CodeEditorInternal(
             onMount={handleEditorDidMount}
             options={{
               minimap: { enabled: false },
-              fontSize: 13,
+              fontSize: 12,
+              fontWeight: "500",
               fontFamily:
-                "'Berkeley Mono', var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+                "'Fragment Mono', 'Berkeley Mono', var(--font-geist-mono), 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
               lineNumbers: "on",
               roundedSelection: false,
               scrollBeyondLastLine: true,

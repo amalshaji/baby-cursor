@@ -255,10 +255,7 @@ const XTerminalWithHooks = forwardRef<TerminalRef, TerminalProps>(({
         title={onToggle ? 'Click to toggle terminal' : undefined}
       >
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-full bg-red-500"></div>
-          <div className="w-3 h-3 rounded-full bg-yellow-500"></div>
-          <div className="w-3 h-3 rounded-full bg-green-500"></div>
-          <span className="ml-2 text-sm font-medium" style={{
+          <span className="text-sm font-medium" style={{
             color: theme === 'dark' ? '#cccccc' : '#333333'
           }}>
             Terminal
@@ -357,10 +354,7 @@ const Terminal = forwardRef<TerminalRef, TerminalProps>(({
           title={onToggle ? 'Click to toggle terminal' : undefined}
         >
           <div className="flex items-center gap-2">
-            <div className="w-3 h-3 rounded-full bg-red-500"></div>
-            <div className="w-3 h-3 rounded-full bg-yellow-500"></div>
-            <div className="w-3 h-3 rounded-full bg-green-500"></div>
-            <span className="ml-2 text-sm font-medium" style={{
+            <span className="text-sm font-medium" style={{
               color: theme === 'dark' ? '#cccccc' : '#333333'
             }}>
               Terminal

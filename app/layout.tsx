@@ -5,8 +5,6 @@ import "./globals.css";
 import "streamdown/styles.css";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
-import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/app-sidebar";
 import { Toaster } from "@/components/ui/sonner"
 
 const geistSans = Geist({
@@ -34,12 +32,7 @@ export default function RootLayout({
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}>
         <ThemeProvider>
           <NuqsAdapter>
-            <SidebarProvider>
-              <AppSidebar />
-              <SidebarInset>
-                {children}
-              </SidebarInset>
-            </SidebarProvider>
+            {children}
           </NuqsAdapter>
         </ThemeProvider>
         <Toaster position="top-right" richColors />
