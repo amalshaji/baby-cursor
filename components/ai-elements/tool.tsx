@@ -69,12 +69,12 @@ export function Tool({
       }}
       data-status={status}
       className={cn(
-        "ai-tool-shell w-full rounded-lg border border-[var(--sidebar-border)]",
+        "ai-tool-shell w-full",
         className
       )}
       {...props}
     >
-      <CollapsibleTrigger className="ai-tool-trigger flex w-full items-center justify-between px-3 py-2.5 text-left text-xs">
+      <CollapsibleTrigger className="ai-tool-trigger flex w-full items-center justify-between px-1.5 py-1.5 text-left text-xs">
         <div className="flex items-center gap-2">
           {status === "input-streaming" ? (
             <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--sidebar-text-secondary)]" />
@@ -99,7 +99,7 @@ export function Tool({
           className={cn("h-3.5 w-3.5 transition-transform", open ? "rotate-180" : "")}
         />
       </CollapsibleTrigger>
-      <CollapsibleContent className="ai-tool-content border-t border-[var(--sidebar-border)] px-3 py-2.5">
+      <CollapsibleContent className="ai-tool-content px-1.5 py-1.5">
         {children}
       </CollapsibleContent>
     </Collapsible>
@@ -110,7 +110,7 @@ export function ToolInput({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "ai-tool-input rounded-md border border-[var(--sidebar-border)] p-2 text-xs",
+        "ai-tool-input text-xs",
         className
       )}
       {...props}
@@ -122,7 +122,7 @@ export function ToolOutput({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "ai-tool-output rounded-md border border-[var(--sidebar-border)] p-2 text-xs",
+        "ai-tool-output text-xs",
         className
       )}
       {...props}

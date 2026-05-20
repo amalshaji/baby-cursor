@@ -30,16 +30,16 @@ export default function TerminalPane({
     if (!show) return null;
     return (
         <div
-            className="border-t relative bg-white dark:bg-[#1a1a1a] z-20 flex-shrink-0 overflow-hidden ai-panel ai-terminal-pane"
+            className="border-t relative bg-white dark:bg-[#1a1a1a] z-10 flex-shrink-0 overflow-hidden ai-panel ai-terminal-pane"
             style={{ height: `${height}px`, borderTopColor: "var(--sidebar-border)" }}
         >
             <div
                 ref={resizeHandleRef}
-                className={`absolute top-0 left-0 right-0 w-full h-1 cursor-ns-resize hover:bg-[var(--sidebar-border)] hover:opacity-80 transition-all z-30`}
+                className={`absolute top-0 left-0 right-0 w-full h-3 cursor-ns-resize hover:bg-[var(--sidebar-border)] hover:opacity-80 transition-all z-30`}
                 onMouseDown={onResizeStart}
                 title="Drag to resize terminal"
             />
-            <div className="relative z-20" style={{ height: `calc(${height}px - 4px)`, paddingTop: "4px" }}>
+            <div className="relative" style={{ height: `calc(${height}px - 4px)`, paddingTop: "4px" }}>
                 <Terminal
                     output={output}
                     onSendInput={onSendInput}
@@ -48,6 +48,7 @@ export default function TerminalPane({
                     className="h-full"
                     onToggle={onToggle}
                     bottomPadding={bottomPadding}
+                    height={height}
                 />
             </div>
         </div>

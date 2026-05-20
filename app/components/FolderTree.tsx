@@ -1,17 +1,30 @@
 "use client";
-import React from "react";
+
 import {
-  ChevronDown,
-  ChevronRight,
-  File,
-  FileCode2,
-  FileJson,
-  FilePenLine,
-  Folder,
-  FolderOpen,
-  Plus,
+  FileTree as PierreFileTree,
+  useFileTree,
+} from "@pierre/trees/react";
+import {
+  FilePlus2,
+  FolderPlus,
+  Pencil,
+  Search,
   Trash2,
 } from "lucide-react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  prepareFileTreeInput,
+  type FileTreeDirectoryHandle,
+  type FileTreeOptions,
+  type GitStatusEntry,
+} from "@pierre/trees";
 import type { FolderTreeItem } from "../types";
 
 type Props = {
@@ -21,190 +34,354 @@ type Props = {
   toggleFolderExpansion: (folderPath: string) => void;
   selectFile: (fileIdOrPath: string) => void;
   createNewFile: (folderPath?: string, providedName?: string) => void;
+  createNewFolder?: (folderPath?: string) => void;
   deleteFolder: (folderPath: string) => void;
   deleteFile: (fileId: string) => void;
   renameFile?: (fileId: string) => void;
-  // New: set of file paths that have pending edits (dirty)
   dirtyPaths?: Set<string>;
 };
 
-function getFileIconColor(language: string): string {
-  switch (language) {
-    case "javascript":
-      return "text-amber-500";
-    case "typescript":
-      return "text-blue-500";
-    case "python":
-      return "text-green-500";
-    case "css":
-      return "text-violet-500";
-    case "html":
-      return "text-orange-500";
-    case "json":
-      return "text-slate-500";
-    case "markdown":
-      return "text-slate-600";
-    default:
-      return "text-slate-400";
+type FlattenedTreeData = {
+  activeTreePath: string | null;
+  fileCount: number;
+  originalFilePathByTreePath: Map<string, string>;
+  originalFolderPathByTreePath: Map<string, string>;
+  paths: string[];
+};
+
+const toTreePath = (path: string) =>
+  path.replace(/^\/+/, "").replace(/\/+$/, "");
+
+const toOriginalPath = (treePath: string) => {
+  const normalized = toTreePath(treePath);
+  return normalized ? `/${normalized}` : "/";
+};
+
+const getParentFolderPath = (path: string) => {
+  const original = toOriginalPath(path);
+  const index = original.lastIndexOf("/");
+  if (index <= 0) return "/";
+  return original.slice(0, index);
+};
+
+const getAncestorPaths = (treePath: string) => {
+  const parts = toTreePath(treePath).split("/").filter(Boolean);
+  const ancestors: string[] = [];
+  for (let index = 1; index < parts.length; index += 1) {
+    ancestors.push(parts.slice(0, index).join("/"));
   }
+  return ancestors;
+};
+
+function flattenTree(items: FolderTreeItem[]): FlattenedTreeData {
+  const paths = new Set<string>();
+  const originalFilePathByTreePath = new Map<string, string>();
+  const originalFolderPathByTreePath = new Map<string, string>();
+  let activeTreePath: string | null = null;
+  let fileCount = 0;
+
+  const visit = (nodes: FolderTreeItem[]) => {
+    for (const item of nodes) {
+      const treePath = toTreePath(item.path);
+      if (!treePath) continue;
+
+      if (item.type === "folder") {
+        paths.add(`${treePath}/`);
+        originalFolderPathByTreePath.set(treePath, item.path);
+        originalFolderPathByTreePath.set(`${treePath}/`, item.path);
+        if (item.children?.length) {
+          visit(item.children);
+        }
+        continue;
+      }
+
+      paths.add(treePath);
+      fileCount += 1;
+      if (item.file) {
+        originalFilePathByTreePath.set(treePath, item.file.path);
+        if (item.file.isActive) {
+          activeTreePath = treePath;
+        }
+      }
+    }
+  };
+
+  visit(items);
+
+  return {
+    activeTreePath,
+    fileCount,
+    originalFilePathByTreePath,
+    originalFolderPathByTreePath,
+    paths: Array.from(paths),
+  };
 }
 
 export default function FolderTree({
   items,
-  theme,
   isSystemFolder,
-  toggleFolderExpansion,
   selectFile,
   createNewFile,
+  createNewFolder,
   deleteFolder,
   deleteFile,
   renameFile,
   dirtyPaths,
 }: Props) {
-  const render = (nodes: FolderTreeItem[], depth: number): React.ReactNode =>
-    nodes.map((item) => (
-      <div key={item.path}>
-        <div
-          className={`group sidebar-item flex items-center justify-between py-1.5 pr-1 mb-0.5 rounded-sm cursor-pointer transition-colors ${
-            item.type === "file" && item.file?.isActive
-              ? "sidebar-item-active"
-              : ""
-          }`}
-          style={{
-            paddingLeft: `${8 + depth * 12}px`,
-            color:
-              item.type === "file" && item.file?.isActive
-                ? undefined
-                : theme === "dark"
-                ? "#e0e0e0"
-                : "var(--sidebar-text)",
-          }}
-          onClick={() => {
-            if (item.type === "folder") {
-              toggleFolderExpansion(item.path);
-            } else if (item.file) {
-              selectFile(item.file.id);
-            }
-          }}
-        >
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            {item.type === "folder" ? (
-              <>
-                {item.isExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
-                )}
-                {item.isExpanded ? (
-                  <FolderOpen className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
-                ) : (
-                  <Folder className="h-3.5 w-3.5 text-[var(--sidebar-text-secondary)]" />
-                )}
-                <span
-                  className={`text-[12px] truncate font-medium ${
-                    isSystemFolder(item.name) ? "opacity-60 italic" : ""
-                  }`}
-                >
-                  {item.name}
-                </span>
-              </>
-            ) : (
-              <>
-                {item.file?.language === "json" ? (
-                  <FileJson
-                    className={`h-3.5 w-3.5 ${getFileIconColor(item.file.language)}`}
-                  />
-                ) : item.file?.language === "markdown" ? (
-                  <FilePenLine
-                    className={`h-3.5 w-3.5 ${getFileIconColor(item.file.language)}`}
-                  />
-                ) : item.file ? (
-                  <FileCode2
-                    className={`h-3.5 w-3.5 ${getFileIconColor(item.file.language)}`}
-                  />
-                ) : (
-                  <File className="h-3.5 w-3.5 text-slate-400" />
-                )}
-                <span className="text-[12px] truncate">{item.name}</span>
-                {/* Dirty indicator: small dot to the right when file has pending edits */}
-                {item.file && dirtyPaths && dirtyPaths.has(item.file.path) && (
-                  <span
-                    className="ml-2 inline-block w-2 h-2 rounded-full bg-amber-400"
-                    title="Pending changes"
-                  />
-                )}
-              </>
-            )}
-          </div>
+  const [searchValue, setSearchValue] = useState("");
+  const treeData = useMemo(() => flattenTree(items), [items]);
+  const preparedInput = useMemo(
+    () =>
+      prepareFileTreeInput(treeData.paths, {
+        flattenEmptyDirectories: true,
+        sort: "default",
+      }),
+    [treeData.paths]
+  );
 
-          {/* Action buttons */}
-          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-            {item.type === "folder" ? (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    createNewFile(item.path);
-                  }}
-                  className="p-1 text-xs rounded hover:bg-[var(--sidebar-hover-bg)]"
-                  title="New File in Folder"
-                >
-                  <Plus className="h-3 w-3" />
-                </button>
-                {!isSystemFolder(item.name) && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      deleteFolder(item.path);
-                    }}
-                    className="p-1 text-xs rounded text-red-600 hover:bg-red-100/70 dark:hover:bg-red-900/30"
-                    title="Delete Folder"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
-              </>
-            ) : item.file ? (
-              <>
-                {renameFile && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      renameFile(item.file!.path);
-                    }}
-                    className="p-1 text-xs rounded hover:bg-[var(--sidebar-hover-bg)]"
-                    title="Rename"
-                  >
-                    <FilePenLine className="h-3 w-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    deleteFile(item.file!.path);
-                  }}
-                  className="p-1 text-xs rounded text-red-600 hover:bg-red-100/70 dark:hover:bg-red-900/30"
-                  title="Delete"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </>
-            ) : null}
-          </div>
+  const selectFileRef = useRef(selectFile);
+  const filePathMapRef = useRef(treeData.originalFilePathByTreePath);
+
+  useEffect(() => {
+    selectFileRef.current = selectFile;
+  }, [selectFile]);
+
+  useEffect(() => {
+    filePathMapRef.current = treeData.originalFilePathByTreePath;
+  }, [treeData.originalFilePathByTreePath]);
+
+  const handleSelectionChange = useCallback((selectedPaths: readonly string[]) => {
+    const selectedPath = selectedPaths[selectedPaths.length - 1];
+    if (!selectedPath) return;
+    const originalPath =
+      filePathMapRef.current.get(toTreePath(selectedPath)) ??
+      filePathMapRef.current.get(selectedPath);
+    if (originalPath) {
+      selectFileRef.current(originalPath);
+    }
+  }, []);
+
+  const activeAndParentPaths = useMemo(() => {
+    const active = treeData.activeTreePath;
+    if (!active) return [];
+    return getAncestorPaths(active);
+  }, [treeData.activeTreePath]);
+
+  const treeOptions = useMemo<FileTreeOptions>(
+    () => ({
+      preparedInput,
+      flattenEmptyDirectories: true,
+      initialExpansion: 1,
+      initialExpandedPaths: activeAndParentPaths,
+      initialSelectedPaths: treeData.activeTreePath
+        ? [treeData.activeTreePath]
+        : [],
+      density: "compact",
+      fileTreeSearchMode: "collapse-non-matches",
+      icons: { set: "standard", colored: false },
+      initialVisibleRowCount: 24,
+      overscan: 10,
+      search: true,
+      searchBlurBehavior: "retain",
+      stickyFolders: true,
+      composition: {
+        contextMenu: {
+          enabled: true,
+          triggerMode: "both",
+          buttonVisibility: "when-needed",
+        },
+      },
+      onSelectionChange: handleSelectionChange,
+    }),
+    [
+      activeAndParentPaths,
+      handleSelectionChange,
+      preparedInput,
+      treeData.activeTreePath,
+    ]
+  );
+
+  const { model } = useFileTree(treeOptions);
+
+  const gitStatus = useMemo<GitStatusEntry[]>(() => {
+    if (!dirtyPaths?.size) return [];
+    return Array.from(dirtyPaths).map((path) => ({
+      path: toTreePath(path),
+      status: "modified",
+    }));
+  }, [dirtyPaths]);
+
+  useEffect(() => {
+    model.resetPaths(treeData.paths, {
+      preparedInput,
+      initialExpandedPaths: activeAndParentPaths,
+    });
+    model.setGitStatus(gitStatus);
+  }, [activeAndParentPaths, gitStatus, model, preparedInput, treeData.paths]);
+
+  useEffect(() => {
+    if (!treeData.activeTreePath) return;
+    for (const ancestor of getAncestorPaths(treeData.activeTreePath)) {
+      const item = model.getItem(ancestor);
+      if (item?.isDirectory()) {
+        (item as FileTreeDirectoryHandle).expand();
+      }
+    }
+    const item = model.getItem(treeData.activeTreePath);
+    item?.select();
+    model.scrollToPath(treeData.activeTreePath, {
+      focus: false,
+      offset: "nearest",
+    });
+  }, [model, treeData.activeTreePath]);
+
+  useEffect(() => {
+    const query = searchValue.trim();
+    if (query) {
+      model.openSearch(query);
+      model.setSearch(query);
+    } else {
+      model.setSearch(null);
+      model.closeSearch();
+    }
+  }, [model, searchValue]);
+
+  const getOriginalFolderPath = useCallback(
+    (path: string) =>
+      treeData.originalFolderPathByTreePath.get(path) ??
+      treeData.originalFolderPathByTreePath.get(toTreePath(path)) ??
+      toOriginalPath(path),
+    [treeData.originalFolderPathByTreePath]
+  );
+
+  const renderContextMenu = useCallback(
+    (
+      item: { kind: "directory" | "file"; name: string; path: string },
+      context: { close: (options?: { restoreFocus?: boolean }) => void }
+    ) => {
+      const treePath = toTreePath(item.path);
+      const originalFilePath = treeData.originalFilePathByTreePath.get(treePath);
+      const folderPath =
+        item.kind === "directory"
+          ? getOriginalFolderPath(item.path)
+          : getParentFolderPath(item.path);
+      const canDeleteFolder =
+        item.kind === "directory" && !isSystemFolder(item.name);
+
+      const run = (action: () => void) => {
+        action();
+        context.close();
+      };
+
+      return (
+        <div className="trees-context-menu">
+          <button
+            type="button"
+            onClick={() => run(() => createNewFile(folderPath))}
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+            <span>New file</span>
+          </button>
+          {createNewFolder && (
+            <button
+              type="button"
+              onClick={() => run(() => createNewFolder(folderPath))}
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>New folder</span>
+            </button>
+          )}
+          {item.kind === "file" && originalFilePath && renameFile && (
+            <button
+              type="button"
+              onClick={() => run(() => renameFile(originalFilePath))}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span>Rename</span>
+            </button>
+          )}
+          {item.kind === "file" && originalFilePath ? (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => run(() => deleteFile(originalFilePath))}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete file</span>
+            </button>
+          ) : canDeleteFolder ? (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => run(() => deleteFolder(getOriginalFolderPath(item.path)))}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete folder</span>
+            </button>
+          ) : null}
         </div>
+      );
+    },
+    [
+      createNewFile,
+      createNewFolder,
+      deleteFile,
+      deleteFolder,
+      getOriginalFolderPath,
+      isSystemFolder,
+      renameFile,
+      treeData.originalFilePathByTreePath,
+    ]
+  );
 
-        {/* Render children if folder is expanded */}
-        {item.type === "folder" && item.isExpanded && item.children && (
-          <div>{render(item.children, depth + 1)}</div>
-        )}
+  return (
+    <div className="developer-tree flex h-full min-h-0 flex-col">
+      <label className="developer-tree-search">
+        <Search className="h-3.5 w-3.5" />
+        <input
+          value={searchValue}
+          onChange={(event) => setSearchValue(event.target.value)}
+          placeholder="Search files"
+          spellCheck={false}
+        />
+        <span>{treeData.fileCount}</span>
+      </label>
+      <div className="min-h-0 flex-1">
+        <PierreFileTree
+          model={model}
+          renderContextMenu={renderContextMenu}
+          className="developer-file-tree"
+          style={
+            {
+              height: "100%",
+              "--trees-bg-override": "transparent",
+              "--trees-fg-override": "var(--sidebar-text)",
+              "--trees-fg-muted-override": "var(--sidebar-text-secondary)",
+              "--trees-accent-override": "var(--ai-accent)",
+              "--trees-border-color-override": "var(--sidebar-border)",
+              "--trees-selected-bg-override": "var(--sidebar-selection-bg)",
+              "--trees-selected-fg-override": "var(--sidebar-selection-fg)",
+              "--trees-bg-muted-override": "var(--sidebar-hover-bg)",
+              "--trees-search-bg-override": "var(--sidebar-input-bg)",
+              "--trees-search-fg-override": "var(--sidebar-text)",
+              "--trees-font-family-override":
+                "var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif",
+              "--trees-font-size-override": "12px",
+              "--trees-font-weight-regular-override": "500",
+              "--trees-font-weight-semibold-override": "600",
+              "--trees-border-radius-override": "4px",
+              "--trees-item-height": "24px",
+              "--trees-level-gap-override": "9px",
+              "--trees-item-padding-x-override": "6px",
+              "--trees-item-margin-x-override": "2px",
+              "--trees-padding-inline-override": "4px",
+              "--trees-file-icon-color": "var(--sidebar-text-secondary)",
+              "--trees-status-modified-override": "var(--ai-warning)",
+              "--trees-git-modified-color-override": "var(--ai-warning)",
+            } as React.CSSProperties
+          }
+        />
       </div>
-    ));
-
-  return <>{render(items, 0)}</>;
+    </div>
+  );
 }

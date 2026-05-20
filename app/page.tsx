@@ -40,6 +40,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   RotateCw,
+  SendHorizontal,
   Square,
   TerminalIcon,
   Undo2,
@@ -48,12 +49,12 @@ import Image from "next/image";
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 
-import { VariableSizeList as List } from "react-window";
 import { toast } from "sonner";
 
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
@@ -93,6 +94,7 @@ import type {
 import type { ChatActivityMessage } from "./hooks/useChatActivityStore";
 // Structured outputs now; no need to parse markdown sections
 import { stripAnsi } from "./lib/ansi";
+import { getVisibleChatMessages } from "./lib/chat-performance";
 import { markFileDeleted, truncateMessagesAfter } from "./lib/projects-db";
 import { getToolDisplayName } from "./lib/tool-display";
 
@@ -233,6 +235,19 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   >(null);
   // UI: show/hide left file explorer pane
   const [showFileExplorer, setShowFileExplorer] = useState(true);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const query = window.matchMedia("(max-width: 900px)");
+    const collapseForNarrowViewport = () => {
+      if (query.matches) {
+        setShowFileExplorer(false);
+      }
+    };
+    collapseForNarrowViewport();
+    query.addEventListener("change", collapseForNarrowViewport);
+    return () =>
+      query.removeEventListener("change", collapseForNarrowViewport);
+  }, []);
   const selectedModel = "gpt-oss-120b";
   const [instruction, setInstruction] = useState("");
   const instructionUpdateTimeout = useRef<ReturnType<typeof setTimeout> | null>(
@@ -335,12 +350,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "assistant" | "preview"
   >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<List>(null);
   const listOuterRef = useRef<HTMLDivElement>(null);
-  const sizeMapRef = useRef<Record<number, number>>({});
-  const itemObserverRef = useRef<Map<number, ResizeObserver>>(new Map());
-  const filteredCountRef = useRef(0);
+  const chatContentRef = useRef<HTMLDivElement>(null);
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+  const composerWrapRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const programmaticScrollTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const [chatBottomInset, setChatBottomInset] = useState(64);
 
   const isListNearBottom = useCallback(() => {
     const el = listOuterRef.current;
@@ -354,79 +373,28 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     (behavior: ScrollBehavior = "smooth") => {
       const el = listOuterRef.current;
       if (el) {
-        el.scrollTo({ top: el.scrollHeight, behavior });
-        return;
+        programmaticScrollRef.current = true;
+        if (programmaticScrollTimerRef.current) {
+          clearTimeout(programmaticScrollTimerRef.current);
+        }
+        const bottom = chatBottomRef.current;
+        if (bottom) {
+          bottom.scrollIntoView({ block: "end", behavior });
+        } else if (behavior === "auto") {
+          el.scrollTop = el.scrollHeight;
+        } else {
+          el.scrollTo({ top: el.scrollHeight, behavior });
+        }
+        programmaticScrollTimerRef.current = setTimeout(
+          () => {
+            programmaticScrollRef.current = false;
+          },
+          behavior === "auto" ? 80 : 260
+        );
       }
-      const count = filteredCountRef.current;
-      if (count <= 0) return;
-      listRef.current?.scrollToItem(count - 1, "end");
     },
     []
   );
-
-  const resetListAfterIndex = useCallback(
-    (index: number) => {
-      const stickToBottom = shouldAutoScrollRef.current || isListNearBottom();
-      listRef.current?.resetAfterIndex(index, true);
-      if (stickToBottom) {
-        requestAnimationFrame(() => {
-          scrollListToBottom("auto");
-        });
-      }
-    },
-    [isListNearBottom, scrollListToBottom]
-  );
-
-  const getRowSize = useCallback((index: number) => {
-    return sizeMapRef.current[index] ?? 120;
-  }, []);
-  const setItemRef = useCallback(
-    (index: number) => (el: HTMLDivElement | null) => {
-      if (el) {
-        const h = Math.ceil(el.getBoundingClientRect().height);
-        if (sizeMapRef.current[index] !== h) {
-          sizeMapRef.current[index] = h;
-          resetListAfterIndex(index);
-        }
-        if (!itemObserverRef.current.has(index)) {
-          const ro = new ResizeObserver(() => {
-            const next = Math.ceil(el.getBoundingClientRect().height);
-            if (sizeMapRef.current[index] !== next) {
-              sizeMapRef.current[index] = next;
-              resetListAfterIndex(index);
-            }
-          });
-          ro.observe(el);
-          itemObserverRef.current.set(index, ro);
-        }
-      } else {
-        const ro = itemObserverRef.current.get(index);
-        if (ro) {
-          ro.disconnect();
-          itemObserverRef.current.delete(index);
-        }
-      }
-    },
-    [resetListAfterIndex]
-  );
-  const [containerHeight, setContainerHeight] = useState<number>(0);
-  useEffect(() => {
-    const el = chatContainerRef.current;
-    if (!el) return;
-    const updateHeight = () => {
-      const styles = window.getComputedStyle(el);
-      const paddingTop = Number.parseFloat(styles.paddingTop || "0");
-      const paddingBottom = Number.parseFloat(styles.paddingBottom || "0");
-      const contentHeight = el.clientHeight - paddingTop - paddingBottom;
-      setContainerHeight(Math.max(0, Math.floor(contentHeight)));
-    };
-    const ro = new ResizeObserver(() => {
-      updateHeight();
-    });
-    ro.observe(el);
-    updateHeight();
-    return () => ro.disconnect();
-  }, []);
   const updateIsChatAtBottom = useCallback(() => {
     const el = listOuterRef.current;
     if (!el) return;
@@ -435,16 +403,32 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     const atBottom = remaining <= threshold;
     shouldAutoScrollRef.current = atBottom;
   }, []);
-  const handleListScroll = useCallback(
-    ({ scrollUpdateWasRequested }: { scrollUpdateWasRequested: boolean }) => {
-      if (scrollUpdateWasRequested) return;
-      updateIsChatAtBottom();
-    },
-    [updateIsChatAtBottom]
-  );
+  const handleListScroll = useCallback(() => {
+    if (programmaticScrollRef.current) return;
+    updateIsChatAtBottom();
+  }, [updateIsChatAtBottom]);
   const enableAutoScroll = useCallback(() => {
     shouldAutoScrollRef.current = true;
   }, []);
+
+  useEffect(() => {
+    const composer = composerWrapRef.current;
+    if (!composer) return;
+
+    const updateBottomInset = () => {
+      const nextHeight = Math.ceil(composer.getBoundingClientRect().height);
+      setChatBottomInset(
+        Math.max(56, Math.min(96, Math.round(nextHeight * 0.55)))
+      );
+    };
+
+    const observer = new ResizeObserver(updateBottomInset);
+    observer.observe(composer);
+    updateBottomInset();
+
+    return () => observer.disconnect();
+  }, []);
+
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
@@ -514,18 +498,8 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
 
   // Memoize expensive message filtering computation
   const filteredMessages = useMemo(() => {
-    return activityMessages.filter(
-      (message) => message.activityType !== "tool_result"
-    );
+    return getVisibleChatMessages(activityMessages);
   }, [activityMessages]);
-  useEffect(() => {
-    filteredCountRef.current = filteredMessages.length;
-  }, [filteredMessages.length]);
-
-  const messagesSignature = useMemo(
-    () => filteredMessages.map((m) => m.id).join("|"),
-    [filteredMessages]
-  );
 
   // Project routing & state
   const {
@@ -710,12 +684,20 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     });
   };
 
-  const createNewFolder = async () => {
+  const createNewFolder = async (basePath?: string) => {
+    const base =
+      typeof basePath === "string" && basePath !== "/"
+        ? basePath.replace(/\/$/, "")
+        : "";
     const folderPath = prompt(
-      "Enter folder path (e.g., 'src' or 'src/components'):"
+      base
+        ? `Enter folder name inside ${base}:`
+        : "Enter folder path (e.g., 'src' or 'src/components'):"
     );
     if (!folderPath) return;
-    const normalizedPath = folderPath.startsWith("/")
+    const normalizedPath = base
+      ? `${base}/${folderPath.replace(/^\/+/, "")}`
+      : folderPath.startsWith("/")
       ? folderPath
       : `/${folderPath}`;
     openConfirm(`Create folder at ${normalizedPath}?`, "", async () => {
@@ -752,7 +734,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       ? last.content
       : JSON.stringify(last.content);
   }, [filteredMessages]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (filteredMessages.length > 0 && shouldAutoScrollRef.current) {
       scrollListToBottom(isAIGenerating ? "auto" : "smooth");
     }
@@ -762,6 +744,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     isAIGenerating,
     scrollListToBottom,
   ]);
+
+  useLayoutEffect(() => {
+    if (filteredMessages.length > 0 && shouldAutoScrollRef.current) {
+      scrollListToBottom("auto");
+    }
+  }, [chatBottomInset, filteredMessages.length, scrollListToBottom]);
 
   useEffect(() => {
     // Only recalc on structural changes; recalculating on every token stream can
@@ -790,20 +778,45 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   ]);
 
   useEffect(() => {
-    sizeMapRef.current = {};
-    itemObserverRef.current.forEach((ro) => ro.disconnect());
-    itemObserverRef.current.clear();
-    resetListAfterIndex(0);
-  }, [messagesSignature, resetListAfterIndex]);
+    const content = chatContentRef.current;
+    if (!content || filteredMessages.length === 0) return;
+
+    let frameId: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (!isAIGenerating || !shouldAutoScrollRef.current) return;
+      if (frameId != null) cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => {
+        scrollListToBottom("auto");
+      });
+    });
+
+    observer.observe(content);
+    return () => {
+      if (frameId != null) cancelAnimationFrame(frameId);
+      observer.disconnect();
+    };
+  }, [filteredMessages.length, isAIGenerating, scrollListToBottom]);
 
   useEffect(() => {
     const handleChatRowResize = () => {
-      resetListAfterIndex(0);
+      if (shouldAutoScrollRef.current || isListNearBottom()) {
+        requestAnimationFrame(() => {
+          scrollListToBottom("auto");
+        });
+      }
     };
     window.addEventListener("app:chat-row-resize", handleChatRowResize);
     return () =>
       window.removeEventListener("app:chat-row-resize", handleChatRowResize);
-  }, [resetListAfterIndex]);
+  }, [isListNearBottom, scrollListToBottom]);
+
+  useEffect(() => {
+    return () => {
+      if (programmaticScrollTimerRef.current) {
+        clearTimeout(programmaticScrollTimerRef.current);
+      }
+    };
+  }, []);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
@@ -976,6 +989,16 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const dirtyPaths = useMemo(() => {
     return new Set(pendingFileEdits.map((p) => p.path));
   }, [pendingFileEdits]);
+  const activePendingEdit = useMemo(() => {
+    if (!activeFile?.path) return undefined;
+    return pendingFileEdits.find((pending) => pending.path === activeFile.path);
+  }, [activeFile?.path, pendingFileEdits]);
+  const activeLineCount = useMemo(() => {
+    if (!activeFile?.content) return 0;
+    return activeFile.content.split(/\r\n|\r|\n/).length;
+  }, [activeFile?.content]);
+  const activeHasPendingChanges =
+    !!activeFile?.path && dirtyPaths.has(activeFile.path);
 
   // Sync state management
   const syncingFromWebContainer = useRef(false);
@@ -2348,7 +2371,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     addActivityMessage(userMessage);
     setIsAIGenerating(true);
     requestAnimationFrame(() => {
-      scrollListToBottom("smooth");
+      scrollListToBottom("auto");
     });
 
     // Add user message to the AI hook's chat history store for context
@@ -3393,26 +3416,39 @@ Please modify only the selected text according to the instruction and return the
             const phrase =
               phrases[Math.floor(Date.now() / 3000) % phrases.length];
             return (
-              <div className="ai-card flex flex-col items-center gap-3 px-6 py-5 rounded-md border bg-background shadow-sm">
-                <Image
-                  src="/icon.svg"
-                  alt="Baby Cursor"
-                  width={40}
-                  height={40}
-                  priority
-                />
-                <div className="text-sm font-medium">
-                  {(!isReady && "Waiting for runtime to start…") ||
-                    (isBootstrapping && "Setting up your project…") ||
-                    (projectGuard !== "valid" && "Preparing projects…")}
+              <div className="ai-boot-card flex flex-col gap-3 rounded-md border px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <div className="ai-boot-mark">
+                    <Image
+                      src="/icon.svg"
+                      alt="Baby Cursor"
+                      width={22}
+                      height={22}
+                      priority
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold">
+                      {(!isReady && "Starting runtime") ||
+                        (isBootstrapping && "Setting up project") ||
+                        (projectGuard !== "valid" && "Preparing projects")}
+                    </div>
+                    <div className="truncate text-xs opacity-70">{phrase}</div>
+                  </div>
                 </div>
-                <div className="text-xs opacity-70">{phrase}</div>
-                <div className="flex items-center gap-2 text-xs opacity-60">
-                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
-                  <span>
-                    {(!isReady && "Starting runtime") ||
-                      (isBootstrapping && "Booting environment") ||
-                      "Preparing..."}
+                <div className="ai-boot-row">
+                  <span className="ai-traffic-lights" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                    <span>
+                      {(!isReady && "Starting runtime") ||
+                        (isBootstrapping && "Booting environment") ||
+                        "Preparing..."}
+                    </span>
                   </span>
                 </div>
               </div>
@@ -3424,7 +3460,7 @@ Please modify only the selected text according to the instruction and return the
       {projectGuard === "valid" && showFileExplorer && (
         <div
           ref={leftSidebarRef}
-          className="h-full border-r flex flex-col relative ai-panel"
+          className="h-full border-r flex flex-col relative ai-panel ai-file-panel"
           style={{
             backgroundColor: "var(--sidebar-bg)",
             borderRightColor: "var(--sidebar-border)",
@@ -3436,7 +3472,7 @@ Please modify only the selected text according to the instruction and return the
               isResizingLeft
                 ? "bg-[var(--sidebar-border)] opacity-100"
                 : "hover:bg-[var(--sidebar-border)] hover:opacity-80"
-            }`}
+            } ai-resize-handle ai-file-resize`}
             onMouseDown={handleLeftResizeStart}
             title="Drag to resize file explorer"
           />
@@ -3462,16 +3498,27 @@ Please modify only the selected text according to the instruction and return the
                 className="h-6 w-6 rounded-sm flex items-center justify-center hover:bg-[var(--sidebar-hover-bg)]"
                 title="New folder"
                 style={{ color: "var(--sidebar-text-secondary)" }}
-                onClick={createNewFolder}
+                onClick={() => createNewFolder()}
               >
                 <FolderPlus className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div
-              className="text-[10px] font-semibold tracking-[0.08em]"
-              style={{ color: "var(--sidebar-text-secondary)" }}
-            >
-              BABY-CURSOR
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="text-[10px] font-semibold uppercase tracking-[0.08em]"
+                style={{ color: "var(--sidebar-text-secondary)" }}
+              >
+                Workspace
+              </span>
+              <span
+                className="rounded-sm border px-1.5 py-0.5 text-[10px] leading-none"
+                style={{
+                  borderColor: "var(--sidebar-border)",
+                  color: "var(--sidebar-text-secondary)",
+                }}
+              >
+                {files.length}
+              </span>
             </div>
           </div>
           {/* File Explorer Header */}
@@ -3502,7 +3549,7 @@ Please modify only the selected text according to the instruction and return the
           </div>
 
           {/* Folder Tree */}
-          <div className="flex-1 overflow-y-auto p-2">
+          <div className="flex-1 overflow-hidden p-2">
             <FolderTree
               items={folderTree}
               theme={theme}
@@ -3510,6 +3557,7 @@ Please modify only the selected text according to the instruction and return the
               toggleFolderExpansion={toggleFolderExpansion}
               selectFile={selectFile}
               createNewFile={createNewFile}
+              createNewFolder={createNewFolder}
               deleteFolder={deleteFolder}
               deleteFile={deleteFile}
               renameFile={renameFile}
@@ -3522,16 +3570,17 @@ Please modify only the selected text according to the instruction and return the
       {/* Main Content Area */}
       <div
         className="relative flex-1 h-full flex flex-col overflow-hidden min-w-0 ai-main-panel"
-        style={{ maxWidth: `calc(100% - ${sidebarWidth}px)` }}
+        style={{
+          maxWidth: `calc(100% - ${sidebarWidth}px - ${
+            showFileExplorer ? leftSidebarWidth : 0
+          }px)`,
+        }}
       >
         {/* Editor Section */}
         <div
-          className={`flex flex-col overflow-hidden ${
+          className={`flex min-h-0 flex-col overflow-hidden ai-editor-shell ${
             showTerminal ? "flex-1" : "h-full"
           }`}
-          style={{
-            height: showTerminal ? `calc(100% - ${terminalHeight}px)` : "100%",
-          }}
         >
           {/* Editor Header */}
           <div
@@ -3542,7 +3591,7 @@ Please modify only the selected text according to the instruction and return the
             }}
           >
             <div
-              className="h-8 px-2 border-b flex items-center justify-between"
+              className="h-8 px-2 border-b flex items-center justify-between gap-2"
               style={{ borderBottomColor: "var(--sidebar-border)" }}
             >
               <div className="flex items-center gap-1.5 min-w-0">
@@ -3557,10 +3606,17 @@ Please modify only the selected text according to the instruction and return the
                     <PanelLeft className="h-3.5 w-3.5" />
                   </button>
                 )}
-                <div className="ai-editor-tab px-2.5 h-6 rounded-sm border flex items-center text-[11px] min-w-0">
+                <div className="ai-editor-tab h-6 min-w-0 rounded-sm border px-2.5 text-[11px]">
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--sidebar-text-secondary)]" />
                   <span className="truncate">
                     {activeFile?.name || "Untitled"}
                   </span>
+                  {activeHasPendingChanges && (
+                    <span
+                      className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: "var(--ai-warning)" }}
+                    />
+                  )}
                 </div>
                 {syncingFromWebContainer.current && (
                   <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--sidebar-text-secondary)]" />
@@ -3588,9 +3644,9 @@ Please modify only the selected text according to the instruction and return the
                 </a>
               </div>
             </div>
-            <div className="h-8 px-3 flex items-center justify-between">
+            <div className="ai-editor-meta-row h-8 px-3 flex items-center justify-between gap-3">
               <div
-                className="text-[11px] truncate"
+                className="ai-editor-path min-w-0 truncate font-mono text-[11px]"
                 style={{ color: "var(--sidebar-text-secondary)" }}
               >
                 {displayPath(activeFile?.path)}{" "}
@@ -3600,7 +3656,18 @@ Please modify only the selected text according to the instruction and return the
                   {activeFile?.name}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="ai-editor-status-group flex shrink-0 items-center gap-1.5">
+                {activeFile?.language && (
+                  <span className="ai-status-chip">
+                    {activeFile.language.toUpperCase()}
+                  </span>
+                )}
+                <span className="ai-status-chip">{activeLineCount} lines</span>
+                {activePendingEdit?.hunkCount ? (
+                  <span className="ai-status-chip ai-status-chip-warning">
+                    {activePendingEdit.hunkCount} hunks
+                  </span>
+                ) : null}
                 <div className="flex items-center gap-1">
                   <div className="w-4 h-4 flex items-center justify-center">
                     {isReady ? (
@@ -3615,16 +3682,12 @@ Please modify only the selected text according to the instruction and return the
                     className="text-[10px]"
                     style={{ color: "var(--sidebar-text-secondary)" }}
                   >
-                    {isReady
-                      ? "Runtime Ready"
-                      : error
-                      ? "Runtime Error"
-                      : "Starting Runtime..."}
+                    {isReady ? "Ready" : error ? "Error" : "Starting"}
                   </span>
                 </div>
                 {activeProjectMeta && (
                   <span
-                    className="text-[10px] px-1.5 py-0.5 rounded-sm border"
+                    className="ai-project-chip text-[10px] px-1.5 py-0.5 rounded-sm border"
                     style={{
                       color: "var(--sidebar-text-secondary)",
                       borderColor: "var(--sidebar-border)",
@@ -3715,17 +3778,17 @@ Please modify only the selected text according to the instruction and return the
           top: 0,
           bottom: 0,
           height: "100vh",
-          zIndex: 10,
+          zIndex: 30,
         }}
       >
         {/* Resize Handle */}
         <div
           ref={resizeRef}
-          className={`absolute left-0 top-0 w-1 h-full cursor-ew-resize transition-all z-10 ${
-            isResizing
-              ? "bg-[var(--sidebar-border)] opacity-100"
-              : "hover:bg-[var(--sidebar-border)] hover:opacity-80"
-          }`}
+            className={`absolute left-0 top-0 w-1 h-full cursor-ew-resize transition-all z-10 ${
+              isResizing
+                ? "bg-[var(--sidebar-border)] opacity-100"
+                : "hover:bg-[var(--sidebar-border)] hover:opacity-80"
+          } ai-resize-handle ai-chat-resize`}
           onMouseDown={handleResizeStart}
           title="Drag to resize sidebar"
         />
@@ -3737,19 +3800,19 @@ Please modify only the selected text according to the instruction and return the
             borderBottomColor: "var(--sidebar-border)",
           }}
         >
-          <div className="px-3 py-1.5 flex items-center justify-between gap-2">
-            <div>
+          <div className="ai-chat-header-row px-3 py-1.5 flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <div
-                className="text-[12px] font-medium"
+                className="truncate text-[12px] font-semibold"
                 style={{ color: "var(--sidebar-text)" }}
               >
                 Baby Cursor
               </div>
               <div
-                className="text-[10px]"
+                className="truncate font-mono text-[10px]"
                 style={{ color: "var(--sidebar-text-secondary)" }}
               >
-                JS • TS • HTML Editor
+                {selectedModel} / {activeProjectMeta?.name ?? "workspace"}
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -3791,7 +3854,7 @@ Please modify only the selected text according to the instruction and return the
           className="flex-shrink-0 border-b"
           style={{ borderBottomColor: "var(--sidebar-border)" }}
         >
-          <div className="flex">
+          <div className="ai-tab-nav flex">
               <Button
                 onClick={() => setActiveSidebarTab("assistant")}
                 variant="ghost"
@@ -3801,14 +3864,8 @@ Please modify only the selected text according to the instruction and return the
                     : "border-transparent"
                 }`}
               >
-              <Image
-                src="/icon.svg"
-                alt="Baby Cursor"
-                width={14}
-                height={14}
-                className="h-3.5 w-3.5 mr-1.5"
-              />
-              Baby Cursor
+              <MessageSquarePlus className="h-3.5 w-3.5 mr-1.5" />
+              Agent
             </Button>
               <Button
                 onClick={() => setActiveSidebarTab("preview")}
@@ -3841,44 +3898,25 @@ Please modify only the selected text according to the instruction and return the
         {activeSidebarTab === "assistant" && (
           <React.Fragment>
             {/* Activity Messages as Chat History */}
-            <div ref={chatContainerRef} className="flex-1 px-2 py-1.5 overflow-hidden ai-chat-surface">
+            <div ref={chatContainerRef} className="flex-1 px-2 py-1.5 overflow-hidden ai-chat-surface ai-chat-scroll">
               {activityMessages.length === 0 ? (
-                <div
-                  className="text-sm"
-                  style={{ color: "var(--sidebar-text-secondary)" }}
-                >
-                  Enter instructions below to get AI-powered code modifications
-                  and explanations.
+                <div className="ai-empty-state">
+                  <div className="ai-empty-title">Ready for edits</div>
+                  <div className="ai-empty-copy">
+                    Describe the change and Baby Cursor will work through the
+                    files.
+                  </div>
                 </div>
               ) : (
-                <div className="h-full">
-                  <List
-                    ref={listRef}
-                    outerRef={listOuterRef}
-                    height={containerHeight || 0}
-                    width={"100%"}
-                    style={{
-                      scrollBehavior: isAIGenerating ? "auto" : "smooth",
-                    }}
-                    itemCount={filteredMessages.length}
-                    itemKey={(index, data) => data[index]?.id ?? index}
-                    itemSize={getRowSize}
-                    estimatedItemSize={120}
-                    overscanCount={5}
-                    onScroll={handleListScroll}
-                    itemData={filteredMessages}
-                  >
-                    {({
-                      index,
-                      style,
-                      data,
-                    }: {
-                      index: number;
-                      style: React.CSSProperties;
-                      data: Array<(typeof filteredMessages)[number]>;
-                    }) => {
-                      const message = data[index];
-                      const prev = data[index - 1];
+                <div
+                  ref={listOuterRef}
+                  className="h-full overflow-y-auto pr-1"
+                  onScroll={handleListScroll}
+                  style={{ scrollBehavior: isAIGenerating ? "auto" : "smooth" }}
+                >
+                  <div ref={chatContentRef} className="ai-chat-transcript pb-1">
+                    {filteredMessages.map((message, index) => {
+                      const prev = filteredMessages[index - 1];
                       const showHeader =
                         message.type === "user" ||
                         !prev ||
@@ -3889,26 +3927,24 @@ Please modify only the selected text according to the instruction and return the
                           : JSON.stringify(message.content);
                       const contentForRender = messageContent;
                       return (
-                        <div style={style}>
+                        <div key={message.id}>
                           <div
-                            ref={setItemRef(index)}
-                            className="flex flex-col py-1.5"
-                            key={message.id}
+                            className={`ai-message-frame-${message.type} flex flex-col py-1.5`}
                           >
                             {message.type === "user" ? (
-                              <Message from="user" className="mb-2">
-                                <div className="mb-1.5 flex items-center gap-1.5 self-stretch">
-                                  <span className="text-[11px] font-medium text-[var(--sidebar-text-secondary)]">
+                              <Message from="user" className="ai-message ai-message-user mb-2">
+                                <div className="ai-message-meta ai-user-meta mb-1.5 flex items-center gap-1.5 self-end">
+                                  <span className="text-[11px] font-medium">
                                     You
                                   </span>
-                                  <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                                  <span className="text-[10px]">
                                     •
                                   </span>
-                                  <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                                  <span className="text-[10px]">
                                     {message.timestamp.toLocaleTimeString()}
                                   </span>
                                 </div>
-                                <MessageContent className="rounded-md ai-bubble-user ai-activity-card ai-activity-card-user p-2">
+                                <MessageContent className="ai-chat-bubble ai-user-bubble p-2.5">
                                   <div className="flex items-center gap-2">
                                     <div className="text-[12px] leading-5 flex-1">
                                       {messageContent}
@@ -3921,7 +3957,7 @@ Please modify only the selected text according to the instruction and return the
                                           }
                                           variant="ghost"
                                           size="sm"
-                                          className="h-5 w-5 p-0"
+                                          className="ai-rollback-button h-6 w-6 p-0"
                                         >
                                           <Undo2 className="h-3 w-3" />
                                         </Button>
@@ -3934,25 +3970,32 @@ Please modify only the selected text according to the instruction and return the
                                 </MessageContent>
                               </Message>
                             ) : (
-                              <Message from="assistant">
+                              <Message from="assistant" className="ai-message ai-message-assistant">
                                 {showHeader ? (
-                                  <div className="mb-1.5 flex items-center gap-1.5">
-                                    <span className="text-[11px] font-medium text-[var(--sidebar-text-secondary)]">
+                                  <div className="ai-message-meta ai-assistant-meta mb-1.5 flex items-center gap-1.5">
+                                    <span className="text-[11px] font-medium">
                                       Baby Cursor
                                     </span>
-                                    <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                                    <span className="text-[10px]">
                                       •
                                     </span>
-                                    <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
+                                    <span className="text-[10px]">
                                       {message.timestamp.toLocaleTimeString()}
                                     </span>
                                   </div>
                                 ) : null}
 
                                 {message.assistantType === "activity" ? (
-                                  <div className="mb-1 w-full">
+                                  <div className="ai-activity-stack mb-1 w-full">
                                     {message.activityType === "reasoning" ? (
-                                      <Reasoning defaultOpen className="ai-reasoning-shell">
+                                      <Reasoning
+                                        defaultOpen={false}
+                                        isStreaming={
+                                          isAIGenerating &&
+                                          index === filteredMessages.length - 1
+                                        }
+                                        className="ai-reasoning-shell"
+                                      >
                                         <MessageResponse className="ai-response-reasoning">
                                           {messageContent}
                                         </MessageResponse>
@@ -3994,7 +4037,7 @@ Please modify only the selected text according to the instruction and return the
                                         }
 
                                         return (
-                                          <div className="ai-tool-call-row ai-activity-card rounded-md border border-[var(--sidebar-border)] px-3 py-2">
+                                          <div className="ai-tool-call-row rounded-md px-2.5 py-2">
                                             <div className="flex items-center gap-2 text-xs">
                                               {isRunning ? (
                                                 <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--sidebar-text-secondary)]" />
@@ -4056,26 +4099,20 @@ Please modify only the selected text according to the instruction and return the
                                     )}
                                   </div>
                                 ) : message.assistantType === "error" ? (
-                                  <div className="rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-900/20">
-                                    <div className="text-[12px] text-red-800 dark:text-red-200">
+                                  <div className="ai-error-message rounded-md border p-3">
+                                    <div className="text-[12px]">
                                       {messageContent}
                                     </div>
                                   </div>
                                 ) : (
-                                  <MessageContent className="ai-bubble-assistant ai-activity-card rounded-md">
+                                  <MessageContent className="ai-assistant-bubble rounded-md">
                                     {message.assistantType === "summary" &&
                                     message.activityType === "summary" ? (
                                       <div
-                                        className="mb-2 flex items-center gap-2 border-b pb-1.5"
-                                        style={{
-                                          borderColor: "var(--sidebar-border)",
-                                        }}
+                                        className="ai-summary-label mb-2 flex items-center gap-2 pb-1.5"
                                       >
                                         <span
-                                          className="text-[11px] font-medium uppercase tracking-wide"
-                                          style={{
-                                            color: "var(--sidebar-text)",
-                                          }}
+                                          className="text-[11px] font-medium uppercase"
                                         >
                                           Summarizing the changes
                                         </span>
@@ -4091,8 +4128,14 @@ Please modify only the selected text according to the instruction and return the
                           </div>
                         </div>
                       );
-                    }}
-                  </List>
+                    })}
+                    <div
+                      ref={chatBottomRef}
+                      aria-hidden="true"
+                      className="ai-chat-bottom-inset"
+                      style={{ height: chatBottomInset }}
+                    />
+                  </div>
 
                   {/* Suggested Commands - Hidden when using new activity display */}
                   {false && canShowCommands && suggestedCommands.length > 0 && (
@@ -4217,7 +4260,7 @@ Please modify only the selected text according to the instruction and return the
             </div>
             {/* Batch Accept/Reject UI */}
             {pendingFileUpdatesBatchId && (
-              <div className="flex-shrink-0 px-4 pb-4">
+              <div className="flex-shrink-0 px-4 pb-4 ai-pending-changes-wrap">
                   <div
                     className="p-3 border rounded-md"
                     style={{
@@ -4311,12 +4354,12 @@ Please modify only the selected text according to the instruction and return the
 
             {/* Sample Prompts - Show when no messages */}
             {activityMessages.length === 0 && (
-              <div className="flex-shrink-0 px-4 pb-2">
+              <div className="flex-shrink-0 px-4 pb-2 ai-suggestions-wrap">
                 <div
-                  className="text-xs mb-2"
+                  className="ai-suggestions-label text-xs mb-2"
                   style={{ color: "var(--sidebar-text-secondary)" }}
                 >
-                  Try these suggestions:
+                  Suggested edits
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {samplePrompts.map((prompt, index) => (
@@ -4333,7 +4376,8 @@ Please modify only the selected text according to the instruction and return the
             )}
             {/* Instructions Input - Moved to bottom */}
             <div
-              className="flex-shrink-0 p-2.5 border-t"
+              ref={composerWrapRef}
+              className="flex-shrink-0 p-2.5 border-t ai-composer-wrap"
               style={{ borderTopColor: "var(--sidebar-border)" }}
             >
               <div className="sidebar-input ai-composer-shell rounded-md border p-2">
@@ -4352,7 +4396,7 @@ Please modify only the selected text according to the instruction and return the
                       }}
                     >
                       <Mention.Input
-                        placeholder="Ask Baby Cursor to edit your JS/TS/HTML code. Use @ to mention files."
+                        placeholder="Tell Baby Cursor what to change..."
                         disabled={isAIGenerating}
                       className="sidebar-textarea ai-composer-input w-full h-11 bg-transparent text-[12px] leading-5 resize-none border-none outline-none"
                         onKeyDown={handleKeyDown}
@@ -4495,16 +4539,16 @@ Please modify only the selected text according to the instruction and return the
                     </div>
                   ) : (
                     /* Normal interface */
-                    <div className="flex w-full items-center justify-between gap-1.5 min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
-                          Apply with ⌘↵
+                    <div className="ai-composer-action-row flex w-full items-center justify-between gap-1.5 min-w-0">
+                      <div className="ai-composer-hints flex items-center gap-2 min-w-0">
+                        <span className="ai-key-hint text-[10px] text-[var(--sidebar-text-secondary)]">
+                          ⌘↵ to apply
                         </span>
-                        <span className="text-[10px] text-[var(--sidebar-text-secondary)]">
-                          Auto (gpt-oss-120b)
+                        <span className="ai-model-hint text-[10px] text-[var(--sidebar-text-secondary)]">
+                          gpt-oss-120b
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="ai-composer-actions flex items-center gap-1.5">
                       <Button
                         onClick={() => handleSubmit()}
                         disabled={!instruction.trim() || isAIGenerating}
@@ -4514,10 +4558,13 @@ Please modify only the selected text according to the instruction and return the
                         {isAIGenerating ? (
                           <>
                             <LoaderCircle className="h-3 w-3 animate-spin mr-1" />
-                            Generating...
+                            Working
                           </>
                         ) : (
-                          <span className="text-[11px]">Apply (⌘↵)</span>
+                          <>
+                            <SendHorizontal className="h-3 w-3 mr-1" />
+                            <span className="text-[11px]">Apply</span>
+                          </>
                         )}
                       </Button>
 
@@ -4531,7 +4578,7 @@ Please modify only the selected text according to the instruction and return the
                               variant="outline"
                               size="sm"
                               disabled={isAIGenerating}
-                              className="h-7 w-7 p-0"
+                              className="ai-icon-action h-7 w-7 p-0"
                               aria-label={`Record (${keyboardShortcut})`}
                             >
                               <Mic className="h-3.5 w-3.5" />
@@ -4548,7 +4595,7 @@ Please modify only the selected text according to the instruction and return the
                               variant="outline"
                               size="sm"
                               disabled
-                              className="h-7 w-7 p-0"
+                              className="ai-icon-action h-7 w-7 p-0"
                               aria-label="Record unavailable"
                             >
                               <MicOff className="h-3.5 w-3.5" />
@@ -4570,7 +4617,7 @@ Please modify only the selected text according to the instruction and return the
 
         {/* Preview Tab Content */}
         {activeSidebarTab === "preview" && serverUrl && (
-          <div className="flex-1 flex flex-col min-h-0 p-4">
+          <div className="flex-1 flex flex-col min-h-0 p-4 ai-preview-panel">
             <WebPreview defaultUrl={serverUrl} className="flex-1 min-h-0">
               <WebPreviewNavigation>
                 <WebPreviewUrl placeholder="" />

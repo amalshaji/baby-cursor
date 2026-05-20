@@ -6,7 +6,10 @@ import { useCallback } from "react";
 import { useWebContainer } from "./useWebContainer";
 
 import { useChatHistoryStore } from "./useChatHistoryStore";
-import { useChatActivityStore } from "./useChatActivityStore";
+import {
+  useChatActivityStore,
+  type ChatActivityMessage,
+} from "./useChatActivityStore";
 
 import { z } from "zod";
 import type { ChatMessage, SuggestedCommand, FileUpdate } from "../types";
@@ -350,6 +353,44 @@ export function useAIGeneration() {
         let assistantMessageId: string | null = null;
         let assistantTextBuffer = "";
         const toolInputBuffers = new Map<string, string>();
+        const pendingActivityUpdates = new Map<
+          string,
+          Partial<ChatActivityMessage>
+        >();
+        const pendingActivityTimers = new Map<
+          string,
+          ReturnType<typeof setTimeout>
+        >();
+        const flushActivityUpdate = (id: string) => {
+          const pending = pendingActivityUpdates.get(id);
+          if (!pending) return;
+          pendingActivityUpdates.delete(id);
+          const timer = pendingActivityTimers.get(id);
+          if (timer) clearTimeout(timer);
+          pendingActivityTimers.delete(id);
+          updateChatActivityMessage(id, pending);
+        };
+        const flushAllActivityUpdates = () => {
+          Array.from(pendingActivityUpdates.keys()).forEach((id) => {
+            flushActivityUpdate(id);
+          });
+        };
+        const scheduleActivityUpdate = (
+          id: string,
+          update: Partial<ChatActivityMessage>,
+        ) => {
+          pendingActivityUpdates.set(id, {
+            ...pendingActivityUpdates.get(id),
+            ...update,
+          });
+          if (pendingActivityTimers.has(id)) return;
+          pendingActivityTimers.set(
+            id,
+            setTimeout(() => {
+              flushActivityUpdate(id);
+            }, 80),
+          );
+        };
 
         const parseMaybeJSON = (val: unknown): unknown => {
           if (typeof val !== "string") return val;
@@ -548,7 +589,7 @@ export function useAIGeneration() {
             reasoningTextBuffer += String(rDelta);
             reasoningBuffer = reasoningTextBuffer;
             if (reasoningMessageId) {
-              updateChatActivityMessage(reasoningMessageId, {
+              scheduleActivityUpdate(reasoningMessageId, {
                 content: reasoningTextBuffer,
                 activityData: {
                   type: "reasoning",
@@ -558,6 +599,9 @@ export function useAIGeneration() {
             }
             didStreamReasoning = true;
           } else if (type === "reasoning-end") {
+            if (reasoningMessageId) {
+              flushActivityUpdate(reasoningMessageId);
+            }
             reasoningMessageId = null;
             assistantMessageId = null;
           } else if (type === "text-start") {
@@ -603,13 +647,14 @@ export function useAIGeneration() {
               didStreamAssistantText = true;
             }
             assistantTextBuffer += String(tDelta);
-            updateChatActivityMessage(assistantMessageId, {
+            scheduleActivityUpdate(assistantMessageId, {
               content: assistantTextBuffer,
               activityData: { type: "message", content: assistantTextBuffer },
             });
             didStreamAssistantText = true;
           }
         }
+        flushAllActivityUpdates();
 
         const [finalText, finalResponse] = await Promise.all([
           result.text,

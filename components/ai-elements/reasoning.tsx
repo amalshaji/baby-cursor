@@ -26,7 +26,7 @@ function notifyChatResize() {
 
 export function Reasoning({
   isStreaming = false,
-  defaultOpen = true,
+  defaultOpen = false,
   className,
   children,
   ...props
@@ -40,21 +40,21 @@ export function Reasoning({
         notifyChatResize();
       }}
       className={cn(
-        "ai-reasoning-shell w-full rounded-lg border border-[var(--sidebar-border)]",
+        "ai-reasoning-shell w-full",
         className
       )}
       {...props}
     >
-      <CollapsibleTrigger className="ai-reasoning-trigger flex w-full items-center justify-between px-3 py-2.5 text-left">
+      <CollapsibleTrigger className="ai-reasoning-trigger flex w-full items-center justify-between px-1.5 py-1.5 text-left">
         <div className="flex items-center gap-1.5 text-[11px] text-[var(--sidebar-text-secondary)]">
           <Brain className="h-3.5 w-3.5" />
-          <span>{isStreaming ? "Reasoning..." : "Reasoning Trace"}</span>
+          <span>{isStreaming ? "Reasoning..." : "Reasoning"}</span>
         </div>
         <ChevronDown
           className={cn("h-3.5 w-3.5 transition-transform", open ? "rotate-180" : "")}
         />
       </CollapsibleTrigger>
-      <CollapsibleContent className="ai-reasoning-content px-3 pb-3 text-xs text-[var(--sidebar-text-secondary)]">
+      <CollapsibleContent className="ai-reasoning-content text-xs text-[var(--sidebar-text-secondary)]">
         {children}
       </CollapsibleContent>
     </Collapsible>
