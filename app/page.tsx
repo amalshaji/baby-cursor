@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
 import {
+  ArrowDownToLine,
   Eye,
   FileCode2,
   FileJson,
@@ -46,6 +47,7 @@ import {
   Undo2,
 } from "lucide-react";
 import Image from "next/image";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import React, {
   useCallback,
   useEffect,
@@ -101,6 +103,10 @@ import { getToolDisplayName } from "./lib/tool-display";
 // moved to ./lib/editor-utils
 
 // ActivityPill moved to ./components/ActivityPill
+
+const FILE_EXPLORER_MIN_WIDTH = 280;
+const FILE_EXPLORER_DEFAULT_WIDTH = 300;
+const GENERATION_HARD_TIMEOUT_MS = 180_000;
 
 export default function Home() {
   const { theme } = useTheme();
@@ -160,9 +166,12 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const [leftSidebarWidth, setLeftSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("baby-cursor-left-sidebar-width");
-      return saved ? parseInt(saved, 10) : 240;
+      const savedWidth = saved
+        ? parseInt(saved, 10)
+        : FILE_EXPLORER_DEFAULT_WIDTH;
+      return Math.max(FILE_EXPLORER_MIN_WIDTH, savedWidth);
     }
-    return 240;
+    return FILE_EXPLORER_DEFAULT_WIDTH;
   });
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     if (typeof window !== "undefined") {
@@ -268,6 +277,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "checking" | "valid" | "missing"
   >("checking");
   const [isAIGenerating, setIsAIGenerating] = useState(false);
+  const activeGenerationAbortRef = useRef<AbortController | null>(null);
+  const activeGenerationRunRef = useRef(0);
+  const generationHardTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
 
   const [commandStatuses, setCommandStatuses] = useState<
     ("pending" | "running" | "done" | "error")[]
@@ -351,65 +365,10 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const listOuterRef = useRef<HTMLDivElement>(null);
-  const chatContentRef = useRef<HTMLDivElement>(null);
-  const chatBottomRef = useRef<HTMLDivElement>(null);
   const composerWrapRef = useRef<HTMLDivElement>(null);
-  const shouldAutoScrollRef = useRef(true);
-  const programmaticScrollRef = useRef(false);
-  const programmaticScrollTimerRef = useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
+  const didInitialChatScrollRef = useRef(false);
   const [chatBottomInset, setChatBottomInset] = useState(64);
-
-  const isListNearBottom = useCallback(() => {
-    const el = listOuterRef.current;
-    if (!el) return false;
-    const threshold = 40;
-    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
-    return remaining <= threshold;
-  }, []);
-
-  const scrollListToBottom = useCallback(
-    (behavior: ScrollBehavior = "smooth") => {
-      const el = listOuterRef.current;
-      if (el) {
-        programmaticScrollRef.current = true;
-        if (programmaticScrollTimerRef.current) {
-          clearTimeout(programmaticScrollTimerRef.current);
-        }
-        const bottom = chatBottomRef.current;
-        if (bottom) {
-          bottom.scrollIntoView({ block: "end", behavior });
-        } else if (behavior === "auto") {
-          el.scrollTop = el.scrollHeight;
-        } else {
-          el.scrollTo({ top: el.scrollHeight, behavior });
-        }
-        programmaticScrollTimerRef.current = setTimeout(
-          () => {
-            programmaticScrollRef.current = false;
-          },
-          behavior === "auto" ? 80 : 260
-        );
-      }
-    },
-    []
-  );
-  const updateIsChatAtBottom = useCallback(() => {
-    const el = listOuterRef.current;
-    if (!el) return;
-    const threshold = 64;
-    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = remaining <= threshold;
-    shouldAutoScrollRef.current = atBottom;
-  }, []);
-  const handleListScroll = useCallback(() => {
-    if (programmaticScrollRef.current) return;
-    updateIsChatAtBottom();
-  }, [updateIsChatAtBottom]);
-  const enableAutoScroll = useCallback(() => {
-    shouldAutoScrollRef.current = true;
-  }, []);
+  const [isChatAtEnd, setIsChatAtEnd] = useState(true);
 
   useEffect(() => {
     const composer = composerWrapRef.current;
@@ -471,6 +430,62 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     saveToDatabase: saveActivityToDatabase,
   } = useChatActivityStore();
 
+  const clearGenerationHardTimeout = useCallback(() => {
+    if (generationHardTimeoutRef.current) {
+      clearTimeout(generationHardTimeoutRef.current);
+      generationHardTimeoutRef.current = null;
+    }
+  }, []);
+
+  const addGenerationStatusMessage = useCallback(
+    (content: string) => {
+      const errorMessage: ChatActivityMessage = {
+        id: `error-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        type: "assistant",
+        content,
+        timestamp: new Date(),
+        assistantType: "error",
+        error: {
+          message: content,
+          details: "Generation did not complete",
+        },
+      };
+      addActivityMessage(errorMessage);
+    },
+    [addActivityMessage]
+  );
+
+  const stopActiveGeneration = useCallback(
+    (reason: "manual" | "timeout" = "manual") => {
+      const controller = activeGenerationAbortRef.current;
+      if (controller && !controller.signal.aborted) {
+        controller.abort(
+          reason === "timeout"
+            ? new Error("Generation took too long and was stopped.")
+            : new Error("Generation stopped.")
+        );
+      }
+
+      activeGenerationRunRef.current += 1;
+      activeGenerationAbortRef.current = null;
+      clearGenerationHardTimeout();
+      setIsAIGenerating(false);
+      addGenerationStatusMessage(
+        reason === "timeout"
+          ? "Generation took too long, so I stopped this run. Please try again."
+          : "Generation stopped."
+      );
+    },
+    [addGenerationStatusMessage, clearGenerationHardTimeout]
+  );
+
+  useEffect(() => {
+    return () => {
+      activeGenerationAbortRef.current?.abort(new Error("Generation stopped."));
+      clearGenerationHardTimeout();
+    };
+  }, [clearGenerationHardTimeout]);
+
   // Helper function to show pending summary
   const showPendingSummary = useCallback(() => {
     if (pendingSummary) {
@@ -500,6 +515,33 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const filteredMessages = useMemo(() => {
     return getVisibleChatMessages(activityMessages);
   }, [activityMessages]);
+  const chatVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: filteredMessages.length,
+    getScrollElement: () => listOuterRef.current,
+    estimateSize: (index) =>
+      filteredMessages[index]?.type === "user" ? 82 : 58,
+    getItemKey: (index) => filteredMessages[index]?.id ?? index,
+    anchorTo: "end",
+    followOnAppend: isAIGenerating ? true : "smooth",
+    scrollEndThreshold: 88,
+    overscan: 8,
+    paddingEnd: chatBottomInset,
+    useAnimationFrameWithResizeObserver: true,
+    onChange: (instance) => {
+      const nextIsAtEnd = instance.isAtEnd(88);
+      setIsChatAtEnd((current) =>
+        current === nextIsAtEnd ? current : nextIsAtEnd
+      );
+    },
+  });
+  const virtualMessages = chatVirtualizer.getVirtualItems();
+  const scrollChatToEnd = useCallback(
+    (behavior: ScrollBehavior = "smooth") => {
+      chatVirtualizer.scrollToEnd({ behavior });
+      setIsChatAtEnd(true);
+    },
+    [chatVirtualizer]
+  );
 
   // Project routing & state
   const {
@@ -726,97 +768,22 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     ].includes(folderName);
   };
 
-  // Auto-scroll to bottom when chat history changes or when loading
-  const lastMessageContent = useMemo(() => {
-    const last = filteredMessages[filteredMessages.length - 1];
-    if (!last) return "";
-    return typeof last.content === "string"
-      ? last.content
-      : JSON.stringify(last.content);
-  }, [filteredMessages]);
   useLayoutEffect(() => {
-    if (filteredMessages.length > 0 && shouldAutoScrollRef.current) {
-      scrollListToBottom(isAIGenerating ? "auto" : "smooth");
-    }
-  }, [
-    filteredMessages.length,
-    lastMessageContent,
-    isAIGenerating,
-    scrollListToBottom,
-  ]);
-
-  useLayoutEffect(() => {
-    if (filteredMessages.length > 0 && shouldAutoScrollRef.current) {
-      scrollListToBottom("auto");
-    }
-  }, [chatBottomInset, filteredMessages.length, scrollListToBottom]);
-
-  useEffect(() => {
-    // Only recalc on structural changes; recalculating on every token stream can
-    // temporarily mark the list as "not at bottom" before measurements settle.
-    const id = requestAnimationFrame(() => {
-      updateIsChatAtBottom();
-    });
-    return () => cancelAnimationFrame(id);
-  }, [filteredMessages.length, updateIsChatAtBottom]);
-
-  useEffect(() => {
-    if (!isAIGenerating || filteredMessages.length === 0)
+    if (filteredMessages.length === 0) {
+      didInitialChatScrollRef.current = false;
+      setIsChatAtEnd(true);
       return;
-    if (!shouldAutoScrollRef.current && !isListNearBottom()) return;
-    shouldAutoScrollRef.current = true;
-    const id = requestAnimationFrame(() => {
-      scrollListToBottom("auto");
-    });
-    return () => cancelAnimationFrame(id);
-  }, [
-    isAIGenerating,
-    filteredMessages.length,
-    lastMessageContent,
-    isListNearBottom,
-    scrollListToBottom,
-  ]);
+    }
+
+    if (didInitialChatScrollRef.current) return;
+    chatVirtualizer.scrollToEnd({ behavior: "auto" });
+    didInitialChatScrollRef.current = true;
+    setIsChatAtEnd(true);
+  }, [chatVirtualizer, filteredMessages.length]);
 
   useEffect(() => {
-    const content = chatContentRef.current;
-    if (!content || filteredMessages.length === 0) return;
-
-    let frameId: number | null = null;
-    const observer = new ResizeObserver(() => {
-      if (!isAIGenerating || !shouldAutoScrollRef.current) return;
-      if (frameId != null) cancelAnimationFrame(frameId);
-      frameId = requestAnimationFrame(() => {
-        scrollListToBottom("auto");
-      });
-    });
-
-    observer.observe(content);
-    return () => {
-      if (frameId != null) cancelAnimationFrame(frameId);
-      observer.disconnect();
-    };
-  }, [filteredMessages.length, isAIGenerating, scrollListToBottom]);
-
-  useEffect(() => {
-    const handleChatRowResize = () => {
-      if (shouldAutoScrollRef.current || isListNearBottom()) {
-        requestAnimationFrame(() => {
-          scrollListToBottom("auto");
-        });
-      }
-    };
-    window.addEventListener("app:chat-row-resize", handleChatRowResize);
-    return () =>
-      window.removeEventListener("app:chat-row-resize", handleChatRowResize);
-  }, [isListNearBottom, scrollListToBottom]);
-
-  useEffect(() => {
-    return () => {
-      if (programmaticScrollTimerRef.current) {
-        clearTimeout(programmaticScrollTimerRef.current);
-      }
-    };
-  }, []);
+    didInitialChatScrollRef.current = false;
+  }, [projectId]);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
@@ -913,7 +880,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       if (!containerRect) return;
 
       const newWidth = e.clientX - containerRect.left;
-      const minWidth = 200;
+      const minWidth = FILE_EXPLORER_MIN_WIDTH;
       const rightWidth = sidebarRef.current
         ? sidebarRef.current.getBoundingClientRect().width
         : 0;
@@ -1649,6 +1616,11 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     localStorage.setItem("baby-cursor-sidebar-width", sidebarWidth.toString());
   }, [sidebarWidth]);
 
+  // Keep the file explorer wide enough for common filenames.
+  useEffect(() => {
+    setLeftSidebarWidth((width) => Math.max(FILE_EXPLORER_MIN_WIDTH, width));
+  }, []);
+
   // Save left sidebar width to localStorage
   useEffect(() => {
     localStorage.setItem(
@@ -2348,7 +2320,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
-    enableAutoScroll();
+    setIsChatAtEnd(true);
 
     // TODO: Default-skip any pending commands in activity store
     // For now, skip command rejection logic
@@ -2369,9 +2341,23 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     };
 
     addActivityMessage(userMessage);
+    const generationRunId = activeGenerationRunRef.current + 1;
+    activeGenerationRunRef.current = generationRunId;
+    const abortController = new AbortController();
+    activeGenerationAbortRef.current = abortController;
+    clearGenerationHardTimeout();
+    generationHardTimeoutRef.current = setTimeout(() => {
+      if (
+        activeGenerationRunRef.current === generationRunId &&
+        activeGenerationAbortRef.current === abortController
+      ) {
+        stopActiveGeneration("timeout");
+      }
+    }, GENERATION_HARD_TIMEOUT_MS);
+
     setIsAIGenerating(true);
     requestAnimationFrame(() => {
-      scrollListToBottom("auto");
+      scrollChatToEnd("auto");
     });
 
     // Add user message to the AI hook's chat history store for context
@@ -2397,29 +2383,60 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       // Use the AI generation hook instead of fetch
       const result = await aiGenerate({
         model: selectedModel,
+        abortSignal: abortController.signal,
       });
+
+      if (
+        activeGenerationRunRef.current !== generationRunId ||
+        activeGenerationAbortRef.current !== abortController
+      ) {
+        return;
+      }
 
       await handleGenerationSuccess(result);
     } catch (error) {
+      if (
+        activeGenerationRunRef.current !== generationRunId ||
+        activeGenerationAbortRef.current !== abortController
+      ) {
+        return;
+      }
+
       console.error("Error:", error);
+      const isAbortOrTimeout =
+        error instanceof Error &&
+        (error.name === "AbortError" || error.name === "TimeoutError");
+      const message =
+        error instanceof Error ? error.message : "Unknown error occurred";
 
       // Create error message and add to chat
       const errorMessage: ChatActivityMessage = {
         id: `error-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         type: "assistant",
-        content:
-          error instanceof Error ? error.message : "Unknown error occurred",
+        content: isAbortOrTimeout
+          ? message || "Generation stopped before it completed."
+          : message,
         timestamp: new Date(),
         assistantType: "error",
         error: {
-          message:
-            error instanceof Error ? error.message : "Unknown error occurred",
-          details: "An unexpected error occurred during generation",
+          message: isAbortOrTimeout
+            ? message || "Generation stopped before it completed."
+            : message,
+          details: isAbortOrTimeout
+            ? "The generation was interrupted"
+            : "An unexpected error occurred during generation",
         },
       };
       addActivityMessage(errorMessage);
     } finally {
-      setIsAIGenerating(false);
+      if (
+        activeGenerationRunRef.current === generationRunId &&
+        activeGenerationAbortRef.current === abortController
+      ) {
+        activeGenerationAbortRef.current = null;
+        clearGenerationHardTimeout();
+        setIsAIGenerating(false);
+      }
     }
   };
 
@@ -3908,14 +3925,26 @@ Please modify only the selected text according to the instruction and return the
                   </div>
                 </div>
               ) : (
-                <div
-                  ref={listOuterRef}
-                  className="h-full overflow-y-auto pr-1"
-                  onScroll={handleListScroll}
-                  style={{ scrollBehavior: isAIGenerating ? "auto" : "smooth" }}
-                >
-                  <div ref={chatContentRef} className="ai-chat-transcript pb-1">
-                    {filteredMessages.map((message, index) => {
+                <>
+                  <div
+                    ref={listOuterRef}
+                    className="ai-chat-virtual-scroll h-full overflow-y-auto pr-1"
+                    style={{
+                      scrollBehavior: isAIGenerating ? "auto" : "smooth",
+                    }}
+                  >
+                    <div
+                      className="ai-chat-transcript pb-1"
+                      style={{
+                        height: `${chatVirtualizer.getTotalSize()}px`,
+                        position: "relative",
+                        width: "100%",
+                      }}
+                    >
+                      {virtualMessages.map((virtualMessage) => {
+                      const index = virtualMessage.index;
+                      const message = filteredMessages[index];
+                      if (!message) return null;
                       const prev = filteredMessages[index - 1];
                       const showHeader =
                         message.type === "user" ||
@@ -3926,8 +3955,23 @@ Please modify only the selected text according to the instruction and return the
                           ? message.content
                           : JSON.stringify(message.content);
                       const contentForRender = messageContent;
+                      const isStreamingActivity =
+                        isAIGenerating &&
+                        index === filteredMessages.length - 1;
                       return (
-                        <div key={message.id}>
+                        <div
+                          key={virtualMessage.key}
+                          ref={chatVirtualizer.measureElement}
+                          data-index={virtualMessage.index}
+                          className="ai-chat-virtual-row"
+                          style={{
+                            left: 0,
+                            position: "absolute",
+                            top: 0,
+                            transform: `translateY(${virtualMessage.start}px)`,
+                            width: "100%",
+                          }}
+                        >
                           <div
                             className={`ai-message-frame-${message.type} flex flex-col py-1.5`}
                           >
@@ -3991,17 +4035,22 @@ Please modify only the selected text according to the instruction and return the
                                       <Reasoning
                                         defaultOpen={false}
                                         isStreaming={
-                                          isAIGenerating &&
-                                          index === filteredMessages.length - 1
+                                          isStreamingActivity
                                         }
                                         className="ai-reasoning-shell"
                                       >
-                                        <MessageResponse className="ai-response-reasoning">
+                                        <MessageResponse
+                                          className="ai-response-reasoning"
+                                          smooth={isStreamingActivity}
+                                        >
                                           {messageContent}
                                         </MessageResponse>
                                       </Reasoning>
                                     ) : message.activityType === "message" ? (
-                                      <MessageResponse className="ai-response-normal">
+                                      <MessageResponse
+                                        className="ai-response-normal"
+                                        smooth={isStreamingActivity}
+                                      >
                                         {messageContent}
                                       </MessageResponse>
                                     ) : message.activityType === "tool_call" ? (
@@ -4129,12 +4178,6 @@ Please modify only the selected text according to the instruction and return the
                         </div>
                       );
                     })}
-                    <div
-                      ref={chatBottomRef}
-                      aria-hidden="true"
-                      className="ai-chat-bottom-inset"
-                      style={{ height: chatBottomInset }}
-                    />
                   </div>
 
                   {/* Suggested Commands - Hidden when using new activity display */}
@@ -4255,7 +4298,21 @@ Please modify only the selected text according to the instruction and return the
                       </div>
                     </div>
                   )}
-                </div>
+                  </div>
+                  {!isChatAtEnd ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="ai-latest-button"
+                      onClick={() => scrollChatToEnd("smooth")}
+                      aria-label="Jump to latest message"
+                    >
+                      <ArrowDownToLine className="h-3 w-3" />
+                      <span>Latest</span>
+                    </Button>
+                  ) : null}
+                </>
               )}
             </div>
             {/* Batch Accept/Reject UI */}
@@ -4550,15 +4607,19 @@ Please modify only the selected text according to the instruction and return the
                       </div>
                       <div className="ai-composer-actions flex items-center gap-1.5">
                       <Button
-                        onClick={() => handleSubmit()}
-                        disabled={!instruction.trim() || isAIGenerating}
+                        onClick={() =>
+                          isAIGenerating
+                            ? stopActiveGeneration("manual")
+                            : handleSubmit()
+                        }
+                        disabled={!isAIGenerating && !instruction.trim()}
                         size="sm"
                         className="ai-primary-action flex-shrink-0 h-7 px-3 text-[11px]"
                       >
                         {isAIGenerating ? (
                           <>
-                            <LoaderCircle className="h-3 w-3 animate-spin mr-1" />
-                            Working
+                            <Square className="h-3 w-3 mr-1" />
+                            Stop
                           </>
                         ) : (
                           <>

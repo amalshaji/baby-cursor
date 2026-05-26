@@ -507,6 +507,7 @@ html.dark,
 }
 
 .ai-chat-surface {
+  position: relative;
   border-radius: 0;
   border: none;
   background:
@@ -538,13 +539,42 @@ html.dark,
   line-height: 1.45;
 }
 
+.ai-chat-virtual-scroll {
+  position: relative;
+  overflow-anchor: none;
+}
+
 .ai-chat-transcript {
+  contain: layout style;
   min-height: 100%;
 }
 
-.ai-chat-bottom-inset {
-  flex-shrink: 0;
-  pointer-events: none;
+.ai-chat-virtual-row {
+  box-sizing: border-box;
+  padding-right: 2px;
+  will-change: transform;
+}
+
+.ai-latest-button {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  z-index: 4;
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid
+    color-mix(in oklab, var(--sidebar-border) 88%, transparent 12%);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--sidebar-bg) 94%, transparent 6%);
+  color: var(--sidebar-text);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 18%);
+  backdrop-filter: blur(10px);
+}
+
+.ai-latest-button:hover {
+  background: color-mix(in oklab, var(--sidebar-hover-bg) 92%, transparent 8%);
 }
 
 .ai-message-frame-user {
@@ -555,6 +585,7 @@ html.dark,
 .ai-message-frame-assistant {
   padding-top: 3px;
   padding-bottom: 3px;
+  overflow-anchor: none;
 }
 
 .ai-message {
@@ -622,18 +653,21 @@ html.dark,
   color: var(--sidebar-text);
   font-size: 12.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .ai-response-reasoning {
   color: var(--sidebar-text-secondary);
   font-size: 11.5px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .ai-response-tool {
   color: var(--sidebar-text);
   font-size: 11.5px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .ai-activity-stack {
@@ -961,6 +995,10 @@ html.dark,
   background: var(--sidebar-bg);
   color: var(--sidebar-text);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
+  position: relative;
+  z-index: 80;
+  transform: translateX(calc(-100% - 6px));
+  transform-origin: top right;
 }
 
 .trees-context-menu button {
@@ -1074,6 +1112,7 @@ html.dark,
 .streamdown-ai {
   color: var(--sidebar-text);
   line-height: 1.42;
+  overflow-wrap: anywhere;
 }
 
 .streamdown-ai > * {

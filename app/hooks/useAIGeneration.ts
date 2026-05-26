@@ -20,8 +20,12 @@ const cerebras = createCerebras({
   baseURL: "/api/v1", // Use our proxy
 });
 
+const STREAM_FLUSH_INTERVAL_MS = 32;
+const STREAM_STALL_TIMEOUT_MS = 120_000;
+
 interface GenerateParams {
   model?: string;
+  abortSignal?: AbortSignal;
 }
 
 interface GenerateResponse {
@@ -69,6 +73,20 @@ IMPORTANT GUIDELINES:
 
 Always end your response with a clear summary of the changes made (if any).`;
 
+const createTimeoutError = () => {
+  const error = new Error(
+    "The model stream stopped responding. Please try again.",
+  );
+  error.name = "TimeoutError";
+  return error;
+};
+
+const isAbortLikeError = (error: unknown) =>
+  error instanceof Error &&
+  (error.name === "AbortError" ||
+    error.name === "TimeoutError" ||
+    error.message.toLowerCase().includes("abort"));
+
 export function useAIGeneration() {
   const {
     webcontainer,
@@ -89,6 +107,7 @@ export function useAIGeneration() {
   const {
     addMessage: addChatActivityMessage,
     updateMessage: updateChatActivityMessage,
+    updateMessages: updateChatActivityMessages,
   } = useChatActivityStore();
 
   // WebContainer-based tools for the AI SDK
@@ -309,7 +328,37 @@ export function useAIGeneration() {
         throw new Error("WebContainer not ready");
       }
 
-      const { model = "gpt-oss-120b" } = params;
+      const { model = "gpt-oss-120b", abortSignal } = params;
+      const streamAbortController = new AbortController();
+      let streamStallTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearStreamStallTimer = () => {
+        if (streamStallTimer) {
+          clearTimeout(streamStallTimer);
+          streamStallTimer = null;
+        }
+      };
+
+      const refreshStreamStallTimer = () => {
+        clearStreamStallTimer();
+        streamStallTimer = setTimeout(() => {
+          if (!streamAbortController.signal.aborted) {
+            streamAbortController.abort(createTimeoutError());
+          }
+        }, STREAM_STALL_TIMEOUT_MS);
+      };
+
+      const forwardAbort = () => {
+        if (!streamAbortController.signal.aborted) {
+          streamAbortController.abort(abortSignal?.reason);
+        }
+      };
+
+      if (abortSignal?.aborted) {
+        forwardAbort();
+      } else {
+        abortSignal?.addEventListener("abort", forwardAbort, { once: true });
+      }
 
       // Build messages array
       const messages: Array<{
@@ -357,23 +406,38 @@ export function useAIGeneration() {
           string,
           Partial<ChatActivityMessage>
         >();
-        const pendingActivityTimers = new Map<
-          string,
-          ReturnType<typeof setTimeout>
-        >();
+        let pendingActivityFlushTimer: ReturnType<typeof setTimeout> | null =
+          null;
+        let pendingActivityFrame: number | null = null;
+        const applyPendingActivityUpdates = () => {
+          pendingActivityFrame = null;
+          if (pendingActivityUpdates.size === 0) return;
+          const updates = new Map(pendingActivityUpdates);
+          pendingActivityUpdates.clear();
+          updateChatActivityMessages(updates);
+        };
+        const cancelPendingActivityFlush = () => {
+          if (pendingActivityFlushTimer) {
+            clearTimeout(pendingActivityFlushTimer);
+            pendingActivityFlushTimer = null;
+          }
+          if (pendingActivityFrame != null) {
+            cancelAnimationFrame(pendingActivityFrame);
+            pendingActivityFrame = null;
+          }
+        };
         const flushActivityUpdate = (id: string) => {
           const pending = pendingActivityUpdates.get(id);
           if (!pending) return;
           pendingActivityUpdates.delete(id);
-          const timer = pendingActivityTimers.get(id);
-          if (timer) clearTimeout(timer);
-          pendingActivityTimers.delete(id);
+          if (pendingActivityUpdates.size === 0) {
+            cancelPendingActivityFlush();
+          }
           updateChatActivityMessage(id, pending);
         };
         const flushAllActivityUpdates = () => {
-          Array.from(pendingActivityUpdates.keys()).forEach((id) => {
-            flushActivityUpdate(id);
-          });
+          cancelPendingActivityFlush();
+          applyPendingActivityUpdates();
         };
         const scheduleActivityUpdate = (
           id: string,
@@ -383,13 +447,13 @@ export function useAIGeneration() {
             ...pendingActivityUpdates.get(id),
             ...update,
           });
-          if (pendingActivityTimers.has(id)) return;
-          pendingActivityTimers.set(
-            id,
-            setTimeout(() => {
-              flushActivityUpdate(id);
-            }, 80),
-          );
+          if (pendingActivityFlushTimer || pendingActivityFrame != null) return;
+          pendingActivityFlushTimer = setTimeout(() => {
+            pendingActivityFlushTimer = null;
+            pendingActivityFrame = requestAnimationFrame(
+              applyPendingActivityUpdates,
+            );
+          }, STREAM_FLUSH_INTERVAL_MS);
         };
 
         const parseMaybeJSON = (val: unknown): unknown => {
@@ -452,6 +516,8 @@ export function useAIGeneration() {
           return undefined;
         };
 
+        refreshStreamStallTimer();
+
         const result = streamText({
           model: cerebras(model),
           messages,
@@ -459,6 +525,7 @@ export function useAIGeneration() {
           // maxToolRoundtrips: 5,
           temperature: 0.7,
           stopWhen: stepCountIs(25),
+          abortSignal: streamAbortController.signal,
         });
 
         const startTime = Date.now();
@@ -467,6 +534,7 @@ export function useAIGeneration() {
         let didStreamAssistantText = false;
         let didStreamReasoning = false;
         for await (const part of result.fullStream as unknown as AsyncIterable<unknown>) {
+          refreshStreamStallTimer();
           const timestamp = nextTimestamp();
           const anyPart = part as { [key: string]: unknown };
           const type =
@@ -725,9 +793,17 @@ export function useAIGeneration() {
           agent: { agent_completed: true },
         };
       } catch (error) {
+        if (isAbortLikeError(error) || streamAbortController.signal.aborted) {
+          const reason = streamAbortController.signal.reason;
+          throw reason instanceof Error ? reason : error;
+        }
+
         throw new Error(
           `Failed to generate code: ${error instanceof Error ? error.message : "Unknown error"}`,
         );
+      } finally {
+        clearStreamStallTimer();
+        abortSignal?.removeEventListener("abort", forwardAbort);
       }
     },
     [
@@ -737,6 +813,7 @@ export function useAIGeneration() {
       addChatHistoryMessage,
       addChatActivityMessage,
       updateChatActivityMessage,
+      updateChatActivityMessages,
       getRecentMessages,
     ],
   );

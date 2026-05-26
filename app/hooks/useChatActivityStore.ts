@@ -49,6 +49,7 @@ interface ChatActivityState {
   setMessages: (messages: ChatActivityMessage[]) => void;
   clearMessages: () => void;
   updateMessage: (id: string, updates: Partial<ChatActivityMessage>) => void;
+  updateMessages: (updates: Map<string, Partial<ChatActivityMessage>>) => void;
   getMessageById: (id: string) => ChatActivityMessage | undefined;
   // Database sync methods
   loadFromDatabase: (projectId: string) => Promise<void>;
@@ -73,6 +74,16 @@ export const useChatActivityStore = create<ChatActivityState>((set, get) => ({
         msg.id === id ? { ...msg, ...updates } : msg,
       ),
     })),
+
+  updateMessages: (updates) => {
+    if (updates.size === 0) return;
+    set((state) => ({
+      messages: state.messages.map((msg) => {
+        const messageUpdates = updates.get(msg.id);
+        return messageUpdates ? { ...msg, ...messageUpdates } : msg;
+      }),
+    }));
+  },
 
   getMessageById: (id) => {
     const { messages } = get();
