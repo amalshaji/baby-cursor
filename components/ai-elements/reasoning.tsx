@@ -48,7 +48,9 @@ export function Reasoning({
       <CollapsibleTrigger className="ai-reasoning-trigger flex w-full items-center justify-between px-1.5 py-1.5 text-left">
         <div className="flex items-center gap-1.5 text-[11px] text-[var(--sidebar-text-secondary)]">
           <Brain className="h-3.5 w-3.5" />
-          <span>{isStreaming ? "Reasoning..." : "Reasoning"}</span>
+          <span className={isStreaming ? "ai-shimmer-text" : undefined}>
+            {isStreaming ? "Reasoning..." : "Reasoning"}
+          </span>
         </div>
         <ChevronDown
           className={cn("h-3.5 w-3.5 transition-transform", open ? "rotate-180" : "")}
