@@ -1,13 +1,6 @@
 "use client";
 
 import {
-  Message,
-  MessageContent,
-  MessageResponse,
-} from "@/components/ai-elements/message";
-import { Reasoning } from "@/components/ai-elements/reasoning";
-import { Tool, ToolOutput } from "@/components/ai-elements/tool";
-import {
   WebPreview,
   WebPreviewBody,
   WebPreviewConsole,
@@ -25,7 +18,6 @@ import {
 } from "@/components/ui/tooltip";
 import * as Mention from "@diceui/mention";
 import {
-  ArrowDownToLine,
   Eye,
   FileCode2,
   FileJson,
@@ -44,14 +36,19 @@ import {
   SendHorizontal,
   Square,
   TerminalIcon,
-  Undo2,
 } from "lucide-react";
 import Image from "next/image";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  MessageScrollerProvider,
+  MessageScroller,
+  MessageScrollerViewport,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerButton,
+} from "@/components/ui/message-scroller";
 import React, {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -59,6 +56,7 @@ import React, {
 
 import { toast } from "sonner";
 
+import { ChatMessageRow } from "./components/ChatMessageRow";
 import CodeEditor, { type CodeEditorRef } from "./components/CodeEditor";
 import FolderTree from "./components/FolderTree";
 import TerminalPane from "./components/TerminalPane";
@@ -98,11 +96,8 @@ import type { ChatActivityMessage } from "./hooks/useChatActivityStore";
 import { stripAnsi } from "./lib/ansi";
 import { getVisibleChatMessages } from "./lib/chat-performance";
 import { markFileDeleted, truncateMessagesAfter } from "./lib/projects-db";
-import { getToolDisplayName } from "./lib/tool-display";
 
 // moved to ./lib/editor-utils
-
-// ActivityPill moved to ./components/ActivityPill
 
 const FILE_EXPLORER_MIN_WIDTH = 280;
 const FILE_EXPLORER_DEFAULT_WIDTH = 300;
@@ -364,29 +359,7 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     "assistant" | "preview"
   >("assistant");
   const chatContainerRef = useRef<HTMLDivElement>(null);
-  const listOuterRef = useRef<HTMLDivElement>(null);
   const composerWrapRef = useRef<HTMLDivElement>(null);
-  const didInitialChatScrollRef = useRef(false);
-  const [chatBottomInset, setChatBottomInset] = useState(64);
-  const [isChatAtEnd, setIsChatAtEnd] = useState(true);
-
-  useEffect(() => {
-    const composer = composerWrapRef.current;
-    if (!composer) return;
-
-    const updateBottomInset = () => {
-      const nextHeight = Math.ceil(composer.getBoundingClientRect().height);
-      setChatBottomInset(
-        Math.max(56, Math.min(96, Math.round(nextHeight * 0.55)))
-      );
-    };
-
-    const observer = new ResizeObserver(updateBottomInset);
-    observer.observe(composer);
-    updateBottomInset();
-
-    return () => observer.disconnect();
-  }, []);
 
   const instructionRef = useRef<HTMLTextAreaElement>(null);
   const leftSidebarRef = useRef<HTMLDivElement>(null);
@@ -515,33 +488,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const filteredMessages = useMemo(() => {
     return getVisibleChatMessages(activityMessages);
   }, [activityMessages]);
-  const chatVirtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
-    count: filteredMessages.length,
-    getScrollElement: () => listOuterRef.current,
-    estimateSize: (index) =>
-      filteredMessages[index]?.type === "user" ? 82 : 58,
-    getItemKey: (index) => filteredMessages[index]?.id ?? index,
-    anchorTo: "end",
-    followOnAppend: isAIGenerating ? true : "smooth",
-    scrollEndThreshold: 88,
-    overscan: 8,
-    paddingEnd: chatBottomInset,
-    useAnimationFrameWithResizeObserver: true,
-    onChange: (instance) => {
-      const nextIsAtEnd = instance.isAtEnd(88);
-      setIsChatAtEnd((current) =>
-        current === nextIsAtEnd ? current : nextIsAtEnd
-      );
-    },
-  });
-  const virtualMessages = chatVirtualizer.getVirtualItems();
-  const scrollChatToEnd = useCallback(
-    (behavior: ScrollBehavior = "smooth") => {
-      chatVirtualizer.scrollToEnd({ behavior });
-      setIsChatAtEnd(true);
-    },
-    [chatVirtualizer]
-  );
 
   // Project routing & state
   const {
@@ -767,23 +713,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
       "__pycache__",
     ].includes(folderName);
   };
-
-  useLayoutEffect(() => {
-    if (filteredMessages.length === 0) {
-      didInitialChatScrollRef.current = false;
-      setIsChatAtEnd(true);
-      return;
-    }
-
-    if (didInitialChatScrollRef.current) return;
-    chatVirtualizer.scrollToEnd({ behavior: "auto" });
-    didInitialChatScrollRef.current = true;
-    setIsChatAtEnd(true);
-  }, [chatVirtualizer, filteredMessages.length]);
-
-  useEffect(() => {
-    didInitialChatScrollRef.current = false;
-  }, [projectId]);
 
   // Auto-focus instructions editor after first use
   useEffect(() => {
@@ -2320,7 +2249,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
   const handleSubmit = async (customInstruction?: string) => {
     const currentInstruction = customInstruction || instruction.trim();
     if (!currentInstruction) return;
-    setIsChatAtEnd(true);
 
     // TODO: Default-skip any pending commands in activity store
     // For now, skip command rejection logic
@@ -2356,9 +2284,6 @@ console.log('10 / 0 =', calculate(10, 0, 'divide'));`,
     }, GENERATION_HARD_TIMEOUT_MS);
 
     setIsAIGenerating(true);
-    requestAnimationFrame(() => {
-      scrollChatToEnd("auto");
-    });
 
     // Add user message to the AI hook's chat history store for context
     const hookUserMessage = {
@@ -3926,259 +3851,33 @@ Please modify only the selected text according to the instruction and return the
                 </div>
               ) : (
                 <>
-                  <div
-                    ref={listOuterRef}
-                    className="ai-chat-virtual-scroll h-full overflow-y-auto pr-1"
-                    style={{
-                      scrollBehavior: isAIGenerating ? "auto" : "smooth",
-                    }}
-                  >
-                    <div
-                      className="ai-chat-transcript pb-1"
-                      style={{
-                        height: `${chatVirtualizer.getTotalSize()}px`,
-                        position: "relative",
-                        width: "100%",
-                      }}
-                    >
-                      {virtualMessages.map((virtualMessage) => {
-                      const index = virtualMessage.index;
-                      const message = filteredMessages[index];
-                      if (!message) return null;
-                      const prev = filteredMessages[index - 1];
-                      const showHeader =
-                        message.type === "user" ||
-                        !prev ||
-                        prev.type === "user";
-                      const messageContent =
-                        typeof message.content === "string"
-                          ? message.content
-                          : JSON.stringify(message.content);
-                      const contentForRender = messageContent;
-                      const isStreamingActivity =
-                        isAIGenerating &&
-                        index === filteredMessages.length - 1;
-                      return (
-                        <div
-                          key={virtualMessage.key}
-                          ref={chatVirtualizer.measureElement}
-                          data-index={virtualMessage.index}
-                          className="ai-chat-virtual-row"
-                          style={{
-                            left: 0,
-                            position: "absolute",
-                            top: 0,
-                            transform: `translateY(${virtualMessage.start}px)`,
-                            width: "100%",
-                          }}
-                        >
-                          <div
-                            className={`ai-message-frame-${message.type} flex flex-col py-1.5`}
-                          >
-                            {message.type === "user" ? (
-                              <Message from="user" className="ai-message ai-message-user mb-2">
-                                <div className="ai-message-meta ai-user-meta mb-1.5 flex items-center gap-1.5 self-end">
-                                  <span className="text-[11px] font-medium">
-                                    You
-                                  </span>
-                                  <span className="text-[10px]">
-                                    •
-                                  </span>
-                                  <span className="text-[10px]">
-                                    {message.timestamp.toLocaleTimeString()}
-                                  </span>
-                                </div>
-                                <MessageContent className="ai-chat-bubble ai-user-bubble p-2.5">
-                                  <div className="flex items-center gap-2">
-                                    <div className="text-[12px] leading-5 flex-1">
-                                      {messageContent}
-                                    </div>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          onClick={() =>
-                                            rollbackToMessage(message.id)
-                                          }
-                                          variant="ghost"
-                                          size="sm"
-                                          className="ai-rollback-button h-6 w-6 p-0"
-                                        >
-                                          <Undo2 className="h-3 w-3" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                      <TooltipContent>
-                                        Restore to here
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </div>
-                                </MessageContent>
-                              </Message>
-                            ) : (
-                              <Message from="assistant" className="ai-message ai-message-assistant">
-                                {showHeader ? (
-                                  <div className="ai-message-meta ai-assistant-meta mb-1.5 flex items-center gap-1.5">
-                                    <span className="text-[11px] font-medium">
-                                      Baby Cursor
-                                    </span>
-                                    <span className="text-[10px]">
-                                      •
-                                    </span>
-                                    <span className="text-[10px]">
-                                      {message.timestamp.toLocaleTimeString()}
-                                    </span>
-                                  </div>
-                                ) : null}
-
-                                {message.assistantType === "activity" ? (
-                                  <div className="ai-activity-stack mb-1 w-full">
-                                    {message.activityType === "reasoning" ? (
-                                      <Reasoning
-                                        defaultOpen={false}
-                                        isStreaming={
-                                          isStreamingActivity
-                                        }
-                                        className="ai-reasoning-shell"
-                                      >
-                                        <MessageResponse
-                                          className="ai-response-reasoning"
-                                          smooth={isStreamingActivity}
-                                        >
-                                          {messageContent}
-                                        </MessageResponse>
-                                      </Reasoning>
-                                    ) : message.activityType === "message" ? (
-                                      <MessageResponse
-                                        className="ai-response-normal"
-                                        smooth={isStreamingActivity}
-                                      >
-                                        {messageContent}
-                                      </MessageResponse>
-                                    ) : message.activityType === "tool_call" ? (
-                                      (() => {
-                                        const rawToolName = String(
-                                          message.activityData?.toolName || "tool"
-                                        );
-                                        const isRunning =
-                                          message.activityData?.isDone === false;
-                                        const input = message.activityData?.input;
-                                        const displayToolName =
-                                          messageContent &&
-                                          messageContent.trim() &&
-                                          messageContent.trim() !== rawToolName
-                                            ? messageContent.trim()
-                                            : getToolDisplayName(rawToolName, input);
-
-                                        let command = "";
-                                        if (rawToolName === "runCommand" && input) {
-                                          try {
-                                            const parsedInput =
-                                              typeof input === "string"
-                                                ? JSON.parse(input)
-                                                : input;
-                                            command = String(
-                                              (
-                                                parsedInput as {
-                                                  command?: string;
-                                                }
-                                              )?.command || ""
-                                            );
-                                          } catch {}
-                                        }
-
-                                        return (
-                                          <div className="ai-tool-call-row rounded-md px-2.5 py-2">
-                                            <div className="flex items-center gap-2 text-xs">
-                                              {isRunning ? (
-                                                <LoaderCircle className="h-3.5 w-3.5 animate-spin text-[var(--sidebar-text-secondary)]" />
-                                              ) : (
-                                                <span className="ai-tool-call-dot inline-block h-2 w-2 rounded-full" />
-                                              )}
-                                              <span className="text-[var(--sidebar-text)]">
-                                                {displayToolName}
-                                              </span>
-                                            </div>
-                                            {command ? (
-                                              <div className="mt-1 text-[10px] text-[var(--sidebar-text-secondary)]">
-                                                Command:{" "}
-                                                <span className="ai-inline-command rounded px-1 font-mono">
-                                                  {command.length > 50
-                                                    ? `${command.substring(0, 50)}...`
-                                                    : command}
-                                                </span>
-                                              </div>
-                                            ) : null}
-                                          </div>
-                                        );
-                                      })()
-                                    ) : message.activityType === "tool_result" ? (
-                                      (() => {
-                                        const rawToolName = String(
-                                          message.activityData?.toolName || "tool"
-                                        );
-                                        const input = message.activityData?.input;
-                                        const displayToolName =
-                                          messageContent &&
-                                          messageContent.trim() &&
-                                          messageContent.trim() !== rawToolName
-                                            ? messageContent.trim()
-                                            : getToolDisplayName(rawToolName, input);
-                                        const success =
-                                          message.activityData?.success !== false;
-                                        return (
-                                          <Tool
-                                            status={
-                                              success
-                                                ? "output-available"
-                                                : "output-error"
-                                            }
-                                            toolName={displayToolName}
-                                          >
-                                            <ToolOutput>
-                                              <MessageResponse className="ai-response-tool">
-                                                {messageContent}
-                                              </MessageResponse>
-                                            </ToolOutput>
-                                          </Tool>
-                                        );
-                                      })()
-                                    ) : (
-                                      <MessageResponse className="ai-response-normal">
-                                        {messageContent}
-                                      </MessageResponse>
-                                    )}
-                                  </div>
-                                ) : message.assistantType === "error" ? (
-                                  <div className="ai-error-message rounded-md border p-3">
-                                    <div className="text-[12px]">
-                                      {messageContent}
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <MessageContent className="ai-assistant-bubble rounded-md">
-                                    {message.assistantType === "summary" &&
-                                    message.activityType === "summary" ? (
-                                      <div
-                                        className="ai-summary-label mb-2 flex items-center gap-2 pb-1.5"
-                                      >
-                                        <span
-                                          className="text-[11px] font-medium uppercase"
-                                        >
-                                          Summarizing the changes
-                                        </span>
-                                      </div>
-                                    ) : null}
-                                    <MessageResponse className="ai-response-normal">
-                                      {contentForRender}
-                                    </MessageResponse>
-                                  </MessageContent>
-                                )}
-                              </Message>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+                    <MessageScroller>
+                      <MessageScrollerViewport className="pr-1">
+                        <MessageScrollerContent className="ai-chat-transcript pb-1">
+                          {filteredMessages.map((message, index) => (
+                            <MessageScrollerItem
+                              key={message.id}
+                              messageId={message.id}
+                              scrollAnchor={message.type === "user"}
+                              className="ai-chat-message-row"
+                            >
+                              <ChatMessageRow
+                                message={message}
+                                prev={filteredMessages[index - 1]}
+                                isStreaming={
+                                  isAIGenerating &&
+                                  index === filteredMessages.length - 1
+                                }
+                                onRollback={rollbackToMessage}
+                              />
+                            </MessageScrollerItem>
+                          ))}
+                        </MessageScrollerContent>
+                      </MessageScrollerViewport>
+                      <MessageScrollerButton direction="end" />
+                    </MessageScroller>
+                  </MessageScrollerProvider>
 
                   {/* Suggested Commands - Hidden when using new activity display */}
                   {false && canShowCommands && suggestedCommands.length > 0 && (
@@ -4298,20 +3997,6 @@ Please modify only the selected text according to the instruction and return the
                       </div>
                     </div>
                   )}
-                  </div>
-                  {!isChatAtEnd ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      className="ai-latest-button"
-                      onClick={() => scrollChatToEnd("smooth")}
-                      aria-label="Jump to latest message"
-                    >
-                      <ArrowDownToLine className="h-3 w-3" />
-                      <span>Latest</span>
-                    </Button>
-                  ) : null}
                 </>
               )}
             </div>
